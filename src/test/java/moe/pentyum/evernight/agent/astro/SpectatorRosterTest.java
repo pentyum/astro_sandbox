@@ -19,6 +19,28 @@ class SpectatorRosterTest {
     @Autowired RunJournal journal;
     @Autowired WorldStore store;
     @Autowired SpectatorApi spectator;
+    @Autowired tools.jackson.databind.json.JsonMapper json;
+
+    @Test void guestPreviewUsesOnlyEarthStarsAndRenderingFields(){
+        var initial=spectator.preview(0d,null,null);
+        assertEquals(SpectatorApi.HANGZHOU_LAT,initial.lat());
+        assertEquals(SpectatorApi.HANGZHOU_LON,initial.lon());
+        var world=spectator.browse(null,"earth",0d,initial.lat(),initial.lon());
+        var realStars=Arrays.stream((RunJournal.Truth[])world.get("stars"))
+                .filter(s->s.ref().startsWith("star:")||s.ref().equals("body:primary")).toList();
+        assertTrue(realStars.size()>100);
+        assertEquals(realStars.size(),initial.stars().size());
+        for(int i=0;i<realStars.size();i++){
+            assertEquals(realStars.get(i).az(),initial.stars().get(i).az_deg());
+            assertEquals(realStars.get(i).alt(),initial.stars().get(i).alt_deg());
+        }
+        var tree=json.valueToTree(initial);
+        assertEquals(java.util.Set.of("t","lat","lon","stars"),tree.propertyNames());
+        assertEquals(java.util.Set.of("az_deg","alt_deg","brightness"),tree.path("stars").get(0).propertyNames());
+        assertNotEquals(initial.stars(),spectator.preview(3600d,initial.lat(),initial.lon()).stars());
+        assertNotEquals(initial.stars(),spectator.preview(0d,-42d,10d).stars());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.preview(0d,91d,0d));
+    }
 
     @Test void freeBrowseChangesSurfaceWithoutMovingTheGameStation(){
         var w=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,false,true));

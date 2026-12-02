@@ -56,3 +56,4 @@
  .watch-search{grid-column:1/-1;grid-row:2;width:100%}.watch-panel .roster-list{max-height:15rem}.watch-controls{grid-template-columns:minmax(0,1fr)}
 }
 .target-astrometry,.archive-sky .view-tags{white-space:pre-line;overflow-wrap:anywhere}.archive-sky .view-tags{max-width:80%}
+@media(max-width:700px){.observer-panel .browse-card{grid-column:1/-1;min-width:0}}

@@ -44,6 +44,9 @@ class WebRolesTest {
         return response.getStatus();
     }
     @Test void spectatorPasswordPrecedesWatchingLiveTruth()throws Exception{
+        assertEquals(204,status(8766,"GET","/api/observe/earth",Role.GUEST));
+        assertEquals(404,status(8768,"GET","/api/observe/earth",Role.GUEST));
+        assertEquals(401,status(8766,"POST","/api/observe/earth",Role.GUEST));
         for(var role:new Role[]{Role.GUEST,Role.GUEST_WITH_KEY,Role.ADMIN}){
             for(String path:new String[]{"/api/watch/games","/api/watch/games/"+FIRST+"/runs","/api/watch/runs/"+FIRST,"/api/watch/runs/"+FIRST+"/stream","/api/watch/earth","/api/watch/sky","/api/watch/target"}){
                 assertEquals(401,status(8766,"GET",path,role));

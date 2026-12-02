@@ -60,6 +60,21 @@ class SpectatorApi {
     Object earth(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
         return browse(null,"earth",t,lat,lon);
     }
+    record StarPoint(double az_deg,double alt_deg,int brightness){}
+    record EarthPreview(double t,double lat,double lon,List<StarPoint> stars){}
+    @GetMapping("/api/observe/earth")
+    EarthPreview preview(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
+                         @RequestParam(required=false) Double lon){
+        double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
+        var site=earth.rule().resolve(lat,lon);
+        var refs=new HashMap<String,String>();
+        var sky=worlds.sky.at(earth.world(),time,site.lat(),site.lon(),0,0,180,Stars.LIMIT,refs);
+        var stars=sky.sources().stream().filter(s->{
+            String ref=refs.get(s.id());
+            return ref.startsWith("star:")||ref.equals("body:primary");
+        }).map(s->new StarPoint(s.az_deg(),s.alt_deg(),Math.clamp(6-Math.round(s.mag_g()),0,8))).toList();
+        return new EarthPreview(time,site.lat(),site.lon(),stars);
+    }
     @GetMapping("/api/watch/sky")
     @Transactional(readOnly=true)
     public Map<String,Object> browse(@RequestParam(required=false) UUID gameId,@RequestParam String body,

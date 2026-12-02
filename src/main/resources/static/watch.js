@@ -7,12 +7,7 @@ document.addEventListener('alpine:init',()=>{
   if(!r.ok){const err=Error((await r.json()).error||'无法读取观测');err.status=r.status;throw err;}
   return r.json();
  }
- const epoch=Date.UTC(2000,0,1,12),beijingOffset=8*3600*1000;
- const now=()=>Math.floor((Date.now()-epoch)/1000);
- function calendar(t){
-  const date=new Date(epoch+t*1000+beijingOffset);
-  return Number.isFinite(date.getTime())?date.toISOString().slice(0,19):'';
- }
+ const {now,calendar}=skyClock;
  let browseGame='',pinned=false,browseRequest=null,clockTimer,lastSkyUpdate;
  // Match the reported model, including provider-prefixed IDs such as openrouter/anthropic/claude-… .
  const modelFamilies=[
@@ -131,7 +126,7 @@ document.addEventListener('alpine:init',()=>{
   },
   dateSeconds(){
    if(this.syncTime)return now();
-   return this.date===calendar(this.t)?this.t:(Date.parse(this.date+'+08:00')-epoch)/1000;
+   return this.date===calendar(this.t)?this.t:skyClock.seconds(this.date);
   },
   async applyTime(offset=0){
    if(this.run||(this.syncTime&&offset)||!this.$refs.browseForm.reportValidity())return;
