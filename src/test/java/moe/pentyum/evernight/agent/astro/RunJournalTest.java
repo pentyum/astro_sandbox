@@ -32,6 +32,25 @@ class RunJournalTest {
     private static RunJournal.Action statement(String kind,String text) {
         return new RunJournal.Action(kind,null,null,text,null,null,null,null,null,null,null,null);
     }
+    @Test void multilineTextSurvivesJsonSubmissionAndBothReplayViews() {
+        var run=journal.register(invitation(),REG_IP,new RunJournal.Registration("巡天","astro.py","model"));
+        String id=(String)run.get("runId"),token="Bearer "+run.get("runKey");
+        String thought="测量方位变化。\n\n比较两个时刻。", reason="第一行。\n第二行。";
+        var fields=Map.of("type","observation","thought",thought,"reason",reason);
+        var observation=json.readValue(json.writeValueAsString(fields),RunJournal.Action.class);
+        var result=journal.submit(token,STEP_IP,"observe-file",observation);
+        assertFalse(result.observation().sources().isEmpty());
+        String text="记录上一份星表。\n\n再次测量 #1。";
+        var note=json.readValue(json.writeValueAsString(Map.of("type","note","text",text)),RunJournal.Action.class);
+        journal.submit(token,STEP_IP,"note-file",note);
+        var blind=journal.agentTimeline(id,0).steps();
+        assertEquals(thought,blind.get(0).thought());assertEquals(reason,blind.get(0).reason());
+        assertEquals(text,blind.get(1).text());
+        assertEquals(List.of(new RunJournal.Citation(1,1)),blind.get(1).references());
+        var truth=journal.godView(id).events();
+        assertEquals(thought,truth.get(0).thought());assertEquals(text,truth.get(1).text());
+    }
+
     @Test void daylightRuleAppliesAtRequestedTimeAndSiteBeforeSavingAnyChanges(){
         var options=new WorldFactory.Options("solar","planet",true,null,null,null,null,true,true);
         var solar=population.draw(options);

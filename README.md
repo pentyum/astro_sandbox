@@ -21,7 +21,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `GET /api/world`、`/api/world/scene`、`/api/world/sky` | 管理员查询本局结构、位置、温度和站点星表 |
 | `GET /api/watch/games`、`GET /api/watch/games/{id}/runs` | 登录观众查询开放对局和指定对局的 Agent 名单 |
 | `POST /api/watch/games`、`/{id}/invite`、`/{id}/close`（后两者相对 `/api/watch/games`） | 创建对局、签发加入邀请、验证结束密码并结束对局 |
-| `GET /api/agent/AGENT.md`、`GET /api/agent/manifest` | 读取 UTF-8 玩家手册及文件大小、SHA-256 校验值。阅读手册不创建运行。 |
+| `GET /api/agent/AGENT.md`、`GET /api/agent/astro.py`、`GET /api/agent/manifest` | 下载玩家手册与 Python 客户端，或读取文件大小和 SHA-256 校验值。阅读手册不创建运行。 |
 | `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
 | `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
@@ -76,7 +76,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## Agent 运行、存档与回放
 
-Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。登记、观测、目标引用、幂等重试及提交结论的完整 HTTP 示例见 [AGENT.md](AGENT.md)。
+Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
 
 管理员的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
 

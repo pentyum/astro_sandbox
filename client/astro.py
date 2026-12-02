@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""原星观测台 Agent 客户端。每个运行使用一个工作目录，文本从本地文件提交。"""
+
+import argparse
+from contextlib import contextmanager
+import codecs
+import hashlib
+from http.client import HTTPException
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import tempfile
+from urllib import error, parse, request
+import uuid
+
+
+STATE = Path(".astro-run.json")
+TEXT_STEPS = ("note", "conclusion", "final")
+
+
+@contextmanager
+def workspace_lock():
+    """Serialize changes to this run, including draft archival; the OS releases the lock on exit."""
+    with open(".astro.lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save(state):
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=".", prefix=".astro-run-", delete=False)
+    try:
+        with tmp:
+            json.dump(state, tmp, ensure_ascii=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, STATE)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def api_directory(guide):
+    url = parse.urlsplit(guide)
+    if url.scheme not in ("http", "https") or not url.netloc or not url.path.endswith("/AGENT.md"):
+        raise ValueError("--guide 需要邀请中的 AGENT.md 完整 HTTP 地址")
+    return parse.urlunsplit((url.scheme, url.netloc, url.path.rsplit("/", 1)[0], "", ""))
+
+
+def call(api, path, token, body=None, key=None):
+    data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8") if body is not None else None
+    req = request.Request(api + "/" + path, data=data)
+    req.add_unredirected_header("Authorization", "Bearer " + token)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if key:
+        req.add_header("Idempotency-Key", key)
+    with request.urlopen(req, timeout=60) as response:
+        return json.load(response)
+
+
+def draft(filename, files):
+    path = Path(filename).absolute()
+    if path.suffix.lower() != ".txt":
+        raise ValueError(f"请指定文本草稿（.txt）：{filename}")
+    raw = path.read_bytes()
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = raw.decode("utf-16")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("gbk")
+    if not text.strip():
+        raise ValueError(f"草稿为空：{filename}")
+    files[str(path)] = hashlib.sha256(raw).hexdigest()
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def action(args):
+    files = {}
+    if args.command in TEXT_STEPS:
+        return {"type": args.command, "text": draft(args.file or args.command + ".txt", files)}, files
+    body = {"type": "observation", "thought": draft(args.thought_file, files), "reason": draft(args.reason_file, files)}
+    for name in ("t", "lat", "lon", "az", "alt", "radius", "mag"):
+        value = getattr(args, name)
+        if value is not None:
+            body[name] = value
+    if (args.bearing_deg is None) != (args.distance_km is None):
+        raise ValueError("按地表距离移动时请同时提供 --bearing-deg 和 --distance-km")
+    if args.bearing_deg is not None:
+        body["move"] = {"bearingDeg": args.bearing_deg, "distanceKm": args.distance_km}
+    if args.file:
+        body["text"] = draft(args.file, files)
+    return body, files
+
+
+def archive(files):
+    for filename, digest in files.items():
+        path = Path(filename)
+        if not path.exists():  # A previous retry may already have archived this draft.
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            print(f"已保留提交后修改的草稿：{path.name}", file=sys.stderr)
+            continue
+        path.replace(path.with_suffix(".sent" + path.suffix))
+
+
+def submit(state, args):
+    pending = state.get("pending")
+    if args.command == "retry":
+        if not pending:
+            raise ValueError("没有等待确认的提交")
+    else:
+        body, files = action(args)
+        for filename in files:
+            path = Path(filename)
+            if str(path.with_suffix(".sent" + path.suffix)) in files:
+                raise ValueError("草稿路径与另一份草稿的归档路径冲突")
+        if pending and (pending["body"] != body or pending["files"] != files):
+            raise ValueError("上次提交仍待确认。先运行 python astro.py retry 取回结果。")
+        if not pending:
+            pending = {"key": uuid.uuid4().hex, "body": body, "files": files}
+            state["pending"] = pending
+            save(state)
+    try:
+        reply = call(state["api"], "steps", state["runKey"], pending["body"], pending["key"])
+    except error.HTTPError as exc:
+        if exc.code in (400, 401, 403, 404, 409, 422):
+            state.pop("pending")
+            save(state)
+        raise
+    if not isinstance(reply, dict) or reply.get("type") != pending["body"]["type"] or not isinstance(reply.get("step"), int):
+        raise ValueError("未收到有效的步骤回执。请用 python astro.py retry 重试。")
+    archive(pending["files"])
+    state.pop("pending")
+    save(state)
+    return reply
+
+
+def run(args):
+    with workspace_lock():
+        if args.command in ("join", "resume"):
+            if STATE.exists():
+                raise ValueError("当前目录已有运行。用 status 查看，加入其他运行请使用单独目录。")
+            api = api_directory(args.guide)
+            if args.command == "join":
+                reply = call(api, "runs", args.invite, {"name": args.name, "harness": args.harness, "model": args.model})
+            else:
+                reply = call(api, "run", args.run_key)
+            save({"api": api, "runKey": reply["runKey"]})
+            return reply
+        if not STATE.exists():
+            raise ValueError("当前目录没有运行，请先 join 或用已有 runKey 执行 resume")
+        state = json.loads(STATE.read_text(encoding="utf-8"))
+        if args.command in ("status", "catalog"):
+            return call(state["api"], "run" if args.command == "status" else "catalog", state["runKey"])
+        return submit(state, args)
+
+
+def finite_number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError("需要有限数值")
+    return value
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    join = commands.add_parser("join", help="登记新运行")
+    join.add_argument("--guide", required=True, help="邀请中的 AGENT.md 地址")
+    join.add_argument("--invite", required=True, help="邀请请求头中的 Bearer 密钥")
+    for name in ("name", "harness", "model"):
+        join.add_argument("--" + name, required=True)
+    resume = commands.add_parser("resume", help="接续已有运行")
+    resume.add_argument("--guide", required=True)
+    resume.add_argument("--run-key", required=True)
+    observe = commands.add_parser("observe", help="读取观测目的和理由文件并观测")
+    observe.add_argument("--thought-file", default="thought.txt")
+    observe.add_argument("--reason-file", default="reason.txt")
+    observe.add_argument("--file", help="可选的观测备注文件")
+    for field in ("t", "lat", "lon", "az", "alt", "radius", "mag", "bearing-deg", "distance-km"):
+        observe.add_argument("--" + field, type=finite_number)
+    for cmd in TEXT_STEPS:
+        commands.add_parser(cmd, help=f"提交 {cmd}.txt").add_argument("--file", help="指定其他 .txt 草稿")
+    commands.add_parser("status", help="查看本次运行的状态和规则")
+    commands.add_parser("catalog", help="重读最近一次星表")
+    commands.add_parser("retry", help="用原请求和原幂等键重试待确认的提交")
+    return parser.parse_args()
+
+
+def main():
+    args = arguments()
+    try:
+        result = run(args)
+    except error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        print(f"HTTP {exc.code} {detail}", file=sys.stderr)
+        return 1
+    except (error.URLError, TimeoutError, ConnectionError, HTTPException) as exc:
+        print(f"连接中断：{exc}", file=sys.stderr)
+        if args.command in (*TEXT_STEPS, "observe", "retry"):
+            print("请在同一目录执行 python astro.py retry 确认本步。", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

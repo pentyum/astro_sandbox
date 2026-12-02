@@ -3,3 +3,6 @@ target/
 __pycache__/
 *.pyc
 .ruff_cache/
+.astro-run.json
+.astro-run-*
+.astro.lock

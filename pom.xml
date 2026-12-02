@@ -28,7 +28,10 @@
           <id>agent-handbook</id><phase>process-resources</phase><goals><goal>copy-resources</goal></goals>
           <configuration>
             <outputDirectory>${project.build.outputDirectory}/agent</outputDirectory>
-            <resources><resource><directory>${project.basedir}</directory><includes><include>AGENT.md</include></includes></resource></resources>
+            <resources>
+              <resource><directory>${project.basedir}</directory><includes><include>AGENT.md</include></includes></resource>
+              <resource><directory>${project.basedir}/client</directory><includes><include>astro.py</include></includes></resource>
+            </resources>
           </configuration>
         </execution></executions>
       </plugin>

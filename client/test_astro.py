@@ -1,0 +1,137 @@
+"""Exercise the downloadable client against a local HTTP server, including lost responses."""
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+CLIENT = Path(__file__).with_name("astro.py").resolve()
+
+
+class ClientTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+        self.actions = []
+        self.replies = {}
+        self.reject = False
+        self.disconnect = False
+        test = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self, code, body):
+                payload = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_POST(self):
+                action = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/agent/runs" and self.headers["Authorization"] == "Bearer demo-invite":
+                    self.answer(200, {"runKey": "demo-run", "replayUrl": "/replay", **action})
+                    return
+                if self.path != "/api/agent/steps" or self.headers["Authorization"] != "Bearer demo-run":
+                    self.answer(401, {"error": "wrong credentials"})
+                    return
+                key = self.headers["Idempotency-Key"]
+                test.actions.append((key, action))
+                if test.reject:
+                    self.answer(422, {"error": "daylight"})
+                    return
+                if key not in test.replies:
+                    test.replies[key] = {"step": len(test.replies) + 1, "type": action["type"]}
+                if test.disconnect:
+                    test.disconnect = False
+                    self.close_connection = True
+                    return
+                self.answer(200, test.replies[key])
+
+            def do_GET(self):
+                if self.headers["Authorization"] == "Bearer demo-run" and self.path in ("/api/agent/run", "/api/agent/catalog"):
+                    self.answer(200, {"runKey": "demo-run", "steps": len(test.replies)})
+                else:
+                    self.answer(401, {})
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        self.addCleanup(server_thread.join)
+        self.addCleanup(server.shutdown)
+        self.guide = f"http://127.0.0.1:{server.server_port}/api/agent/AGENT.md"
+
+    def invoke(self, *args, ok=True):
+        result = subprocess.run([sys.executable, str(CLIENT), *args], cwd=self.work, text=True,
+                                encoding="utf-8", capture_output=True, timeout=15)
+        if ok:
+            self.assertEqual(0, result.returncode, result.stderr)
+            return json.loads(result.stdout)
+        self.assertNotEqual(0, result.returncode)
+        return result.stderr
+
+    def join(self):
+        joined = self.invoke("join", "--guide", self.guide, "--invite", "demo-invite", "--name", "A",
+                             "--harness", "test", "--model", "model")
+        self.assertEqual("demo-run", joined["runKey"])
+        self.assertEqual("/replay", joined["replayUrl"])
+
+    def test_observe_then_file_only_notes_and_conclusions(self):
+        self.join()
+        (self.work / "thought.txt").write_bytes("观测 Δ\r\n\r\n复测".encode("utf-8-sig"))
+        (self.work / "reason.txt").write_bytes("更换站点\r\n复测第2步#3".encode("utf-16"))
+        (self.work / "备注.txt").write_text("备注。", encoding="utf-8")
+        self.invoke("observe", "--radius", "7", "--bearing-deg", "90", "--distance-km", "100", "--file", "备注.txt")
+        self.assertEqual({"type": "observation", "radius": 7, "thought": "观测 Δ\n\n复测", "reason": "更换站点\n复测第2步#3",
+                          "move": {"bearingDeg": 90, "distanceKm": 100}, "text": "备注。"}, self.actions[-1][1])
+        for name in ("thought", "reason", "备注"):
+            self.assertTrue((self.work / (name + ".sent.txt")).is_file())
+            self.assertFalse((self.work / (name + ".txt")).exists())
+        for cmd in ("note", "conclusion", "final"):
+            self.invoke(cmd, "命令行正文", ok=False)
+            self.invoke(cmd, ok=False)
+            name = "我的笔记" if cmd == "note" else cmd
+            body = "第一段\n\n第二段，引用 #3。"
+            (self.work / (name + ".txt")).write_text(body, encoding="utf-8")
+            self.invoke(cmd, *(("--file", name + ".txt") if cmd == "note" else ()))
+            self.assertEqual({"type": cmd, "text": body}, self.actions[-1][1])
+            self.assertEqual(body, (self.work / (name + ".sent.txt")).read_text(encoding="utf-8"))
+        self.assertEqual(4, len(self.actions))
+        self.assertEqual(4, self.invoke("catalog")["steps"])
+
+    def test_rejection_keeps_draft_and_uncertain_commit_retries_exact_payload(self):
+        self.invoke("resume", "--guide", self.guide, "--run-key", "demo-run")
+        path = self.work / "note.txt"
+        path.write_text(" ", encoding="utf-8")
+        self.invoke("note", ok=False)
+        self.assertEqual([], self.actions)
+        path.write_text("草稿一", encoding="utf-8")
+        self.reject = True
+        self.assertIn("422", self.invoke("note", ok=False))
+        self.assertTrue(path.exists())
+        self.assertFalse(path.with_suffix(".sent.txt").exists())
+        self.reject = False
+        self.disconnect = True
+        original = "草稿二\n\n证据。"
+        path.write_text(original, encoding="utf-8")
+        self.invoke("note", ok=False)
+        path.write_text("后续观测", encoding="utf-8")
+        self.invoke("note", ok=False)
+        self.assertEqual(2, len(self.actions))
+        self.assertEqual(1, self.invoke("retry")["step"])
+        self.assertEqual(self.actions[-2], self.actions[-1])
+        self.assertEqual(original, self.actions[-1][1]["text"])
+        self.assertEqual("后续观测", path.read_text(encoding="utf-8"))
+        self.assertEqual(2, self.invoke("note")["step"])
+        self.assertEqual(2, self.invoke("status")["steps"])
+
+
+if __name__ == "__main__":
+    unittest.main()
