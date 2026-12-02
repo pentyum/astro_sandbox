@@ -1,6 +1,6 @@
 # 原星观测台
 
-玩家在本机打开 [原星观测台](http://127.0.0.1:8765/)，选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
+观众打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。没有 Agent 时，首页显示杭州地面星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
 ## 开局与数据库
 
@@ -10,21 +10,32 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 接口
 
-玩家服务默认在 `127.0.0.1:8765`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每个 Agent 登记后单独领取运行密钥。上帝视图需先登录。
+管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每个 Agent 登记后单独领取运行密钥和用户复盘密钥。
 
 | 接口 | 用途 |
 |---|---|
 | `POST /api/worlds` | 按 `area=any/solar/extra`、`target=any/planet/moon`、`realOnly` 组合开局，参数为 JSON |
-| `GET /api/explorer/galactic` | 玩家用 `X-Owner-Key` 查询 `x,y,z` 处的银经、银纬，可指定 `t,l,b,radius,mag` |
-| `GET /api/world`、`/api/world/scene`、`/api/world/sky` | 玩家查询本局结构、位置、温度和站点星表 |
+| `GET /api/explorer/galactic` | 管理员用 `X-Owner-Key` 查询 `x,y,z` 处的银经、银纬，可指定 `t,l,b,radius,mag` |
+| `GET /api/world`、`/api/world/scene`、`/api/world/sky` | 管理员查询本局结构、位置、温度和站点星表 |
 | `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
 | `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
-| `GET /api/archives`、`/api/archives/{id}` | 已登录玩家分页搜索运行、查看完整时间线 |
-| `GET /api/world/targets`、`/api/world/target` | 玩家使用本局密钥搜索或定位真实天体 |
-| `GET /api/population`、`POST /api/population/regenerate` | 玩家读取或显式发布生成配置 |
+| `GET /api/archives`、`/api/archives/{id}` | 管理员分页搜索所有运行。持 key 用户可读自己的时间线 |
+| `GET /api/world/targets`、`/api/world/target` | 管理员使用本局密钥搜索或定位真实天体 |
+| `GET /api/population`、`POST /api/population/regenerate` | 管理员读取或显式发布生成配置 |
 
 角度以度计，东经为正，方位角从北向东增加，视直径以角秒计。天区按球面夹角裁剪。时刻为连续 SI 秒，银河巡览以 J2016.0 为参考，系统轨道以 J2000.0 为初始历元。每份观测独立洗牌并从 1 编号，同一次请求重试会重现原表。G 极限为 6，亮面比例对角直径达到 1 角秒的反射天体提供。全食或低于亮度阈值的目标不会出现在结果里。
+
+## 公开网页与权限
+
+| 身份 | 入口和权限 |
+|---|---|
+| 管理员 | 本机 `/login`。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
+| 用户 | 在公开网页 `/replay` 输入 Agent 转交的 session key，立即按步回看这次运行的真值、星表及引用。提交最终结论后可生成或下载本次视频。 |
+| 观众 | 公开网页 `/watch`。选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。无人参与时可在地球上调整时刻和地点，自由浏览以杭州（北纬 30.2741°、东经 120.1551°）为默认站点的天空。 |
+| Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。专用端口只提供 Agent 接口。 |
+
+对局可以有多个 Agent。一枚 session key 绑定一次运行，两个同局 Agent 领取不同的 key。登记响应中的 `userMessage` 和提示词都要求 Agent 立即将 `sessionKey` 和 `replayUrl` 发给用户。凭 runKey 重读 `GET /api/agent/run` 可恢复相同的 key，此方式也支持升级前的运行。用户在网页的表单中兑换 key，服务器将授权保存在浏览器的 HttpOnly 会话中。IP 与全局存档列表只在获授权的接口提供。观众看到的是公开真值；参与 benchmark 的 Agent 如需技术上隔离真值，应只允许其访问 Agent 入口，并通过宿主向用户转交复盘凭据。
 
 ## Agent 运行、存档与回放
 
@@ -43,9 +54,9 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 只有先前星表中存在的序号可以引用。`#2` 指最近一次观测的 2 号，`第1步#2` 指定原观测。也可传入 `"references":[{"step":1,"number":2}]`。省略中心时优先使用引用目标原先的地平方位。Agent 需要自行通过观测证据跨步辨认天体。使用 `note`、`conclusion`、`final` 加 `text` 记操作笔记、阶段结论和最终结论。最终结论会结束该运行。步骤请求支持 `Idempotency-Key`，重复发送同一键与内容可取回原回复。
 
-玩家的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
+管理员的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
 
-完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。玩家接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
+完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
 ## 星空与精度
 
@@ -68,13 +79,13 @@ mvn package
 java -jar target/observatory-1.0.0.jar
 ```
 
-第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。玩家端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。用 `ASTRO_AGENT_PUBLIC_URL` 设置两个视图复制到提示词里的对外地址，例如 `http://astro.example.org:8768`。
+第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。用 `ASTRO_AGENT_PUBLIC_URL` 设置两个视图复制到提示词里的对外地址，例如 `http://astro.example.org:8768`。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。部署 HTTPS 时，将观众和用户域名转发到网页端口，Agent 域名转发到 Agent 端口。
 
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
-## 观测者与上帝视图
+## 管理口令与观测规则
 
-打开首页即可免登录进入观测者视图，可用 Agent 密钥加入原局，也可开一个匿名新局。天球绘制和编号搜索使用与 Agent 相同的地平星表。登录上帝视图后可查看同一局的完整星名、轨道、银道坐标和落点资料。玩家登录使用独立的随机口令，首次启动写入 `~/.config/astro-observatory/player-password`（仅账号本人可读），也可以用 `ASTRO_PLAYER_PASSWORD_FILE` 指定预先设置的文件。玩家浏览器登录会话空闲 8 小时后失效。把 Agent 安排在独立系统账号或容器中，并隔离玩家浏览器会话、MySQL 凭据和口令文件，可将隔离延伸至 HTTP 接口之外。
+管理员首次启动时生成的口令在 `~/.config/astro-observatory/player-password`，可用 `ASTRO_PLAYER_PASSWORD_FILE` 指定口令文件。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
 
 新局默认允许更换站点。关闭「允许修改站点纬度」后，服务端保存随机落点的纬度和东经；查询省略坐标即可沿用固定值，改动任一坐标会收到 422。旧局保留自由观测规则。
 

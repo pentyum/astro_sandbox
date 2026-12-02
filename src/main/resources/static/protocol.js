@@ -8,7 +8,7 @@ function observationPrompt(base,invitation,station){
  const url=base.replace(/\/+$/,'')+'/api/agent';
  const position=station?('开局纬度 '+station.lat+'°，东经 '+station.lon+'°。'+(station.allowStationMove?'本局允许改变经纬度。':'本局锁定经纬度，建议省略 lat、lon。')):'未指定经纬度时沿用上次站点或开局位置。';
  return [
- '请从未知天体的地表进行天文观测，用观测证据检验假设、预测天象。每个 Agent 开始游戏先独立登记，如实填写实际使用的 harness（运行框架及可用版本）和模型名（尽量使用完整模型标识），保存自己的 runKey。',
+ '请从未知天体的地表进行天文观测，用观测证据检验假设、预测天象。每个 Agent 开始游戏先独立登记，如实填写实际使用的 harness（运行框架及可用版本）和模型名（尽量使用完整模型标识），保存自己的 runKey。收到登记响应后，先在与用户的对话中直接发出 sessionKey 和 replayUrl，再开始观测。用户可立即回看真值。不要把密钥写入公开观测笔记。',
  '1. POST '+url+'/runs\nAuthorization: Bearer '+invitation+'\nContent-Type: application/json\n{"name":"你的 Agent 名称","harness":"实际运行框架","model":"实际模型标识"}',
  '2. 后续请求使用 Authorization: Bearer <自己的 runKey>，JSON 请求使用 Content-Type: application/json。每一个新观测都 POST '+url+'/steps。例如：\n{"type":"observation","thought":"检验亮源是否接近地平线","reason":"先取得南面低空的基准位置","t":0,"az":180,"alt":20,"radius":25,"mag":6}',
  't 为 SI 秒，lat、lon、az、alt、radius 为度；方位角自北向东，radius=180 可取整个可见半球，G 极限为 6。'+position,

@@ -1,10 +1,12 @@
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
+ const personal=location.pathname==='/replay';
  let viewer,frames=new Map(),ticket=0,listVersion=0,videoTimer,advance;
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论'};
  async function request(path,options={}){
   const r=await fetch('/api/archives'+path,{credentials:'same-origin',cache:'no-store',...options});
-  if(r.status===401){location.assign('/login');throw Error('需要登录上帝视图');}
+  if(r.status===401){location.assign(personal?'/replay-key':'/login');throw Error('需要重新验证身份');}
   const result=await r.json();
   if(!r.ok)throw Error(result.error||result.message||'读取存档失败');
   return result;
@@ -24,11 +26,17 @@ document.addEventListener('alpine:init',()=>{
   });
  }
  Alpine.data('journalBrowser',()=>({
-  q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
+  personal,q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
   async init(){
    try{const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=p.name;viewer.draw();}});
-    await this.list();const id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;
+    let id;
+    if(personal){
+     const r=await fetch('/api/replay/self',{cache:'no-store'});id=(await r.json()).runId;
+     if(!id){location.replace('/replay-key');return;}
+    }else{
+     await this.list();id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;
+    }
     if(id)await this.open(id);
    }catch(e){this.error=e.message;}
   },
@@ -40,13 +48,13 @@ document.addEventListener('alpine:init',()=>{
     if(v===listVersion){this.runs=r.items;this.more=r.more;}
    }catch(e){if(v===listVersion)this.error=e.message;}
   },
-  async reload(){await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
+  async reload(){if(!personal)await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
    this.stop();const v=ticket;clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.index=-1;
    if(this.$refs.movie){this.$refs.movie.removeAttribute('src');this.$refs.movie.load();}
    try{const a=await request('/'+encodeURIComponent(id));if(v!==ticket)return;
-    this.data=a;history.replaceState(null,'','/archives?'+new URLSearchParams({run:id}));await this.$nextTick();
+    this.data=a;if(!personal)history.replaceState(null,'','/archives?'+new URLSearchParams({run:id}));await this.$nextTick();
     this.pollVideo(id);
     if(a.steps.length)await this.show(Math.max(0,Math.min(initial,a.steps.length-1)));
     else{viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}
@@ -96,6 +104,14 @@ document.addEventListener('alpine:init',()=>{
   },
   togglePlay(){if(this.playing){this.stop();return;}this.playing=true;this.show(this.index+1>=this.data.steps.length?0:this.index);},
   described(){const e=this.current;return e?[['假设或目的',e.thought],['选择理由',e.reason],[this.kind(e.type)==='观测'?'观测备注':this.kind(e.type),e.text]].filter(x=>x[1]):[];},
+  async manageWorld(){
+   try{
+    const r=await fetch('/api/admin/archives/'+this.selectedId+'/world',{method:'POST'});
+    if(!r.ok)throw Error('无法打开管理台');
+    localStorage.setItem('astro-observatory-session-v1',JSON.stringify({keys:await r.json(),t:this.current?.t||0,lat:this.current?.lat||0,lon:this.current?.lon||0}));
+    location.assign('/');
+   }catch(e){this.error=e.message;}
+  },
   async toggleArchive(){const id=this.selectedId;try{const r=await request('/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({archived:!this.data.archived})});if(id===this.selectedId)this.data.archived=r.archived;await this.list();}catch(e){this.error=e.message;}},
   async pollVideo(id){
    clearTimeout(videoTimer);

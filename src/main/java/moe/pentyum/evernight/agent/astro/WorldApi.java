@@ -11,13 +11,14 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 @RestController
 @RequestMapping("/api")
 final class WorldApi {
-    final WorldFactory factory;final WorldStore store;final Sky sky;final Population population;final int agentPort;final String agentPublicUrl;final TargetIndex targets;
-    WorldApi(WorldFactory factory,WorldStore store,Sky sky,Population population,TargetIndex targets,org.springframework.core.env.Environment env){this.targets=targets;this.agentPublicUrl=env.getProperty("ASTRO_AGENT_PUBLIC_URL","").strip();this.agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);this.factory=factory;this.store=store;this.sky=sky;this.population=population;}
+    final WorldFactory factory;final WorldStore store;final Sky sky;final Population population;final int agentPort,webPort;final String agentPublicUrl;final TargetIndex targets;
+    WorldApi(WorldFactory factory,WorldStore store,Sky sky,Population population,TargetIndex targets,org.springframework.core.env.Environment env){this.targets=targets;this.webPort=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);this.agentPublicUrl=env.getProperty("ASTRO_AGENT_PUBLIC_URL","").strip();this.agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);this.factory=factory;this.store=store;this.sky=sky;this.population=population;}
     @PostMapping("/worlds") WorldStore.Keys create(@RequestBody(required=false) WorldFactory.Options opts){return store.save(population.draw(opts),store.newRule(opts==null?null:opts.allowStationMove()));}
+    @PostMapping("/admin/archives/{id}/world") WorldStore.Keys manageRun(@PathVariable UUID id){return store.manageRun(id.toString());}
     record Adoption(String agentKey){}
     @PostMapping("/world/adopt") WorldStore.Keys adopt(@RequestBody Adoption request){return store.adopt(request.agentKey());}
-    @GetMapping("/observe/endpoint") Map<String,Object> endpoint(){
-        return Map.of("agentPort",agentPort,"agentPublicUrl",agentPublicUrl);
+    @GetMapping("/observe/endpoint") Map<String,Object> endpoint(jakarta.servlet.http.HttpServletRequest req){
+        return Map.of("agentPort",agentPort,"agentPublicUrl",agentPublicUrl,"adminLoginAvailable",req.getLocalPort()!=webPort);
     }
     record BlindOptions(Boolean allowStationMove){}
     @PostMapping("/observe/games") Map<String,String> blind(@RequestBody(required=false) BlindOptions options){
@@ -27,7 +28,10 @@ final class WorldApi {
     @GetMapping("/population") Population.Info population(@RequestHeader("X-Owner-Key") String token){store.owner(token);return population.info();}
     @PostMapping("/population/regenerate") Population.Info regenerate(@RequestHeader("X-Owner-Key") String token,@RequestBody Population.Rules rules){store.owner(token);return population.regenerate(rules);}
     @GetMapping("/world") Object info(@RequestHeader("X-Owner-Key") String key){
-        var game=store.ownerGame(key);World w=game.world();Stars.Star h=sky.stars.keys.get(w.hostKey());
+        return describe(store.ownerGame(key));
+    }
+    Object describe(WorldStore.Game game){
+        World w=game.world();Stars.Star h=sky.stars.keys.get(w.hostKey());
         Map<String,List<Vec>> tracks=new LinkedHashMap<>();
         for(Body b:w.bodies())if(b.orbit()!=null){
             List<Vec> path=new ArrayList<>();for(int i=0;i<=180;i++)path.add(orbit(b.orbit(),b.orbit().periodDays()*DAY*i/180,frame(b.orbit(),h)).p());tracks.put(b.key(),path);
@@ -37,7 +41,10 @@ final class WorldApi {
                 Map.entry("rangePc",Stars.RANGE),Map.entry("limitingG",Stars.LIMIT),Map.entry("confirmedHosts",factory.confirmedHosts()));
     }
     @GetMapping("/world/scene") Object state(@RequestHeader("X-Owner-Key") String key,@RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
-        GalaxyApi.finite(t,"时刻");var game=store.ownerGame(key);var coords=game.rule().resolve(lat,lon);World w=game.world();var objects=Photometry.scene(w,sky.stars.keys.get(w.hostKey()),t);
+        return scene(store.ownerGame(key),t,lat,lon);
+    }
+    Object scene(WorldStore.Game game,double t,Double lat,Double lon){
+        GalaxyApi.finite(t,"时刻");var coords=game.rule().resolve(lat,lon);World w=game.world();var objects=Photometry.scene(w,sky.stars.keys.get(w.hostKey()),t);
         Map<String,Vec> positions=new LinkedHashMap<>();positions.put("bary",ZERO);double sunlight=0;
         for(var o:objects){positions.put(o.body().key(),o.p());if(o.body().key().equals(w.stationKey()))sunlight=Photometry.incomingBolometric(o,objects);}
         Body s=w.station();double eq=temp(sunlight,s.bond(),0);

@@ -8,10 +8,22 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 final class JournalApi {
-    private final RunJournal journal;private final ReplayVideo video;
-    JournalApi(RunJournal journal,ReplayVideo video){this.journal=journal;this.video=video;}
-    @PostMapping("/api/agent/runs") Object register(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody RunJournal.Registration r,HttpServletRequest req){return journal.register(auth,req.getRemoteAddr(),r);}
-    @GetMapping("/api/agent/run") Object run(@RequestHeader(value="Authorization",required=false) String auth){return journal.status(auth);}
+    private final RunJournal journal;private final ReplayVideo video;private final String publicBase;private final int webPort;
+    JournalApi(RunJournal journal,ReplayVideo video,org.springframework.core.env.Environment env){
+        this.journal=journal;this.video=video;
+        publicBase=env.getProperty("ASTRO_WEB_PUBLIC_URL","").replaceFirst("/+$","");
+        int port=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);
+        webPort=port>0?port:env.getProperty("server.port",Integer.class,8765);
+    }
+    private Object handoff(Map<String,Object> run,HttpServletRequest req){
+        String host=req.getLocalAddr();if(host.contains(":")&&!host.startsWith("["))host="["+host+"]";
+        String replayUrl=(publicBase.isEmpty()?req.getScheme()+"://"+host+":"+webPort:publicBase)+"/replay";
+        var result=new LinkedHashMap<>(run);
+        result.put("replayUrl",replayUrl);result.put("userMessage","请立即转交给用户：本次运行的复盘地址是 "+replayUrl+" ，session key 是 "+run.get("sessionKey")+" 。");
+        return result;
+    }
+    @PostMapping("/api/agent/runs") Object register(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody RunJournal.Registration r,HttpServletRequest req){return handoff(journal.register(auth,req.getRemoteAddr(),r),req);}
+    @GetMapping("/api/agent/run") Object run(@RequestHeader(value="Authorization",required=false) String auth,HttpServletRequest req){return handoff(journal.status(auth),req);}
     @PostMapping("/api/agent/steps") Object record(@RequestHeader(value="Authorization",required=false) String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,@RequestBody RunJournal.Action action,HttpServletRequest req){return journal.submit(auth,req.getRemoteAddr(),retry,action);}
     @GetMapping("/api/agent/catalog") Object read(@RequestHeader(value="Authorization",required=false) String auth,HttpServletRequest req){

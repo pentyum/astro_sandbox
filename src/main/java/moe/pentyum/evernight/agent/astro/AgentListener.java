@@ -1,7 +1,8 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.io.IOException;
-import java.util.Set;
+import java.util.*;
+import java.util.regex.*;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.apache.catalina.connector.Connector;
@@ -15,38 +16,65 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @Configuration
 class AgentListener {
-    private static final Set<String> PUBLIC_FILES=Set.of("/observe","/api/observe/endpoint","/login","/protocol.js","/observer.js","/style.css","/viewer.js",
+    private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie)?");
+    private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream)?");
+    private static final Set<String> PUBLIC_READ=Set.of("/watch","/watch.js","/replay","/replay-key","/replay-key.js","/archives.js",
+        "/api/watch/runs","/api/watch/earth","/api/replay/self","/observe","/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
+    private static final Set<String> PUBLIC_POST=Set.of("/api/replay/session","/replay/leave","/api/observe/games");
+
     @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
-        return factory->{int port=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);
-            if(port>0){Connector c=new Connector("org.apache.coyote.http11.Http11NioProtocol");c.setPort(port);
-                c.setProperty("address",env.getProperty("ASTRO_AGENT_BIND","0.0.0.0"));factory.addAdditionalConnectors(c);}
+        return factory->{
+            addConnector(factory,env,"ASTRO_AGENT",8768);
+            addConnector(factory,env,"ASTRO_WEB",8766);
         };
     }
+    private static void addConnector(TomcatServletWebServerFactory factory,Environment env,String config,int defaultPort){
+        int port=env.getProperty(config+"_PORT",Integer.class,defaultPort);
+        if(port<=0)return;
+        var c=new Connector("org.apache.coyote.http11.Http11NioProtocol");c.setPort(port);
+        c.setProperty("address",env.getProperty(config+"_BIND","0.0.0.0"));factory.addAdditionalConnectors(c);
+    }
+    private static boolean ownArchive(String path,boolean read,boolean post,HttpServletRequest req){
+        Matcher m=ARCHIVE.matcher(path);
+        if(!m.matches()||!m.group(1).equals(ReplayAccess.run(req)))return false;
+        return read||(post&&"/video".equals(m.group(2)));
+    }
+    private static void redirect(HttpServletResponse res,String to){
+        res.setStatus(303);res.setHeader("Location",to);
+    }
     @Bean @Order(Ordered.HIGHEST_PRECEDENCE) OncePerRequestFilter isolateAgent(Environment env){
-        final int port=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);
+        int agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);
+        int publicPort=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);
+        String publicOrigin=env.getProperty("ASTRO_WEB_PUBLIC_URL","").replaceFirst("/+$","");
         return new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)throws ServletException,IOException{
-                String uri=req.getRequestURI();
-                boolean agentRead="GET".equals(req.getMethod())&&Set.of("/api/agent/catalog","/api/agent/run").contains(uri);
-                boolean agentWrite="POST".equals(req.getMethod())&&Set.of("/api/agent/runs","/api/agent/steps").contains(uri);
-                boolean observerRoute=agentRead||agentWrite;
-                if(req.getLocalPort()==port&&!observerRoute){res.setStatus(404);return;}
-                res.setHeader("Cache-Control","no-store");
-                res.setHeader("Referrer-Policy","no-referrer");
-                res.setHeader("X-Content-Type-Options","nosniff");
-                boolean get=req.getMethod().equals("GET")||req.getMethod().equals("HEAD");
-                if(!observerRoute&&req.getHeader("Authorization")!=null){res.setStatus(403);return;}
-                if(!(observerRoute || (get&&PUBLIC_FILES.contains(uri))
-                        || ("POST".equals(req.getMethod())&&(uri.equals("/login")||uri.equals("/api/observe/games"))))
-                        && !PlayerAccess.loggedIn(req)){
-                    if(get&&uri.equals("/")){res.setStatus(303);res.setHeader("Location","/observe");}
-                    else if(get&&uri.equals("/archives")){PlayerAccess.rememberArchive(req);res.setStatus(303);res.setHeader("Location","/login");}
-                    else if(get&&uri.equals("/index.html")){res.setStatus(303);res.setHeader("Location","/login");}
-                    else {res.setStatus(401);res.setContentType("application/json;charset=UTF-8");res.getWriter().write("{\"error\":\"需要登录上帝视图\",\"loginRequired\":true}");}
-                    return;
+                String path=req.getRequestURI(),method=req.getMethod();
+                boolean get="GET".equals(method),read=get||"HEAD".equals(method),post="POST".equals(method);
+                boolean agentRoute=(get&&Set.of("/api/agent/catalog","/api/agent/run").contains(path))
+                    ||(post&&Set.of("/api/agent/runs","/api/agent/steps").contains(path));
+                boolean agentPortOnly=req.getLocalPort()==agentPort,publicPortOnly=req.getLocalPort()==publicPort;
+                res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","no-referrer");res.setHeader("X-Content-Type-Options","nosniff");
+                if(agentPortOnly&&!agentRoute){res.setStatus(404);return;}
+                if(!agentRoute&&req.getHeader("Authorization")!=null){res.setStatus(403);return;}
+                boolean admin=!publicPortOnly&&!agentPortOnly&&PlayerAccess.loggedIn(req);
+                String origin=req.getHeader("Origin");
+                if(!read&&!agentRoute&&origin!=null){
+                    String same=req.getScheme()+"://"+req.getHeader("Host");
+                    if(!same.equals(origin)&&!(publicPortOnly&&origin.equals(publicOrigin))){res.setStatus(403);return;}
                 }
-                chain.doFilter(req,res);
+                if(read&&path.equals("/")&&!admin){redirect(res,"/watch");return;}
+                boolean allowed=agentRoute || admin || (read&&(PUBLIC_READ.contains(path)||LIVE.matcher(path).matches()))
+                    || (post&&PUBLIC_POST.contains(path)) || ownArchive(path,read,post,req)
+                    || (!publicPortOnly&&path.equals("/login")&&(read||post));
+                if(allowed){chain.doFilter(req,res);return;}
+                if(!publicPortOnly&&read&&path.equals("/archives")&&ReplayAccess.run(req)==null){
+                    PlayerAccess.rememberArchive(req);redirect(res,"/login");return;
+                }
+                if(!publicPortOnly&&read&&path.equals("/index.html")){redirect(res,"/login");return;}
+                res.setStatus(ReplayAccess.run(req)==null?401:403);res.setContentType("application/json;charset=UTF-8");
+                res.getWriter().write("{\"error\":\"当前身份无权访问此资源\"}");
             }
         };
     }

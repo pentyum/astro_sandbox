@@ -12,19 +12,28 @@ import tools.jackson.databind.node.ObjectNode;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 @Service
-final class WorldStore {
+class WorldStore {
     record Keys(String ownerKey,String agentKey){}
     private final JdbcTemplate jdbc;private final JsonMapper json;private final SecureRandom rng=new SecureRandom();
     WorldStore(JdbcTemplate jdbc,JsonMapper json){
         this.jdbc=jdbc;this.json=json;
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world (owner_hash BINARY(32) PRIMARY KEY, agent_hash BINARY(32) NOT NULL UNIQUE, settings JSON NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world_invite (invite_hash BINARY(32) PRIMARY KEY,owner_hash BINARY(32) NOT NULL,FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_player_grant (grant_hash BINARY(32) PRIMARY KEY, owner_hash BINARY(32) NOT NULL, FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
     }
-    Keys adopt(String agentKey){
+    @org.springframework.transaction.annotation.Transactional
+    public Keys manageRun(String id){
+        var found=jdbc.queryForList("SELECT owner_hash FROM observatory_run WHERE id=?",byte[].class,id);
+        if(found.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"运行不存在");
+        byte[] owner=found.get(0);String invitation=token();
+        jdbc.update("INSERT INTO observatory_world_invite(invite_hash,owner_hash) VALUES(?,?)",digest(invitation),owner);
+        return grant(owner,invitation);
+    }
+    Keys adopt(String agentKey){return grant(inviteOwner(agentKey),agentKey);}
+    private Keys grant(byte[] world,String agentKey){
         if(agentKey==null||!agentKey.matches("[A-Za-z0-9_-]{32}"))throw denied();
         String owner=token();
-        int count=jdbc.update("INSERT INTO observatory_player_grant (grant_hash,owner_hash) SELECT ?,owner_hash FROM observatory_world WHERE agent_hash=?",digest(owner),digest(agentKey));
-        if(count!=1)throw denied();
+        jdbc.update("INSERT INTO observatory_player_grant(grant_hash,owner_hash) VALUES(?,?)",digest(owner),world);
         return new Keys(owner,agentKey);
     }
     private String token(){byte[] b=new byte[24];rng.nextBytes(b);return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
@@ -35,6 +44,7 @@ final class WorldStore {
     byte[] inviteOwner(String invite){
         if(invite==null||!invite.matches("[A-Za-z0-9_-]{32}"))throw denied();
         var owners=jdbc.queryForList("SELECT owner_hash FROM observatory_world WHERE agent_hash=?",byte[].class,digest(invite));
+        if(owners.isEmpty())owners=jdbc.queryForList("SELECT owner_hash FROM observatory_world_invite WHERE invite_hash=?",byte[].class,digest(invite));
         if(owners.isEmpty())throw denied();return owners.get(0);
     }
     Game runWorld(byte[] ownerHash){

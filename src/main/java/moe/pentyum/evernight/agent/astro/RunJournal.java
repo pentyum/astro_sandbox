@@ -35,8 +35,10 @@ final class RunJournal {
     record Entry(String id,byte[] world,String name,String harness,String model,int steps,boolean finished){}
     private final JdbcTemplate db;private final JsonMapper json;private final TransactionTemplate tx;
     private final WorldStore store;private final Sky sky;private final TargetIndex names;
+    private final org.springframework.context.ApplicationEventPublisher publisher;
     private final SecureRandom random=new SecureRandom();
-    RunJournal(JdbcTemplate db,JsonMapper json,TransactionTemplate tx,WorldStore store,Sky sky,TargetIndex names){
+    RunJournal(JdbcTemplate db,JsonMapper json,TransactionTemplate tx,WorldStore store,Sky sky,TargetIndex names,org.springframework.context.ApplicationEventPublisher publisher){
+        this.publisher=publisher;
         this.db=db;this.json=json;this.tx=tx;this.store=store;this.sky=sky;this.names=names;
         db.execute("""
             CREATE TABLE IF NOT EXISTS observatory_run (
@@ -61,6 +63,10 @@ final class RunJournal {
             }
         }
         db.execute("""
+            CREATE TABLE IF NOT EXISTS observatory_replay_access (
+            key_hash BINARY(32) PRIMARY KEY, run_id CHAR(36) CHARACTER SET ascii NOT NULL UNIQUE,
+            FOREIGN KEY(run_id) REFERENCES observatory_run(id) ON DELETE CASCADE) ENGINE=InnoDB""");
+        db.execute("""
             CREATE TABLE IF NOT EXISTS observatory_step (
             run_id CHAR(36) CHARACTER SET ascii NOT NULL, step_no INT NOT NULL, kind VARCHAR(16) NOT NULL,
             retry_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin, input_hash BINARY(32),
@@ -83,11 +89,13 @@ final class RunJournal {
         byte[] owner=store.inviteOwner(bearer(auth));var rule=store.runWorld(owner).rule();
         String id=UUID.randomUUID().toString();byte[] bytes=new byte[32];random.nextBytes(bytes);
         String key=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String sessionKey=replayKey(key);
         tx.executeWithoutResult(ignored->{
             db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",id,harness,model,sourceIp);
+            db.update("INSERT INTO observatory_replay_access(key_hash,run_id) VALUES(?,?)",hash(sessionKey),id);
         });
-        return Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule);
+        return Map.of("runId",id,"runKey",key,"sessionKey",sessionKey,"name",name,"harness",harness,"model",model,"stationRule",rule);
     }
     private Entry entry(String auth,boolean lock){
         String key=bearer(auth);if(!key.matches("[A-Za-z0-9_-]{43}"))throw unauthorized();
@@ -97,7 +105,21 @@ final class RunJournal {
     }
     Map<String,Object> status(String auth){
         Entry e=entry(auth,false);
-        return Map.of("runId",e.id,"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule());
+        String sessionKey=replayKey(bearer(auth));
+        db.update("INSERT IGNORE INTO observatory_replay_access(key_hash,run_id) VALUES(?,?)",hash(sessionKey),e.id);
+        return Map.of("runId",e.id,"sessionKey",sessionKey,"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule());
+    }
+    private static String replayKey(String runKey){
+        return "replay_"+Base64.getUrlEncoder().withoutPadding().encodeToString(hash("user-replay/v1/"+runKey));
+    }
+    String redeem(String key){
+        if(key==null||!key.matches("replay_[A-Za-z0-9_-]{43}"))throw invalidReplayKey();
+        var rows=db.queryForList("SELECT run_id FROM observatory_replay_access WHERE key_hash=?",String.class,hash(key));
+        if(rows.isEmpty())throw invalidReplayKey();
+        return rows.get(0);
+    }
+    private static ResponseStatusException invalidReplayKey(){
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"session key 无效");
     }
     Capture latest(String auth){
         Entry e=entry(auth,false);
@@ -176,6 +198,7 @@ final class RunJournal {
         db.update("INSERT INTO observatory_step(run_id,step_no,kind,retry_key,input_hash,event,response,sky) VALUES(?,?,?,?,?,?,?,?)",
                 run.id,step,type,retry,input,json.writeValueAsString(event),zip(reply),privateSky);
         db.update("UPDATE observatory_run SET step_count=?,finished=? WHERE id=?",step,type.equals("final"),run.id);
+        publisher.publishEvent(new LiveFeed.Update(run.id,event));
         return reply;
     }
     private static double pick(Double v,double fallback){return v==null?fallback:v;}
