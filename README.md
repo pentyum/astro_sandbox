@@ -1,5 +1,7 @@
 # 原星观测台
 
+当前版本为 1.1.0。[更新日志](CHANGELOG.md)
+
 观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。没有 Agent 时，首页显示杭州地面星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
 ## 开局与数据库
@@ -91,7 +93,7 @@ Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用�
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.0.0.jar
+java -jar target/observatory-1.1.0.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。用 `ASTRO_AGENT_PUBLIC_URL` 设置两个视图复制到提示词里的对外地址，例如 `http://astro.example.org:8768`。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。部署 HTTPS 时，将观众和用户域名转发到网页端口，Agent 域名转发到 Agent 端口。
