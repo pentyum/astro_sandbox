@@ -25,7 +25,6 @@ class AgentListener {
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
     private static final Set<String> SPECTATOR_PAGES=Set.of("/watch","/replay","/replay-key");
     private static final Set<String> SPECTATOR_READ=Set.of("/watch.js","/replay-key.js","/archives.js","/api/watch/runs","/api/watch/earth","/api/replay/self");
-    private static final Set<String> SPECTATOR_POST=Set.of("/api/replay/session","/replay/leave","/spectator/logout");
     @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
         return factory->{
             addConnector(factory,env,"ASTRO_AGENT",8768);
@@ -57,14 +56,18 @@ class AgentListener {
                 boolean agentRoute=(get&&Set.of("/api/agent/catalog","/api/agent/run").contains(path))
                     ||(post&&Set.of("/api/agent/runs","/api/agent/steps").contains(path));
                 boolean agentPortOnly=req.getLocalPort()==agentPort,publicPortOnly=req.getLocalPort()==publicPort;
-                res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","no-referrer");res.setHeader("X-Content-Type-Options","nosniff");
+                res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","same-origin");res.setHeader("X-Content-Type-Options","nosniff");
                 if(agentPortOnly&&!agentRoute){res.setStatus(404);return;}
                 if(!agentRoute&&req.getHeader("Authorization")!=null){res.setStatus(403);return;}
                 boolean admin=!publicPortOnly&&!agentPortOnly&&PlayerAccess.loggedIn(req);
+                boolean sessionExit=post&&(path.equals("/spectator/logout")||path.equals("/replay/leave")
+                    ||(!publicPortOnly&&path.equals("/logout")));
                 String origin=req.getHeader("Origin");
                 if(!read&&!agentRoute&&origin!=null){
                     String same=req.getScheme()+"://"+req.getHeader("Host");
-                    if(!same.equals(origin)&&!(publicPortOnly&&origin.equals(publicOrigin))){res.setStatus(403);return;}
+                    // Native forms can redact Origin; a reverse proxy can also change the backend origin.
+                    boolean sameOriginExit=sessionExit&&"same-origin".equals(req.getHeader("Sec-Fetch-Site"));
+                    if(!same.equals(origin)&&!(publicPortOnly&&origin.equals(publicOrigin))&&!sameOriginExit){res.setStatus(403);return;}
                 }
                 boolean spectator=PlayerAccess.canWatch(req.getSession(false),!publicPortOnly&&!agentPortOnly);
                 if(read&&path.equals("/")&&!admin){redirect(res,spectator?"/watch":"/spectator/login");return;}
@@ -72,8 +75,8 @@ class AgentListener {
                     redirect(res,"/spectator/login?next="+path.substring(1));return;
                 }
                 boolean spectatorRoute=(read&&(SPECTATOR_PAGES.contains(path)||SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()))
-                    ||(post&&SPECTATOR_POST.contains(path));
-                boolean allowed=agentRoute||admin||(read&&PUBLIC_READ.contains(path))
+                    ||(post&&path.equals("/api/replay/session"));
+                boolean allowed=agentRoute||admin||sessionExit||(read&&PUBLIC_READ.contains(path))
                     ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/observe/games")))
                     ||(spectator&&(spectatorRoute||ownArchive(path,read,post,req)))
                     ||(!publicPortOnly&&path.equals("/login")&&(read||post));

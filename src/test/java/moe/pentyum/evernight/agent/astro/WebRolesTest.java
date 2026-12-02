@@ -20,6 +20,29 @@ class WebRolesTest {
         gate.doFilter(request,response,(rq,rs)->((jakarta.servlet.http.HttpServletResponse)rs).setStatus(204));
         return response.getStatus();
     }
+    @Test void logoutAcceptsNativeSameOriginFormsAndExpiredSessions()throws Exception{
+        for(String path:new String[]{"/spectator/logout","/replay/leave","/logout"}){
+            int port=path.equals("/logout")?8765:8766;
+            assertEquals(204,status(port,"POST",path,Role.GUEST));
+            assertEquals(204,form(port,path,"null","same-origin"));
+            assertEquals(204,form(port,path,"https://portal.example.org","same-origin"));
+            assertEquals(403,form(port,path,"https://other.example.org","cross-site"));
+            assertEquals(403,form(port,path,"null","same-site"));
+            assertEquals(404,form(8768,path,"null","same-origin"));
+        }
+        assertEquals(403,form(8765,"/api/population/regenerate","null","same-origin"));
+        assertEquals(403,form(8766,"/logout","null","same-origin"));
+    }
+    private int form(int port,String path,String origin,String fetchSite)throws Exception{
+        var request=new MockHttpServletRequest("POST",path);request.setLocalPort(port);
+        request.addHeader("Host","127.0.0.1:"+port);request.addHeader("Origin",origin);request.addHeader("Sec-Fetch-Site",fetchSite);
+        request.getSession().setAttribute("observatory.spectator",true);
+        request.getSession().setAttribute("observatory.player",true);
+        var response=new MockHttpServletResponse();
+        gate.doFilter(request,response,(rq,rs)->((jakarta.servlet.http.HttpServletResponse)rs).setStatus(204));
+        assertEquals("same-origin",response.getHeader("Referrer-Policy"));
+        return response.getStatus();
+    }
     @Test void spectatorPasswordPrecedesWatchingOrRedeeming()throws Exception{
         for(var role:new Role[]{Role.GUEST,Role.LEGACY_REPLAY,Role.ADMIN}){
             for(String path:new String[]{"/api/watch/runs","/api/watch/runs/"+FIRST,"/api/watch/runs/"+FIRST+"/stream","/api/watch/earth","/api/replay/self"}){
