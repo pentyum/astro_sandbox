@@ -1,5 +1,6 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.media.MediaTool;
 import java.io.*;
 import java.nio.channels.*;
 import java.nio.file.*;
@@ -62,11 +63,13 @@ final class ReplayVideo {
             Process process=null;
             try{
                 writeManifest(id,manifest);
-                process=new ProcessBuilder(python.toString(),renderer.toString(),manifest.toString(),partial.toString())
-                        .redirectErrorStream(true).redirectOutput(folder.resolve("render.log").toFile()).start();
+                var builder=new ProcessBuilder(python.toString(),renderer.toString(),manifest.toString(),partial.toString())
+                        .redirectErrorStream(true).redirectOutput(folder.resolve("render.log").toFile());
+                builder.environment().put("ASTRO_MEDIA_COMMAND",json.writeValueAsString(mediaCommand()));
+                process=builder.start();
                 if(process.waitFor()!=0||!Files.isRegularFile(partial)||Files.size(partial)<1024)throw new IOException("视频编码失败，详见任务日志");
                 long size=Files.size(partial);
-                Files.move(partial,root.resolve(id+".mp4"),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+                moe.pentyum.evernight.agent.media.ReplayEncoder.publish(partial,root.resolve(id+".mp4"));
                 db.update("UPDATE observatory_video SET state='ready',bytes=?,error_text='' WHERE run_id=?",size,id);
             }catch(InterruptedException stop){
                 if(process!=null){process.descendants().forEach(ProcessHandle::destroy);process.destroy();}
@@ -77,15 +80,22 @@ final class ReplayVideo {
             }finally{Files.deleteIfExists(manifest);Files.deleteIfExists(partial);}
         }
     }
+    private static List<String> mediaCommand(){
+        String java=Path.of(System.getProperty("java.home"),"bin","java").toString();
+        String main=MediaTool.class.getName(),cp=System.getProperty("java.class.path");
+        if ("file".equals(MediaTool.class.getProtectionDomain().getCodeSource().getLocation().getProtocol()))
+            return List.of(java,"-cp",cp,main);
+        return List.of(java,"-Dloader.main="+main,"-cp",cp,"org.springframework.boot.loader.launch.PropertiesLauncher");
+    }
     private void writeManifest(String id,Path file)throws IOException{
-        var archive=journal.archive(id);
+        var archive=journal.godView(id);
         try(BufferedWriter out=Files.newBufferedWriter(file)){
             out.write("{");for(String k:List.of("agentName","harness","model","worldTitle","stationName")){
-                out.write(json.writeValueAsString(k)+":"+json.writeValueAsString(archive.get(k))+",");
+                out.write(json.writeValueAsString(k)+":"+json.writeValueAsString(archive.state().get(k))+",");
             }
             out.write("\"steps\":[");boolean first=true;
-            for(Object o:(List<?>)archive.get("steps")){
-                var step=(RunJournal.Event)o;ObjectNode node=json.valueToTree(step);
+            for(var step:archive.events()){
+                ObjectNode node=json.valueToTree(step);
                 node.remove("sourceIp");
                 if(step.type().equals("observation"))node.set("stars",json.valueToTree(journal.frame(id,step.step())));
                 if(!first)out.write(",");first=false;out.write(json.writeValueAsString(node));

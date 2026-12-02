@@ -6,7 +6,7 @@
 <div class="watch-actions" x-show="gameId" x-cloak><button @click="copyInvite()" :disabled="inviting" x-text="copied?'已复制提示词':'复制提示词'"></button><button @click="dialog='end';endPassword='';error=''">结束本局</button></div>
 </section>
 <section class="sidecard lobby-secret" x-cloak x-show="newPassword"><label>本局结束密码<input readonly :type="reveal?'text':'password'" :value="newPassword" @focus="$event.target.select()"></label><button @click="reveal=!reveal" x-text="reveal?'隐藏密码':'显示密码'"></button><p class="note">本浏览器已记住密码。在其他浏览器结束本局时需输入此密码。</p></section>
-<section class="sidecard" x-show="prompt" x-cloak><label>发送给 Agent 的邀请提示词<textarea rows="7" class="wide" x-ref="prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label><p class="note" x-show="!copied">可选中上方提示词复制。</p><button @click="prompt=''">收起</button></section>
+<section class="sidecard" x-show="prompt" x-cloak><label>发送给 Agent 的邀请提示词<textarea rows="4" class="wide" x-ref="prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label><p class="note" x-show="!copied">可选中上方提示词复制。</p><button @click="prompt=''">收起</button></section>
 <div class="page-title watch-title"><div><p class="eyebrow">观众 · 上帝视角</p><h1 x-text="run?'实时观测':(station||'地球')+'星空'">地球星空</h1></div><div class="watch-search finder" x-show="mode==='sky'" @keydown.escape="q=''" @click.outside="q=''">
 <label for="watch-search">查找当前可见天体</label><input id="watch-search" type="search" x-model="q" autocomplete="off" @keydown.enter.prevent="if(matches().length) pick(matches()[0].id,true)">
 <div class="matches" x-show="q.trim()" x-cloak><template x-for="o in matches()" :key="o.id"><button @click="pick(o.id,true)" x-text="o.display_name"></button></template><p x-show="!matches().length">没有匹配的可见天体</p></div>

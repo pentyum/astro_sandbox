@@ -1,5 +1,6 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.interaction.AgentModels;
 import java.time.Duration;
 import java.util.*;
 import jakarta.servlet.http.*;
@@ -56,7 +57,7 @@ final class GameLobbyApi {
         return result;
     }
     List<Map<String,Object>> active(byte[] owner){
-        return db.queryForList("""
+        var agents=db.queryForList("""
             SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
                    LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
                    station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
@@ -77,11 +78,16 @@ final class GameLobbyApi {
                 bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name'
             )) parent ON station.kind='moon' AND parent.bodyKey=station.parentKey
             WHERE r.owner_hash=? AND r.finished=FALSE ORDER BY r.created_at,r.id""",owner);
+        for(var agent:agents){
+            var family=AgentModels.identify((String)agent.get("model"));
+            agent.put("modelFamily",family==null?null:family.key());
+        }
+        return agents;
     }
     @GetMapping(BASE+"/{id}/runs")
     Object roster(@PathVariable UUID id,HttpServletRequest req){
         var room=store.room(id.toString(),false);
-        if(room.closed())throw WorldStore.closed();
+        room.requireOpen(WorldStore::closed);
         return Map.of("runs",active(room.owner()),"remembered",room.accepts(cookie(req,id.toString())));
     }
     @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id){return store.invite(id.toString());}

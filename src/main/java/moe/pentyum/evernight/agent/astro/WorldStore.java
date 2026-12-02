@@ -1,5 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.interaction.SessionTokens;
+import moe.pentyum.evernight.agent.interaction.Match;
 import java.security.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -46,7 +48,7 @@ class WorldStore {
         jdbc.update("INSERT INTO observatory_player_grant(grant_hash,owner_hash) VALUES(?,?)",digest(owner),world);
         return new Keys(owner,agentKey);
     }
-    private String token(){byte[] b=new byte[24];rng.nextBytes(b);return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
+    private String token(){return SessionTokens.base64Url(24);}
     private static byte[] digest(String s){
         try{return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.US_ASCII));}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
@@ -147,14 +149,14 @@ class WorldStore {
         if(rows.isEmpty()||!rows.get(0))throw closed();
     }
     static ResponseStatusException closed(){return new ResponseStatusException(HttpStatus.CONFLICT,"对局已结束");}
-    record Room(byte[] owner,byte[] closeHash,boolean closed){
+    record Room(String id,byte[] owner,byte[] closeHash,boolean closed) implements Match {
         boolean accepts(String password){
             return password!=null&&password.matches("[A-Za-z0-9_-]{32}")&&MessageDigest.isEqual(closeHash,digest(password));
         }
     }
     Room room(String id,boolean lock){
         var rows=jdbc.query("SELECT owner_hash,close_hash,closed_at FROM observatory_game WHERE id=?"+(lock?" FOR UPDATE":""),
-                (r,n)->new Room(r.getBytes(1),r.getBytes(2),r.getTimestamp(3)!=null),id);
+                (r,n)->new Room(id,r.getBytes(1),r.getBytes(2),r.getTimestamp(3)!=null),id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"对局不存在");
         return rows.get(0);
     }

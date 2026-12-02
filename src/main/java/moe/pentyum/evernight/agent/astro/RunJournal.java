@@ -1,5 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.interaction.SessionTokens;
+import moe.pentyum.evernight.agent.interaction.GodView;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -107,8 +109,7 @@ final class RunJournal {
         String harness=identity(req.harness(),"harness（运行框架）",160);
         String model=identity(req.model(),"模型名",160);
         byte[] owner=store.inviteOwner(bearer(auth));var rule=store.runWorld(owner).rule();
-        String id=UUID.randomUUID().toString();byte[] bytes=new byte[32];random.nextBytes(bytes);
-        String key=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String id=UUID.randomUUID().toString(),key=SessionTokens.base64Url(32);
         tx.executeWithoutResult(ignored->{
             store.requireOpen(owner);
             db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
@@ -319,13 +320,22 @@ final class RunJournal {
         },after,id);
     }
     Map<String,Object> archive(String id){
+        var view=godView(id);
+        var result=new LinkedHashMap<>(view.state());
+        result.put("steps",view.events());
+        return result;
+    }
+    GodView<Map<String,Object>,Event> godView(String id){
+        return tx.execute(ignored->readGodView(id));
+    }
+    private GodView<Map<String,Object>,Event> readGodView(String id){
         var rows=db.queryForList("SELECT owner_hash,agent_name,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,registration_ip,finished,archived,step_count FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?",id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录");
         var row=rows.get(0);var world=store.runWorld((byte[])row.get("owner_hash")).world();
         var events=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? ORDER BY step_no",String.class,id).stream().map(v->json.readValue(v,Event.class)).toList();
-        var details=new LinkedHashMap<String,Object>(Map.of("id",id,"agentName",row.get("agent_name"),"harness",row.get("harness"),"model",row.get("model"),"worldTitle",world.title(),"stationName",world.station().name(),"finished",row.get("finished"),"archived",row.get("archived"),"steps",events));
+        var details=new LinkedHashMap<String,Object>(Map.of("id",id,"agentName",row.get("agent_name"),"harness",row.get("harness"),"model",row.get("model"),"worldTitle",world.title(),"stationName",world.station().name(),"finished",row.get("finished"),"archived",row.get("archived")));
         details.put("registrationIp",row.get("registration_ip"));
-        return details;
+        return new GodView.Snapshot<>(Collections.unmodifiableMap(details),events);
     }
     TargetAstrometry frameTarget(String id,int step,String ref){
         var found=db.queryForList("""

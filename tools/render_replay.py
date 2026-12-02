@@ -822,44 +822,8 @@ def render(input_file, output_file, fps):
             "ffconcat version 1.0\n" + "\n".join(clips) + "\n", encoding="utf-8"
         )
         movie = work / "movie.mp4"
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-nostdin",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "1",
-                "-i",
-                str(playlist),
-                "-f",
-                "s16le",
-                "-ar",
-                str(HZ),
-                "-ac",
-                "1",
-                "-i",
-                str(work / "track.pcm"),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "96k",
-                "-movflags",
-                "+faststart",
-                str(movie),
-            ],
-            check=True,
-        )
+        subprocess.run([sys.executable, str(Path(__file__).with_name("replay_media.py")),
+                        "mux", str(playlist), str(work / "track.pcm"), str(HZ), str(movie)], check=True)
         os.replace(movie, output_file)
 
 

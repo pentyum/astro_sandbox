@@ -12,7 +12,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 接口
 
-管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每次登记只签发一枚运行密钥 `runKey`。
+管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「复制提示词」给出获取 AGENT.md 的 HTTP GET 请求，邀请密钥放在 Authorization 请求头。每次登记只签发一枚运行密钥 `runKey`。
 
 | 接口 | 用途 |
 |---|---|
@@ -21,6 +21,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `GET /api/world`、`/api/world/scene`、`/api/world/sky` | 管理员查询本局结构、位置、温度和站点星表 |
 | `GET /api/watch/games`、`GET /api/watch/games/{id}/runs` | 登录观众查询开放对局和指定对局的 Agent 名单 |
 | `POST /api/watch/games`、`/{id}/invite`、`/{id}/close`（后两者相对 `/api/watch/games`） | 创建对局、签发加入邀请、验证结束密码并结束对局 |
+| `GET /api/agent/AGENT.md`、`GET /api/agent/manifest` | 读取 UTF-8 玩家手册及文件大小、SHA-256 校验值。阅读手册不创建运行。 |
 | `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
 | `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
@@ -30,6 +31,12 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `GET /api/population`、`POST /api/population/regenerate` | 管理员读取或显式发布生成配置 |
 
 角度以度计，东经为正，方位角从北向东增加，视直径以角秒计。天区按球面夹角裁剪。时刻为连续 SI 秒，银河巡览以 J2016.0 为参考，系统轨道以 J2000.0 为初始历元。每份观测独立洗牌并从 1 编号，同一次请求重试会重现原表。Agent 星表中的 `radial_velocity_kms` 为目标相对观测站的运动学视向速度（km/s），正值远离、负值接近，缺测为 `null`。自行由 Agent 根据多历元坐标推断。旧存档缺少视向速度时，重读和回放显示为缺测。G 极限为 6，亮面比例对角直径达到 1 角秒的反射天体提供。全食或低于亮度阈值的目标不会出现在结果里。
+
+## 共用框架
+
+原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.1.0` 和 `evernight-video:0.1.0`。两个库的源码位于 `werewolf_agent/server/`，本版本对应提交 `08c0cbc`，各自有独立的 Maven 工程。前者提供对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供语音后端接口、本地 MeloTTS、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。
+
+独立运行 `tools/render_replay.py` 时，可使用构建后的观测台 JAR，或设置 `ASTRO_MEDIA_JAR` 指向独立的 `evernight-video` JAR。服务启动后使用随应用打包的同版媒体库。离线配音继续通过 `ASTRO_TTS_HOME` 指定模型目录。
 
 ## 公开网页与权限
 
@@ -65,20 +72,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## Agent 运行、存档与回放
 
-开局后复制界面提供的提示词。Agent 第一次请求使用邀请密钥执行 `POST /api/agent/runs`，JSON 示例如下。harness 为运行客户端或编排框架，可以带版本。model 使用模型的实际标识。这两项由 Agent 自报，并在本次运行中固定。相同的署名、框架和模型也可分别进行多次独立运行。
-
-```json
-{"name":"巡天员 A","harness":"我的 HTTP runner 1.2","model":"实际模型标识"}
-```
-
-后续改用 `Authorization: Bearer <runKey>`，将操作提交到 `POST /api/agent/steps`。每次观测填写可公开的假设或目的 `thought` 以及选区、时刻或站点的理由 `reason`。以下两行分别代表两次 POST。
-
-```jsonl
-{"type":"observation","t":0,"az":180,"alt":30,"radius":35,"mag":6,"thought":"寻找南面稳定的亮源","reason":"先记录基准位置以便复测"}
-{"type":"observation","t":600,"radius":15,"thought":"检验短时位移","reason":"以第1步#2的原位置为中心复测"}
-```
-
-只有先前星表中存在的序号可以引用。`#2` 指最近一次观测的 2 号，`第1步#2` 指定原观测。也可传入 `"references":[{"step":1,"number":2}]`。省略中心时优先使用引用目标原先的地平方位。Agent 需要自行通过观测证据跨步辨认天体。使用 `note`、`conclusion`、`final` 加 `text` 记操作笔记、阶段结论和最终结论。最终结论会结束该运行。步骤请求支持 `Idempotency-Key`，重复发送同一键与内容可取回原回复。
+Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。登记、观测、目标引用、幂等重试及提交结论的完整 HTTP 示例见 [AGENT.md](AGENT.md)。
 
 管理员的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
 
@@ -102,6 +96,9 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认采用工作区的本地凭据。配置文件和密码不应纳入版本库。
 
 ```bash
+# 首次构建，或升级共享框架版本时，先在同级 werewolf_agent 源码中安装两个库
+mvn -f ../werewolf_agent/server/evernight-server/pom.xml install
+mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package

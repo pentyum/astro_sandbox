@@ -74,7 +74,7 @@ document.addEventListener('alpine:init',()=>{
   async openPopulation(){this.stopPlay();try{let p=await this.api('/population');this.rules=p.rules;this.popVersion=p.version;this.systems=p.systems;this.panel='population';}catch(e){this.error=e.message;}},
   async regenerate(){this.submitting=true;try{let p=await this.api('/population/regenerate',{method:'POST',data:this.rules});this.popVersion=p.version;this.systems=p.systems;this.regenConfirm=false;this.panel='';this.status='已发布行星目录 v'+p.version;}catch(e){this.dialogError=e.message;}finally{this.submitting=false;}},
   openPrompt(){this.stopPlay();this.panel='prompt';},
-  promptText(){if(!this.keys)return '';return observationPrompt(this.agentBase.trim(),this.keys.agentKey,this.world?.stationRule);},
+  promptText(){if(!this.keys)return '';return observationPrompt(this.agentBase.trim(),this.keys.agentKey);},
   goObserver(){
    if(this.keys)sessionStorage.setItem('astro-blind-key',this.keys.agentKey);
    const form=document.createElement('form');form.method='post';form.action='/logout';document.body.append(form);form.submit();

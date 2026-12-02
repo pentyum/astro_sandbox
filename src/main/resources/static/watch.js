@@ -9,24 +9,12 @@ document.addEventListener('alpine:init',()=>{
  }
  const {now,calendar}=skyClock;
  let browseGame='',pinned=false,browseRequest=null;
- // Match the reported model, including provider-prefixed IDs such as openrouter/anthropic/claude-… .
- const modelFamilies=[
-  ['openai',/^(?:openai|chatgpt|gpt|o[1-9]\d*)(?=$|[\s._:-]|\d)/],
-  ['claude',/^(?:claude|anthropic)(?=$|[\s._:-]|\d)/],
-  ['gemini',/^gemini(?=$|[\s._:-]|\d)/],['gemma',/^gemma(?=$|[\s._:-]|\d)/],
-  ['deepseek',/^(?:deepseek|深度求索)/],['qwen',/^(?:qwen|qwq|qvq|通义千问|千问)/],
-  ['grok',/^grok(?=$|[\s._:-]|\d)/],['meta',/^(?:meta-)?llama/],
-  ['mistral',/^(?:mistral|mixtral|codestral|devstral|ministral)/],
-  ['zai',/^(?:glm|chatglm|zhipu|智谱)/],['kimi',/^(?:kimi|moonshot|月之暗面)/],
-  ['minimax',/^minimax/],['doubao',/^(?:doubao|豆包)/]
- ];
- function modelBadge(model){
-  const parts=(model||'').trim().toLowerCase().split('/').filter(Boolean).reverse();
-  for(const part of parts){
-   const family=modelFamilies.find(([,pattern])=>pattern.test(part));
-   if(family)return {icon:family[0]};
-  }
-  const letters=(parts[0]||'').match(/[\p{L}\p{N}]/gu)||[];
+ const icons=new Set(['claude','openai','gemini','gemma','deepseek','qwen','kimi','doubao','mistral','grok','meta','zai','minimax']);
+ function modelBadge(model,family){
+  const icon=family==='glm'?'zai':family;
+  if(icons.has(icon))return {icon};
+  const name=(model||'').split('/').filter(Boolean).at(-1)||'';
+  const letters=name.match(/[\p{L}\p{N}]/gu)||[];
   return {initials:letters.slice(0,2).join('').toUpperCase()||'?'};
  }
  const degrees=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
@@ -71,7 +59,7 @@ document.addEventListener('alpine:init',()=>{
   async refreshRoster(id){
    const v=++rosterVersion,r=await get('/api/watch/games/'+id+'/runs');
    if(!active||v!==rosterVersion||id!==this.gameId)return;
-   this.remembered=r.remembered;this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model)}));
+   this.remembered=r.remembered;this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model,agent.modelFamily)}));
    const current=this.runs.find(agent=>agent.id===this.run);
    if(this.moving||pinned)return;
    if(!this.runs.length){if(this.run||!snapshot)await this.select('');}
@@ -225,16 +213,16 @@ document.addEventListener('alpine:init',()=>{
     this.dialog='';
     clearTimeout(poll);listVersion++;
     const switched=this.switchGame(game.gameId);
-    this.newPassword=game.gamePassword;invitation={agentKey:game.agentKey,stationRule:game.stationRule};
+    this.newPassword=game.gamePassword;invitation=game.agentKey;
     await switched;await this.refreshList();
    }catch(e){this.error=e.message;}finally{this.busy=false;}
   },
   async copyInvite(){
    const id=this.gameId;if(!id)return;this.inviting=true;this.error='';
    try{
-    const data=invitation||await get('/api/watch/games/'+id+'/invite',{method:'POST'});
+    const key=invitation||(await get('/api/watch/games/'+id+'/invite',{method:'POST'})).agentKey;
     if(id!==this.gameId)return;
-    invitation=data;this.prompt=observationPrompt(agentServiceBase(config),data.agentKey,data.stationRule);
+    invitation=key;this.prompt=observationPrompt(agentServiceBase(config),key);
     try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}
     catch{this.copied=false;this.$nextTick(()=>{this.$refs.prompt.focus();this.$refs.prompt.select();});}
    }catch(e){if(id===this.gameId)this.error=e.message;}finally{this.inviting=false;}

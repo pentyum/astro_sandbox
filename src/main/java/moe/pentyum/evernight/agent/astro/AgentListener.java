@@ -55,7 +55,8 @@ class AgentListener {
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)throws ServletException,IOException{
                 String path=req.getRequestURI(),method=req.getMethod();
                 boolean get="GET".equals(method),read=get||"HEAD".equals(method),post="POST".equals(method);
-                boolean agentRoute=(get&&Set.of("/api/agent/catalog","/api/agent/run").contains(path))
+                boolean agentRoute=(read&&Set.of("/api/agent/AGENT.md","/api/agent/manifest").contains(path))
+                    ||(get&&Set.of("/api/agent/catalog","/api/agent/run").contains(path))
                     ||(post&&Set.of("/api/agent/runs","/api/agent/steps").contains(path));
                 boolean agentPortOnly=req.getLocalPort()==agentPort,publicPortOnly=req.getLocalPort()==publicPort;
                 res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","same-origin");res.setHeader("X-Content-Type-Options","nosniff");
