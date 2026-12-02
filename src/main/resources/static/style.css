@@ -14,9 +14,9 @@
 @media(max-width:750px){.archive-layout{grid-template-columns:1fr}.archive-layout>aside{display:block}.run-list{max-height:180px}}
 
 .archive-layout.personal{grid-template-columns:minmax(0,1fr)}
-.watch-status{color:var(--aqua)}.live-step{overflow-wrap:anywhere;white-space:pre-wrap}.watch-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.watch-sky{height:clamp(320px,61vh,780px)}.watch-panel .sidecard{margin-bottom:10px}.watch-panel input{max-width:100%}
+.watch-status{color:var(--aqua)}.live-step{overflow-wrap:anywhere;white-space:pre-wrap}.watch-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.watch-sky{height:clamp(320px,61vh,780px)}
 
-.watch-panel .roster{min-width:0}
+.watch-panel,.watch-observation,.watch-dossier{min-width:0}
 .roster-heading,.roster-title,.roster-model,.roster-line{display:flex;align-items:center;gap:8px}
 .roster-heading,.roster-title{justify-content:space-between}
 .roster-heading h3{margin:0}.roster-heading>span,.roster-id{color:var(--muted);font-size:.73rem}
@@ -32,5 +32,27 @@
 @media(max-width:700px){.watch-panel .roster{grid-column:1/-1}.roster-list{max-height:27rem}}
 
 .lobby-bar,.lobby-secret{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:12px 0}.lobby-bar{justify-content:space-between;border-bottom:1px solid var(--line);padding:0 0 12px}.lobby-bar label,.lobby-secret label{display:flex;align-items:center;gap:8px;margin:0}.lobby-bar select{width:auto;max-width:65vw}.lobby-secret input{width:min(65vw,310px)}.lobby-secret .note{margin:0}
-.browse-steps{display:flex;gap:6px;margin-bottom:12px}.browse-steps select{flex:1;min-width:0}.browse-card input{width:100%;min-width:0}
-@media(max-width:700px){.watch-panel .browse-card{grid-column:1/-1}}
+.browse-steps{display:flex;gap:6px;margin-bottom:12px}.browse-steps select{flex:1;min-width:0}.browse-card input:not([type=checkbox]){width:100%;min-width:0}
+
+.watch-layout{display:grid;grid-template-columns:clamp(195px,17vw,280px) minmax(0,1fr) clamp(245px,21vw,340px);gap:clamp(10px,1vw,18px);align-items:start}
+.watch-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));align-items:start;gap:12px;margin-top:12px}
+.watch-controls .sidecard{min-width:0}.watch-controls input{min-width:0;max-width:100%}
+.watch-dossier h2{margin:0;font-size:1.03rem}.station-identity{display:grid;gap:3px;margin-top:14px;overflow-wrap:anywhere}
+.station-identity strong{font-size:1.4rem}.station-identity span{font-size:.85rem;color:var(--muted)}
+.watch-dossier .fact-grid{grid-template-columns:1fr;gap:0}.watch-dossier details{border-top:1px solid var(--line)}
+.watch-dossier summary{padding:12px 0;color:var(--aqua);font-size:.95rem;font-weight:600;cursor:pointer}.watch-dossier summary:focus-visible{outline:2px solid var(--aqua);outline-offset:2px}
+.watch-dossier details[open]{padding-bottom:12px}.watch-dossier details:last-child[open]{padding-bottom:0}
+.watch-title{display:grid;grid-template-columns:auto minmax(200px,1fr) auto;align-items:end}.watch-title .tabs{grid-column:3}
+.watch-search{position:relative;justify-self:center;width:min(320px,100%);z-index:5}.watch-search input{width:100%}
+.watch-search .matches{position:absolute;top:calc(100% + 4px);left:0;right:0;background:#15212d;border:1px solid var(--line);border-radius:7px;padding:4px 10px}
+.watch-search .matches p{font-size:.85rem;color:var(--muted);margin:8px 0}
+@media(min-width:701px) and (max-width:960px){
+ .watch-layout{grid-template-columns:minmax(195px,29%) minmax(0,1fr)}
+ .watch-panel{grid-row:1/3}.watch-dossier{grid-column:2}
+}
+@media(max-width:700px){
+ .watch-layout{grid-template-columns:minmax(0,1fr);gap:12px}.watch-panel{grid-template-columns:minmax(0,1fr)}
+ .watch-title{grid-template-columns:minmax(0,1fr) auto;align-items:center}.watch-title .tabs{grid-column:2;grid-row:1}
+ .watch-search{grid-column:1/-1;grid-row:2;width:100%}.watch-panel .roster-list{max-height:15rem}.watch-controls{grid-template-columns:minmax(0,1fr)}
+}
+.target-astrometry,.archive-sky .view-tags{white-space:pre-line;overflow-wrap:anywhere}.archive-sky .view-tags{max-width:80%}

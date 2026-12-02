@@ -2,14 +2,11 @@ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
  let viewer=null,timer=null,requestNo=0,latestController=null,rawRows=[],rawWorld=null,rawScene=null,editOriginal={},pendingPlay=false;
  let visibleRefs={},selectionStamp=0,searchStamp=0;
- const fmt=(v,n=6)=>Number.isFinite(v)?new Intl.NumberFormat('zh-CN',{maximumSignificantDigits:n}).format(v):'—';
- const days=v=>v<2?fmt(v*24)+' 小时':fmt(v,7)+' 天';
- const distance=(km,moon)=>moon?fmt(km)+' km':fmt(km/149597870.7)+' AU';
  const labels={new:'随机开局',prompt:'Agent 观测提示词',edit:'天体与落点设置',population:'行星生成设置'};
  const keyStore='astro-observatory-session-v1';
  Alpine.data('observatory',()=>({
   tabs:[{id:'sky',label:'天球',glyph:'✧'},{id:'orbit',label:'恒星系',glyph:'◎'},{id:'galaxy',label:'银河',glyph:'⊹'}],
-  mode:'sky',panel:'',keys:null,world:null,scene:null,station:null,focus:'bary',focusName:'整个恒星系',
+  mode:'sky',panel:'',keys:null,world:null,scene:null,station:null,profile:null,focus:'bary',focusName:'整个恒星系',
   t:0,lat:28,lon:0,step:3600,grid:true,playing:false,position:{x:0,y:0,z:0},picked:null,hud:'',visibleCount:0,
   busy:false,ready:false,submitting:false,status:'正在连接观测服务',error:'',dialogError:'',copied:false,agentBase:location.origin,
   fixedSite:false,query:'',matches:[],searchHint:'',selected:null,selectedRef:'',filters:{area:'any',target:'any',realOnly:false,allowStationMove:true,timeForwardOnly:false},rules:null,popVersion:0,systems:0,regenConfirm:false,editKey:'',stationChoice:'',edit:{},
@@ -44,7 +41,7 @@ document.addEventListener('alpine:init',()=>{
   async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;this.agentBase=agentServiceBase(rawWorld);this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
    this.fixedSite=!rawWorld.stationRule.allowStationMove;
    if(this.fixedSite||!restore){this.lat=rawWorld.stationRule.lat;this.lon=rawWorld.stationRule.lon;}
-   this.scene=null;this.selectedRef='';this.selected=null;this.matches=[];this.query='';visibleRefs={};selectionStamp++;searchStamp++;
+   this.scene=null;this.profile=null;this.selectedRef='';this.selected=null;this.matches=[];this.query='';visibleRefs={};selectionStamp++;searchStamp++;
    this.focus='bary';this.focusName='整个恒星系';this.picked=null;this.error='';rawScene=null;rawRows=[];this.mode='sky';viewer.reset();viewer.aimInitial=true;await this.refresh();this.persist();},
   async refresh(){
    if(!this.keys||!rawWorld)return;if(![this.t,this.lat,this.lon].every(Number.isFinite)){this.error='请输入有效的时刻与站点坐标';return;}
@@ -54,7 +51,7 @@ document.addEventListener('alpine:init',()=>{
     if(this.mode==='sky')tasks.push(this.api('/world/sky?'+new URLSearchParams({t:this.t,lat:this.lat,lon:this.lon}),{signal}));
     else if(this.mode==='galaxy')tasks.push(this.api('/explorer/galactic?'+new URLSearchParams({...this.position,t:this.t}),{signal}));
     const [sc,cat]=await Promise.all(tasks);if(stamp!==requestNo)return;
-    rawScene=sc;this.scene=sc;if(cat){rows=cat.sources;rawRows=rows;this.visibleCount=rows.length;visibleRefs=cat.refs||{};}
+    rawScene=sc;this.scene=sc;this.profile=describeStation(this.station,sc,rawWorld);if(cat){rows=cat.sources;rawRows=rows;this.visibleCount=rows.length;visibleRefs=cat.refs||{};}
     this.ready=true;this.status='星表已同步';this.draw();this.persist();
     const ref=this.selectedRef||(this.mode==='sky'&&rows?.length?visibleRefs[rows[0].id]:'body:'+rawWorld.stationKey);
     if(ref)await this.locate(ref,false);
@@ -68,7 +65,6 @@ document.addEventListener('alpine:init',()=>{
   stepTime(dir){this.t=Number(this.t)+dir*Number(this.step);return this.refresh();},
   togglePlay(){if(this.playing)return this.stopPlay();this.playing=true;timer=setInterval(async()=>{if(this.busy||pendingPlay)return;pendingPlay=true;try{await this.stepTime(1);}finally{pendingPlay=false;}},1000);},
   stopPlay(){clearInterval(timer);timer=null;this.playing=false;},
-  metric(n){return Number.isFinite(n)?Math.round(n):'—';},
   timeLabel(){const a=Math.abs(this.t);return 'T'+(this.t<0?'−':'+')+Math.floor(a/86400)+'d '+[Math.floor(a/3600)%24,Math.floor(a/60)%60,Math.floor(a)%60].map(x=>String(x).padStart(2,'0')).join(':');},
   dialogTitle(){return labels[this.panel]||'';},solids(){return this.world?.bodies.filter(b=>b.kind!=='star')||[];},
   openEdit(){this.stopPlay();this.stationChoice=this.world.stationKey;this.editKey=this.stationChoice;this.loadEdit();this.panel='edit';},
@@ -94,11 +90,12 @@ document.addEventListener('alpine:init',()=>{
    await this.locate(ref,centre);
   },
   async locate(ref,centre){const stamp=++selectionStamp;const params=new URLSearchParams({ref,t:this.t,lat:this.lat,lon:this.lon});
+   if(this.mode==='galaxy')for(const axis of ['x','y','z'])params.set(axis,this.position[axis]);
    try{const info=await this.api('/world/target?'+params);if(stamp!==selectionStamp)return;
     const dir=info.direction;
     const measurement=this.mode==='galaxy'?rawRows.find(r=>'star:'+r.id===ref):dir;
     const stellar=ref.startsWith('star:')||rawWorld.bodies.find(b=>'body:'+b.key===ref)?.kind==='star';
-    this.selectedRef=ref;this.selected={...info,details:viewer.sourceDetails({...measurement,stellar,
+    this.selectedRef=ref;this.selected={...info,astrometryText:viewer.astrometryText(info.astrometry),details:viewer.sourceDetails({...measurement,stellar,
      spectral_type:measurement?.spectral_type??dir.spectral_type})};
     viewer.selectedId=this.mode==='galaxy'?ref.slice(5):dir.id;
     if(centre){
@@ -110,16 +107,6 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(stamp===selectionStamp)this.error=e.message;}
   },
   axisPair(a,x,b,y){return a+' '+(x==null?'—':x.toFixed(2)+'°')+'   '+b+' '+(y==null?'—':y.toFixed(2)+'°');},
-  factGroups(){const b=this.station,f=this.scene?.stationFacts;if(!b||!f)return [];
-   const moon=b.kind==='moon',o=b.orbit;
-   return [
-    {title:'物理性质',rows:[['平均半径',fmt(b.radiusKm)+' km'],['质量',fmt(b.massEarth)+' M⊕'],['平均密度',fmt(f.densityGcm3,4)+' g/cm³'],['表面引力',fmt(f.gravityMs2,4)+' m/s²'],['逃逸速度',fmt(f.escapeKms,4)+' km/s'],['几何 / Bond 反照率',fmt(b.albedo,3)+' / '+fmt(b.bond,3)]]},
-    {title:'轨道',rows:[['绕转中心',f.orbitCentre],['轨道半长轴',distance(o.aKm,moon)],['离心率',fmt(o.e,5)],['公转周期',days(o.periodDays)],['近心距',distance(o.aKm*(1-o.e),moon)],['远心距',distance(o.aKm*(1+o.e),moon)]]},
-    {title:'自转与历法',rows:[['黄赤交角',fmt(f.obliquityDeg,5)+'°'],['自转方向',f.spinDirection],['自转周期',days(Math.abs(b.spin.days))],['平太阳日',f.meanSolarDayDays==null?f.solarDayStatus:days(f.meanSolarDayDays)],['恒星年',days(f.siderealYearDays)],['回归年',f.tropicalYearDays==null?f.seasonalStatus:days(f.tropicalYearDays)]]}
-   ];},
-  calendarNote(){const f=this.scene?.stationFacts;if(!f)return '';
-   return '1 天为 86,400 秒，M⊕ 为地球质量。年和黄赤交角以'+f.yearCarrier+'绕'+f.yearCentre+'的轨道为准，回归年按当前春分点漂移率估算。'+(f.multipleStars?'多星系统的平太阳日采用该年轨道的平均太阳。':'');
-  },
   async copyPrompt(){try{await navigator.clipboard.writeText(this.promptText());this.copied=true;}catch{const el=document.querySelector('textarea');el.focus();el.select();if(document.execCommand('copy'))this.copied=true;else this.dialogError='已选中提示词，请使用系统复制快捷键。';}}
  }));
 });

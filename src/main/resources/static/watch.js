@@ -13,7 +13,7 @@ document.addEventListener('alpine:init',()=>{
   const date=new Date(epoch+t*1000+beijingOffset);
   return Number.isFinite(date.getTime())?date.toISOString().slice(0,19):'';
  }
- let browseGame='',pinned=false;
+ let browseGame='',pinned=false,browseRequest=null,clockTimer,lastSkyUpdate;
  // Match the reported model, including provider-prefixed IDs such as openrouter/anthropic/claude-… .
  const modelFamilies=[
   ['openai',/^(?:openai|chatgpt|gpt|o[1-9]\d*)(?=$|[\s._:-]|\d)/],
@@ -36,8 +36,8 @@ document.addEventListener('alpine:init',()=>{
  }
  const degrees=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
  Alpine.data('skyWatch',()=>({
-  runs:[],run:'',mode:'sky',focus:'bary',bodies:[],t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,
-  q:'',pickName:'',coords:'',details:'',date:'',stepSeconds:3600,moving:false,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
+  runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,
+  q:'',pickName:'',coords:'',details:'',astrometry:'',date:'',stepSeconds:3600,syncTime:false,moving:false,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
   games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
   filters:{area:'any',target:'any',realOnly:false,allowStationMove:true,timeForwardOnly:false},
   async init(){
@@ -47,7 +47,7 @@ document.addEventListener('alpine:init',()=>{
     config=await get('/api/observe/endpoint');this.adminLogin=config.adminLoginAvailable;await this.refreshList(sessionStorage.getItem('astro-watch-game'));
    }catch(e){this.error=e.message;}
   },
-  destroy(){active=false;clearTimeout(poll);stream?.close();viewer?.resize.disconnect();ticket++;},
+  destroy(){active=false;clearTimeout(poll);this.stopBrowsing();stream?.close();viewer?.resize.disconnect();ticket++;},
   gameLabel(g){return g.systemName+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
   async refreshList(preferred){
    clearTimeout(poll);const v=++listVersion;
@@ -61,9 +61,10 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(v===listVersion)this.error=e.message;}finally{if(active&&v===listVersion)poll=setTimeout(()=>this.refreshList(),2400);}
   },
   async switchGame(id){
+   this.stopBrowsing();
    this.gameId=id;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
    this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.prompt='';this.copied=false;invitation=null;
-   this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.count=0;this.coords='';this.pickName='';this.details='';
+   this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.profile=null;this.count=0;this.coords='';this.pickName='';this.details='';
    browseGame='';pinned=false;this.moving=false;
    viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',rows,null,null,true,'bary');
    if(!id){await this.select('');return;}
@@ -80,9 +81,10 @@ document.addEventListener('alpine:init',()=>{
    else if(fallback&&current.steps!==(snapshot?.step?.step||0))await this.loadLive(this.run);
   },
   async select(id){
+   this.stopBrowsing();
    stream?.close();stream=null;ticket++;this.run=id;this.focus='bary';this.q='';this.event=null;this.pickName='';this.coords='';this.details='';fallback=true;
    browseGame='';pinned=false;this.moving=false;
-   snapshot=null;rows=[];this.bodies=[];this.count=0;viewer.queryCone=null;viewer.selectedId=null;
+   snapshot=null;rows=[];this.bodies=[];this.profile=null;this.count=0;viewer.queryCone=null;viewer.selectedId=null;
    viewer.set('sky',rows,null,null,true,'bary');
    if(!id){this.station='地球';await this.hangzhou();return;}
    const row=this.runs.find(r=>r.id===id);
@@ -107,9 +109,32 @@ document.addEventListener('alpine:init',()=>{
    this.receive(data);if(!this.event||this.event.step<=(data.step?.step||0))this.event=data.step;
    if(data.step&&data.step.type==='observation'){viewer.fov=Math.min(125,Math.max(12,2.5*data.step.radius));viewer.pointAt(data.step.az,data.step.alt);}
   }catch(e){if(stamp===ticket&&e.status!==404)this.error=e.message;}},
-  dateSeconds(){return this.date===calendar(this.t)?this.t:(Date.parse(this.date+'+08:00')-epoch)/1000;},
+  stopBrowsing(){
+   clearInterval(clockTimer);this.syncTime=false;
+   browseRequest?.controller.abort();browseRequest=null;
+  },
+  setClockSync(enabled){
+   if(this.run||!snapshot||this.moving)return;
+   const {body,game,lat,lon}=browseRequest||{body:snapshot.world.stationKey,game:browseGame,lat:snapshot.lat,lon:snapshot.lon};
+   this.stopBrowsing();
+   this.syncTime=enabled;
+   const time=now();this.date=calendar(time);lastSkyUpdate=time;
+   this.browse(body,game,time,lat,lon);
+   if(enabled)clockTimer=setInterval(()=>this.tickClock(),1000);
+  },
+  tickClock(){
+   if(!this.syncTime||!snapshot||this.run||document.hidden)return;
+   const time=now();this.date=calendar(time);
+   if(browseRequest||Math.abs(time-lastSkyUpdate)<5)return;
+   lastSkyUpdate=time;
+   this.browse(snapshot.world.stationKey,browseGame,time,snapshot.lat,snapshot.lon);
+  },
+  dateSeconds(){
+   if(this.syncTime)return now();
+   return this.date===calendar(this.t)?this.t:(Date.parse(this.date+'+08:00')-epoch)/1000;
+  },
   async applyTime(offset=0){
-   if(this.run||!this.$refs.browseForm.reportValidity())return;
+   if(this.run||(this.syncTime&&offset)||!this.$refs.browseForm.reportValidity())return;
    const time=this.dateSeconds()+offset;
    if(!Number.isFinite(time)){this.error='请输入有效的观测日期和时间';return;}
    if(offset)this.date=calendar(time);
@@ -128,10 +153,13 @@ document.addEventListener('alpine:init',()=>{
   },
   async browse(body,game,time,lat,lon,move=false){
    const stamp=++ticket;this.moving=move;
+   browseRequest?.controller.abort();
+   const controller=new AbortController();browseRequest={body,game,lat,lon,controller};
    try{
     const params=new URLSearchParams({body,t:time,lat,lon});if(game)params.set('gameId',game);
-    const data=await get('/api/watch/sky?'+params);
-    if(stamp!==ticket)return;
+    const data=await get('/api/watch/sky?'+params,{signal:controller.signal});
+    if(stamp!==ticket||controller.signal.aborted)return;
+    if(!move&&!this.run&&game===browseGame&&snapshot?.world.stationKey===body)data.world=snapshot.world;
     if(move){
      stream?.close();stream=null;this.run='';this.event=null;pinned=true;
      this.mode='sky';this.date=calendar(time);viewer.selectedId=null;
@@ -139,14 +167,17 @@ document.addEventListener('alpine:init',()=>{
     browseGame=game;
     this.receive(data);
     if(this.focus!=='bary'&&!this.bodies.some(b=>b.key===this.focus)){this.focus='bary';this.draw();}
-   }catch(e){if(stamp===ticket){this.error=e.message;if(move&&this.run)fallback=true;}}
-   finally{if(stamp===ticket)this.moving=false;}
+   }catch(e){if(stamp===ticket&&!controller.signal.aborted){this.error=e.message;if(move&&this.run)fallback=true;}}
+   finally{if(browseRequest?.controller===controller)browseRequest=null;if(stamp===ticket)this.moving=false;}
   },
   receive(data){
+   const query=snapshot?.world===data.world?this.q:'';
    const previous=!this.run&&snapshot?.world.stationKey===data.world.stationKey?viewer.selectedId:null;
    snapshot=data;this.error='';this.t=data.t;this.bodies=data.world.bodies;
    if(this.run){this.lat=data.lat;this.lon=data.lon;}
-   this.station=data.world.bodies.find(x=>x.key===data.world.stationKey)?.name||'';this.count=data.stars.length;
+   const body=data.world.bodies.find(b=>b.key===data.world.stationKey);
+   this.profile=describeStation(body,data.scene,data.world);
+   this.station=body?.name||'';this.count=data.stars.length;
    this.status=this.run?'直播中 · '+data.world.title:this.station+'自由浏览 · '+calendar(data.t).replace('T',' ')+' UTC+8';
    this.q='';this.pickName='';this.coords='';this.details='';
    for(const b of this.bodies)data.world.skyKeys['body:'+b.key]=b.key;
@@ -157,15 +188,24 @@ document.addEventListener('alpine:init',()=>{
    });
    viewer.selectedId=null;viewer.queryCone=this.run?data.step:null;this.draw();
    if(previous)this.pick(previous,false);
+   this.q=query;
   },
   draw(){if(snapshot)viewer.set(this.mode,rows,snapshot.world,snapshot.scene,true,this.focus);},
   zoom(f){viewer?.zoom(f);},
   matches(){const q=this.q.trim().toLowerCase();return q?rows.filter(o=>(o.display_name+' '+o.id).toLowerCase().includes(q)).slice(0,10):[];},
-  pick(id,centre){const o=rows.find(o=>o.id===id);if(!o)return;const a=o.az_deg*Math.PI/180,h=o.alt_deg*Math.PI/180;
+  async pick(id,centre){const o=rows.find(o=>o.id===id);if(!o)return;const a=o.az_deg*Math.PI/180,h=o.alt_deg*Math.PI/180;
    const axes=snapshot.axes,dir=['x','y','z'].map(k=>axes.north[k]*Math.cos(h)*Math.cos(a)+axes.east[k]*Math.cos(h)*Math.sin(a)+axes.up[k]*Math.sin(h));
    const l=(Math.atan2(dir[1],dir[0])*180/Math.PI+360)%360,b=Math.asin(Math.max(-1,Math.min(1,dir[2])))*180/Math.PI;
    this.pickName=(o.number?'#'+o.number+' · ':'')+o.display_name;this.coords='ℓ '+l.toFixed(2)+'°　b '+b.toFixed(2)+'°　Az '+o.az_deg.toFixed(2)+'°　Alt '+o.alt_deg.toFixed(2)+'°';viewer.selectedId=id;
-   this.details=viewer.sourceDetails(o);this.q='';if(centre)viewer.pointAt(o.az_deg,o.alt_deg);else viewer.draw();},
+   this.details=viewer.sourceDetails(o);this.astrometry='';this.q='';if(centre)viewer.pointAt(o.az_deg,o.alt_deg);else viewer.draw();
+   const frame=snapshot,game=this.run?this.gameId:browseGame;
+   const params=new URLSearchParams({ref:id,body:frame.world.stationKey,t:frame.t,lat:frame.lat,lon:frame.lon});
+   if(game)params.set('gameId',game);
+   try{
+    const data=await get('/api/watch/target?'+params);
+    if(snapshot===frame&&viewer.selectedId===id)this.astrometry=viewer.astrometryText(data);
+   }catch(e){if(snapshot===frame&&viewer.selectedId===id)this.astrometry=e.message;}
+  },
   siteText(lat,lon){
    const east=Math.abs(lon)<=180?lon:((lon%360+540)%360)-180;
    return (lat<0?'南纬 ':'北纬 ')+degrees.format(Math.abs(lat))+'° · '+(east<0?'西经 ':'东经 ')+degrees.format(Math.abs(east))+'°';

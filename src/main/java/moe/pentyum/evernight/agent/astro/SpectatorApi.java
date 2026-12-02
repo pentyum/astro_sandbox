@@ -64,6 +64,19 @@ class SpectatorApi {
     @Transactional(readOnly=true)
     public Map<String,Object> browse(@RequestParam(required=false) UUID gameId,@RequestParam String body,
             @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+        var game=browseSite(gameId,body);
+        double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
+        var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
+        return snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
+    }
+    @GetMapping("/api/watch/target")
+    @Transactional(readOnly=true)
+    public TargetAstrometry target(@RequestParam(required=false) UUID gameId,@RequestParam String body,
+            @RequestParam String ref,@RequestParam double t,@RequestParam double lat,@RequestParam double lon){
+        var game=browseSite(gameId,body);
+        return worlds.sky.astrometry(worlds.sky.context(game.world(),t,lat,lon),ref);
+    }
+    private WorldStore.Game browseSite(UUID gameId,String body){
         var world=earth.world();
         if(gameId!=null){
             var owners=db.queryForList("""
@@ -75,10 +88,7 @@ class SpectatorApi {
         }
         if(world.bodies().stream().noneMatch(b->b.key().equals(body)))throw WorldFactory.bad("请选择该恒星系中的天体");
         var siteWorld=new World(world.salt(),world.hostKey(),world.title(),body,world.solar(),world.backgroundExclusions(),world.bodies());
-        var game=new WorldStore.Game(siteWorld,earth.rule());
-        double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
-        var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
-        return snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
+        return new WorldStore.Game(siteWorld,earth.rule());
     }
     private RunJournal.Truth[] stars(WorldStore.Game game,double t,double lat,double lon){
         var ids=new HashMap<String,String>();var w=game.world();

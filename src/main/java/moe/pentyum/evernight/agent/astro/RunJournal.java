@@ -302,6 +302,15 @@ final class RunJournal {
         details.put("registrationIp",row.get("registration_ip"));
         return details;
     }
+    TargetAstrometry frameTarget(String id,int step,String ref){
+        var found=db.queryForList("""
+                SELECT r.owner_hash,s.event FROM observatory_step s JOIN observatory_run r ON r.id=s.run_id
+                WHERE s.run_id=? AND s.step_no=? AND s.kind='observation'""",id,step);
+        if(found.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");
+        var row=found.get(0);var w=store.runWorld((byte[])row.get("owner_hash")).world();
+        var event=json.readValue((String)row.get("event"),Event.class);
+        return sky.astrometry(sky.context(w,event.t,event.lat,event.lon),ref);
+    }
     Truth[] frame(String id,int step){
         var rows=db.queryForList("SELECT sky FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",byte[].class,id,step);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");

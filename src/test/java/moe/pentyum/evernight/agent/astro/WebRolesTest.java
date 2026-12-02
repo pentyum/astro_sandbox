@@ -45,7 +45,7 @@ class WebRolesTest {
     }
     @Test void spectatorPasswordPrecedesWatchingLiveTruth()throws Exception{
         for(var role:new Role[]{Role.GUEST,Role.GUEST_WITH_KEY,Role.ADMIN}){
-            for(String path:new String[]{"/api/watch/games","/api/watch/games/"+FIRST+"/runs","/api/watch/runs/"+FIRST,"/api/watch/runs/"+FIRST+"/stream","/api/watch/earth","/api/watch/sky"}){
+            for(String path:new String[]{"/api/watch/games","/api/watch/games/"+FIRST+"/runs","/api/watch/runs/"+FIRST,"/api/watch/runs/"+FIRST+"/stream","/api/watch/earth","/api/watch/sky","/api/watch/target"}){
                 assertEquals(401,status(8766,"GET",path,role));
             }
             assertEquals(204,status(8766,"POST","/api/replay/session",role));
@@ -93,6 +93,7 @@ class WebRolesTest {
         assertEquals(204,status(8766,"GET","/api/watch/earth",Role.SPECTATOR));
         assertEquals(204,status(8766,"GET","/api/watch/sky",Role.SPECTATOR));
         assertEquals(404,status(8768,"GET","/api/watch/sky",Role.SPECTATOR));
+        assertEquals(404,status(8768,"GET","/api/watch/target",Role.SPECTATOR));
         assertEquals(404,status(8768,"POST","/api/spectator/session",Role.GUEST));
         assertEquals(404,status(8768,"GET","/api/watch/runs/"+FIRST,Role.SPECTATOR));
         assertEquals(404,status(8768,"GET","/api/archives/"+FIRST,Role.USER));

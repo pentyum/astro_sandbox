@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#0b1016"><title>原星观测台</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
 <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
-<script defer src="/protocol.js"></script><script defer src="/app.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
+<script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/app.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="observatory" @keydown.escape.window="panel=''; picked=null">
 <header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div>
 <div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button @click="openPrompt()" :disabled="!keys" class="outline">⧉ <span>Agent 提示词</span></button><button class="primary" @click="panel='new'">＋ 新开一局</button></div></header>
@@ -21,6 +21,7 @@
   <div><span>地平</span><output x-text="axisPair('Az',selected?.direction.az_deg,'Alt',selected?.direction.alt_deg)"></output></div>
   <small x-text="selected?.direction.visibility"></small>
   <small x-text="selected?.details"></small>
+  <small class="target-astrometry" x-text="selected?.astrometryText"></small>
 </section>
 <div class="hud-right" x-show="mode!=='orbit'"><span x-text="hud"></span></div>
 <div class="view-tools"><button title="放大" aria-label="放大" @click="zoom(.77)">＋</button><button title="缩小" aria-label="缩小" @click="zoom(1.3)">−</button><button title="复位视角" aria-label="复位视角" @click="resetView()">⌖</button></div>
@@ -36,8 +37,8 @@
 <div class="matches" x-show="query.trim()" x-cloak><template x-for="hit in matches" :key="hit.ref"><button @click="choose(hit.ref,true)"><b x-text="hit.name"></b><small x-text="hit.kind+' '+(hit.designation===hit.name?'':hit.designation)"></small></button></template><p class="note" x-show="searchHint" x-text="searchHint"></p></div></section>
 <section class="sidecard station"><div class="cardhead"><span class="eyebrow" x-text="mode==='galaxy'?'虚拟观测位置':'当前落点'"></span><span class="tag" x-text="mode==='galaxy'?'10 pc':(world?.disputed?.includes(station?.key)?'目录有争议':station?.origin==='catalogue'?'真实天体':station?.origin==='customized'?'自定义':'模拟天体')"></span></div>
 <h2 x-text="mode==='galaxy'?'太阳邻域':(station?.name||'连接中')"></h2><p class="muted" x-text="mode==='galaxy'?'日心银道直角坐标 · pc':(world?.title||'')+' · '+(station?.kind==='moon'?'卫星':'行星')"></p>
-<div class="metrics" x-show="mode!=='galaxy'"><div><span>平衡温度</span><b><span x-text="metric(scene?.equilibriumK)"></span><small> K</small></b></div><div><span>表温估计</span><b><span x-text="metric(scene?.surfaceEstimateK)"></span><small> K</small></b></div></div>
-<p class="note" x-show="mode!=='galaxy'">全球平均辐射平衡，表温含设定的温室增温。<span x-show="station?.massEarth>40"> 气态巨行星站点取参考云顶半径。</span></p>
+<div class="metrics" x-show="mode!=='galaxy'"><template x-for="reading in profile?.readings || []" :key="reading[0]"><div><span x-text="reading[0]"></span><b><span x-text="reading[1]"></span> <small x-text="reading[2]"></small></b></div></template></div>
+<p class="note" x-show="mode!=='galaxy'" x-text="profile?.temperatureNote"></p>
 <a class="facts-link" href="#station-facts" x-show="mode!=='galaxy'">查看落点详细参数 ↓</a>
 <div x-show="mode==='galaxy'" class="xyz"><template x-for="k in ['x','y','z']"><label><span x-text="k.toUpperCase()+' / pc'"></span><input type="number" step=".1" min="-10" max="10" x-model.number="position[k]" @change="refresh()"></label></template></div></section>
 <section class="sidecard"><div class="cardhead"><h3 x-text="mode==='orbit'?'轨道视角':'观测参数'"></h3><span class="mini-icon" aria-hidden="true">⌖</span></div>
@@ -51,8 +52,8 @@
 <button class="side-action" @click="openPopulation()" :disabled="!world">行星生成设置 <span>☷</span></button></aside></div>
 <section class="dossier" id="station-facts" x-show="mode!=='galaxy' && scene?.stationFacts" x-cloak>
 <header><div><p class="eyebrow">落点资料</p><h2 x-text="station?.name"></h2></div><span class="tag">本局模型值</span></header>
-<div class="fact-grid"><template x-for="group in factGroups()" :key="group.title"><section><h3 x-text="group.title"></h3><dl><template x-for="item in group.rows" :key="item[0]"><div><dt x-text="item[0]"></dt><dd x-text="item[1]"></dd></div></template></dl></section></template></div>
-<p class="note" x-text="calendarNote()"></p></section>
+<div class="fact-grid"><template x-for="group in profile?.groups || []" :key="group.title"><section><h3 x-text="group.title"></h3><dl><template x-for="item in group.rows" :key="item[0]"><div><dt x-text="item[0]"></dt><dd x-text="item[1]"></dd></div></template></dl></section></template></div>
+<p class="note" x-text="profile?.calendarNote"></p></section>
 <footer><span><i></i> <span x-text="status"></span></span><span x-text="mode==='orbit'?((world?.bodies.length||0)+' 个系统成员'): (visibleCount+' 个星表源')"></span></footer>
 <div class="error" role="alert" x-show="error" x-cloak><span x-text="error"></span><button @click="error=''">×</button></div>
 </main>

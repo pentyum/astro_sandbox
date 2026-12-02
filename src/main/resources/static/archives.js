@@ -30,7 +30,7 @@ document.addEventListener('alpine:init',()=>{
   personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
   async init(){
    try{const {Viewer}=await import('/viewer.js');
-    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=p.name+' · '+p.details;viewer.draw();}});
+    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>this.pick(p)});
     let id;
     if(personal){
      const r=await fetch('/api/replay/self',{cache:'no-store'});
@@ -45,6 +45,16 @@ document.addEventListener('alpine:init',()=>{
   },
   destroy(){ticket++;openVersion++;clearTimeout(progressTimer);clearTimeout(videoTimer);clearTimeout(advance);viewer?.resize.disconnect();},
   kind(k){return kinds[k]||k;},
+  async pick(p){
+   const id=this.selectedId,step=viewer.queryCone?.step,version=ticket,caption=p.name+' · '+p.details;
+   viewer.selectedId=p.id;this.caption=caption;viewer.draw();
+   if(this.blind||!step)return;
+   try{
+    const a=await request('/'+id+'/frames/'+step+'?'+new URLSearchParams({ref:p.id}));
+    if(this.selectedId===id&&viewer.queryCone?.step===step&&viewer.selectedId===p.id&&version===ticket)
+     this.caption=caption+'\n'+viewer.astrometryText(a);
+   }catch(e){if(this.selectedId===id&&version===ticket)this.error=e.message;}
+  },
   async list(){
    const v=++listVersion;
    try{const r=await request('?'+new URLSearchParams({q:this.q,filter:this.filter,page:this.page}));

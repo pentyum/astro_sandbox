@@ -27,6 +27,18 @@ class PhysicsTest {
         assertEquals(90,Sky.enu(s.east(),s).lon(),1e-9);assertEquals(90,Sky.enu(s.up(),s).lat(),1e-9);
         assertEquals(2*PI*6371/DAY,s.state().v().len(),1e-9);
     }
+    @Test void targetAstrometryUsesObserverVelocityAndTheGaiaAbZeroPoint(){
+        var s=object("sun","star",RS,0);
+        var at=TargetAstrometry.local(s,X.mul(10*PC_KM),new Vec(-15,10*PC_KM*MAS/YEAR,0),4.67);
+        assertEquals(10,at.distance_pc(),1e-12);assertEquals(-15,at.radial_velocity_kms());
+        assertEquals(1,at.pm_l_cosb_masyr(),1e-12);assertEquals(0,at.pm_b_masyr());
+        assertEquals(4.7836777774,at.absolute_g_ab(),1e-9);
+        var p=object("p","planet",6000,.3);
+        var near=TargetAstrometry.local(p,X.mul(AU_KM),ZERO,4.67);
+        var far=TargetAstrometry.local(p,Z.mul(2*AU_KM),ZERO,4.67);
+        assertEquals("H",near.absolute_kind());assertEquals(near.absolute_g_ab(),far.absolute_g_ab());
+        assertNull(far.pm_l_cosb_masyr());
+    }
     @Test void diskAndMultipleForegrounds(){
         assertEquals(.608997781,1-overlap(1,1,1)/PI,1e-8);
         Body light=object("s","star",100,.0),moon=object("m","moon",25,.2),other=object("o","moon",25,.2);

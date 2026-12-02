@@ -96,6 +96,7 @@ class RunJournalTest {
         assertEquals(next,journal.latest(key));assertEquals(result,journal.savedReply(id,1));
         var sky=journal.frame(id,1);
         var named=Arrays.stream(sky).filter(s->s.number()!=null&&s.details().spectral_type()!=null).findFirst().orElseThrow();
+        assertNotNull(journal.frameTarget(id,1,named.ref()).absolute_kind());
         var measured=rows.get(named.number()-1);
         assertEquals(measured.mag_g(),named.mag());
         assertEquals(measured.spectral_type(),named.details().spectral_type());

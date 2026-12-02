@@ -105,6 +105,19 @@ export class Viewer {
   if(row.illuminated_fraction!=null)text+=' · 亮面 '+(100*row.illuminated_fraction).toFixed(1)+'%';
   return text;
  }
+ astrometryText(a){
+  if(!a)return '';
+  const fmt=(n,unit,sign=false)=>Number.isFinite(n)
+   ? (sign&&n>0?'+':'')+n.toLocaleString('zh-CN',{maximumSignificantDigits:5})+unit:'缺测';
+  const pc=a.distance_pc,au=pc*206264.806247;
+  const distance=pc==null?'缺测':pc>=.01?fmt(pc,' pc'):au>=.01?fmt(au,' AU'):fmt(au*149597870.7,' km');
+  const local=pc!=null&&pc<.01,scale=local?1/(365.25*24*1000):1;
+  const pm=n=>n==null?'缺测':fmt(n*scale,'',true);
+  const kind=a.absolute_kind==='H'?'H（满相）':'M（10 pc）';
+  return '距离 '+distance+'　视向速度 '+fmt(a.radial_velocity_kms,' km/s',true)
+   +'\n自行 (μℓ*, μb)　'+pm(a.pm_l_cosb_masyr)+'，'+pm(a.pm_b_masyr)+(local?' ″/h':' mas/yr')
+   +'\n绝对星等（G · AB） '+kind+' '+fmt(a.absolute_g_ab,'');
+ }
  pick(e){if(!this.points.length)return;const rect=this.stage.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;let best,score=Infinity;
   for(const p of this.points){let dist=Math.hypot(x-p.x,y-p.y);if(dist<Math.max(11,p.size||0)&&dist<score){best=p;score=dist;}}
   if(!best)return;if(this.mode==='orbit')return this.events.focus(best.key);

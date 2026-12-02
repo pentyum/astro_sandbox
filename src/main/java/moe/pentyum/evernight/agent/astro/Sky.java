@@ -105,6 +105,17 @@ final class Sky {
         double g=Bands.mag(f[0]*horizon);if(g>mag)return null;
         return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]*horizon),Bands.mag(f[2]*horizon),diam,phase,sp);
     }
+    TargetAstrometry astrometry(Observation c,String ref){
+        if(ref.startsWith("star:")){
+            var s=stars.keys.get(ref.substring(5));
+            if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
+            return stars.astrometry(s,c.eye,c.skyTime);
+        }
+        var target=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst()
+                .orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
+        return TargetAstrometry.local(target.body(),target.p().sub(c.obs),
+                target.v().sub(c.site.state().v()),stars.keys.get("SUN").g);
+    }
     Direction locate(Observation c,String ref){
         Vec dir;Row row;String id,spectrum=null;
         if(ref.startsWith("star:")){

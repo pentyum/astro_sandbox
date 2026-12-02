@@ -16,7 +16,7 @@ final class Stars {
     final Map<Integer,Star> byHip=new HashMap<>();
     final Dust dust;
     static final class Star {
-        String key,spec;int hip,index;boolean host,sun;
+        String key,spec;int hip,index;boolean host,sun,properKnown;double radial=Double.NaN;
         Vec u,p,v,proper;
         double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum,oldColumn=Double.NaN;
         double[] spectrum;
@@ -33,8 +33,10 @@ final class Stars {
             s.d=plx>0?1000/plx:Double.POSITIVE_INFINITY;
             s.u=gal(polar(ra,dec));s.p=Double.isFinite(s.d)?s.u.mul(s.d):ZERO;
             Vec east=gal(new Vec(-sin(ra),cos(ra),0)),north=gal(new Vec(-cos(ra)*sin(dec),-sin(ra)*sin(dec),cos(dec)));
-            s.proper=east.mul(or(n(r,"pmra"),0)).add(north.mul(or(n(r,"pmdec"),0))).mul(MAS/YEAR);
-            s.v=s.u.mul(or(n(r,"rv"),0)).add(Double.isFinite(s.d)?s.proper.mul(s.d*PC_KM):ZERO);
+            double pmra=n(r,"pmra"),pmdec=n(r,"pmdec");s.radial=n(r,"rv");
+            s.properKnown=Double.isFinite(pmra)&&Double.isFinite(pmdec);
+            s.proper=east.mul(or(pmra,0)).add(north.mul(or(pmdec,0))).mul(MAS/YEAR);
+            s.v=s.u.mul(or(s.radial,0)).add(Double.isFinite(s.d)?s.proper.mul(s.d*PC_KM):ZERO);
             s.epoch=n(r,"epoch_jy");s.g=n(r,"g");s.bp=n(r,"bp");s.rp=n(r,"rp");
             s.a0=n(r,"a0");s.ag=n(r,"ag");s.abp=n(r,"abp");s.arp=n(r,"arp");
             s.colour=or(s.bp-s.rp-or(n(r,"reddening"),0),.82);
@@ -49,13 +51,31 @@ final class Stars {
         });
         Star sol=new Star();sol.sun=true;sol.key="SUN";sol.spec="G2V";sol.p=ZERO;sol.u=X;sol.v=ZERO;sol.proper=ZERO;
         sol.d=0;sol.epoch=2016;sol.g=4.67;sol.bp=5.03;sol.rp=4.21;sol.colour=.82;sol.radius=sol.mass=sol.lum=1;
-        sol.temp=5772;sol.a0=sol.ag=sol.abp=sol.arp=0;sol.spectrum=Bands.spectrum(5772);add(sol);
+        sol.temp=5772;sol.a0=sol.ag=sol.abp=sol.arp=0;sol.properKnown=true;sol.radial=0;sol.spectrum=Bands.spectrum(5772);add(sol);
         if(all.size()<180000||hosts.isEmpty())throw new IllegalStateException("Observer catalogue unavailable");
     }
     private void add(Star s){s.index=all.size();all.add(s);keys.put(s.key,s);if(s.hip>0)byHip.put(s.hip,s);if(s.host)hosts.add(s);}
     record Eye(Vec p,Vec v,Vec dustOrigin){}
     record Light(Star source,Vec dir,double g,Double bp,Double rp,double diameter){}
     static Vec propagated(Star s,double time){return s.p.add(s.v.mul((time+(2016-s.epoch)*YEAR)/PC_KM));}
+    private static Vec emittedOffset(Star s,Eye eye,double t){
+        Vec geometric=propagated(s,t).sub(eye.p);
+        return geometric.add(s.v.mul((s.d-geometric.len())/C));
+    }
+    TargetAstrometry astrometry(Star s,Eye eye,double t){
+        if(!Double.isFinite(s.d)){
+            Vec ray=s.u.add(s.proper.mul(t+(2016-s.epoch)*YEAR)),u=ray.unit();
+            return TargetAstrometry.project(u,null,Double.isFinite(s.radial)?s.radial-eye.v.dot(u):null,
+                    s.properKnown?s.proper.mul(1/ray.len()):null,null,"M");
+        }
+        Vec ray=emittedOffset(s,eye,t),u=ray.unit(),relative=s.v.sub(eye.v);
+        double dist=ray.len();
+        double ag=Double.isFinite(s.ag)?s.ag:Bands.extinction(0,s.colour,
+                Double.isFinite(s.a0)?s.a0:dust.column(ZERO,s.p));
+        double absolute=(s.sun?s.g:s.g-5*log10(s.d/10)-ag)+TargetAstrometry.G_AB_OFFSET;
+        return TargetAstrometry.project(u,dist,dist>0&&Double.isFinite(s.radial)?relative.dot(u):null,
+                dist>0&&s.properKnown?relative.mul(1/(dist*PC_KM)):null,absolute,"M");
+    }
     final Map<Vec,double[]> caches=Collections.synchronizedMap(new LinkedHashMap<>(12,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<Vec,double[]> entry){return size()>8;}
     });
@@ -78,9 +98,7 @@ final class Stars {
             double dt=t+(2016-s.epoch)*YEAR;
             Vec ray;double dist,distMag;
             if(Double.isFinite(s.d)){
-                Vec geometric=propagated(s,t).sub(eye.p);
-                double delay=(s.d-geometric.len())*PC_KM/C;
-                ray=geometric.add(s.v.mul(delay/PC_KM));
+                ray=emittedOffset(s,eye,t);
                 dist=ray.len();if(dist<=s.radius*RS/PC_KM)continue;
                 distMag=5*log10(dist/(s.sun?10:s.d));ray=ray.mul(1/dist);
             }else{ray=s.u.add(s.proper.mul(dt)).unit();dist=Double.POSITIVE_INFINITY;distMag=0;}

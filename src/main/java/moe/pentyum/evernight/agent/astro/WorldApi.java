@@ -77,10 +77,21 @@ final class WorldApi {
         return targets.search(store.owner(token),q);
     }
     @GetMapping("/world/target") Object locate(@RequestHeader("X-Owner-Key") String token,@RequestParam String ref,
-            @RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+            @RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon,
+            @RequestParam(required=false) Double x,@RequestParam(required=false) Double y,@RequestParam(required=false) Double z){
         var game=store.ownerGame(token);var c=game.rule().resolve(lat,lon);
         var target=targets.get(game.world(),ref);
-        return Map.of("target",target,"direction",sky.locate(sky.context(game.world(),t,c.lat(),c.lon()),ref));
+        var context=sky.context(game.world(),t,c.lat(),c.lon());
+        var result=new LinkedHashMap<String,Object>();
+        result.put("target",target);result.put("direction",sky.locate(context,ref));
+        if(x==null&&y==null&&z==null)result.put("astrometry",sky.astrometry(context,ref));
+        else{
+            if(x==null||y==null||z==null)throw WorldFactory.bad("银道观测位置需要三个坐标");
+            var origin=new Vec(x,y,z);GalaxyApi.range(origin.len(),0,Stars.RANGE+8*Math.ulp(Stars.RANGE),"日心距离 (pc)");
+            if(ref.startsWith("star:"))result.put("astrometry",sky.stars.astrometry(sky.stars.keys.get(ref.substring(5)),
+                    new Stars.Eye(origin,Vec.ZERO,origin),t));
+        }
+        return result;
     }
     record Revision(String stationKey,String bodyKey,Map<String,Double> values){}
     @PostMapping("/world/revise") WorldStore.Keys revise(@RequestHeader("X-Owner-Key") String token,@RequestBody Revision req){

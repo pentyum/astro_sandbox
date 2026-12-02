@@ -26,7 +26,7 @@ class AgentListener {
     private static final Set<String> PUBLIC_READ=Set.of("/spectator/login","/spectator-login.js","/observe","/replay","/replay-key","/replay-key.js","/archives.js","/api/replay/self",
         "/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
-    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/watch.js","/api/watch/games","/api/watch/earth","/api/watch/sky");
+    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/watch.js","/station-facts.js","/api/watch/games","/api/watch/earth","/api/watch/sky","/api/watch/target");
     @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
         return factory->{
             addConnector(factory,env,"ASTRO_AGENT",8768);
