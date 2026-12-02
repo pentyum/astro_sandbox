@@ -4,7 +4,7 @@ document.addEventListener('alpine:init',()=>{
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
  Alpine.data('blindObservatory',()=>({
   ...skySiteControls(),
-  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'正在读取星空',
   ready:false,joinDialog:false,joinError:'',fromWatch:false,following:'',previewError:'',pickedAt:'',
   async init(){
@@ -110,7 +110,7 @@ document.addEventListener('alpine:init',()=>{
    try{const r=await this.call('/steps',action,this.runKey,this.pending.id);this.pending=null;return r;}
    catch(e){if(e.status===409&&(await this.call('/run')).status==='finished'){this.finished=true;this.status='本次运行已结束，可凭 runKey 复盘。';}throw e;}
   },
-  applyRule(rule){this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode||(rule.allowStationMove===false?'fixed':'coordinates');this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
+  applyRule(rule){this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode||(rule.allowStationMove===false?'fixed':'coordinates');this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
   destroy(){alive=false;this.stopPreview();clearTimeout(followTimer);clearTimeout(statusTimer);viewer?.resize.disconnect();},
   scheduleStatus(){
    clearTimeout(statusTimer);const token=this.runKey;if(!alive||!token||this.finished)return;

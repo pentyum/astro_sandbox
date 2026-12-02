@@ -23,7 +23,7 @@ document.addEventListener('alpine:init',()=>{
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,
   q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
   games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
-  filters:{area:'any',target:'any',realOnly:false,movementMode:"coordinates",revealStartCoordinates:true,timeForwardOnly:false},
+  ...matchRuleForm(),
   async init(){
    try{
     const {Viewer}=await import('/viewer.js');

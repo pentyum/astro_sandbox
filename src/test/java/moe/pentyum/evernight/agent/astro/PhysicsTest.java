@@ -11,6 +11,50 @@ class PhysicsTest {
     private static Body object(String name,String type,double radius,double a){
         return new Body(name,name,type,"bary","generated","",1,radius,5772,4.67,5.03,4.21,type.equals("star")?1:0,a,.3,0,"#ffffff",null,new Spin(1,0,0,0,0,null,null));
     }
+    private static ObjectAt disc(String key,String kind,double distance,double radius,double az,double alt){
+        return new ObjectAt(object(key,kind,distance*sin(radius),0),polar(az,alt).mul(distance),ZERO);
+    }
+    private static boolean daylight(ObjectAt... bodies){
+        return Daylight.at(ZERO,Z,ZERO,null,List.of(bodies));
+    }
+    @Test void daylightUsesAllHostLimbsAndOnlyForegroundOcculters(){
+        var primary=disc("a","star",1000,.02,0,.4);
+        var companion=disc("b","star",2000,.01,1,.3);
+        var darkCompanion=disc("b","star",2000,.01,1,-.2);
+        var central=disc("moon","moon",100,.025,0,.4);
+        var secondMoon=disc("m2","moon",80,.02,1,.3);
+        assertTrue(daylight(primary));
+        assertFalse(daylight(darkCompanion));
+        assertFalse(daylight(primary,central));
+        assertTrue(daylight(primary,disc("annular","moon",100,.0199999999,0,.4)));
+        assertTrue(daylight(primary,disc("partial","moon",100,.0249,0,.405)));
+        assertTrue(daylight(primary,disc("behind","planet",2000,.04,0,.4)));
+        assertTrue(daylight(primary,central,companion));
+        assertFalse(daylight(primary,central,darkCompanion));
+        assertFalse(daylight(primary,central,companion,secondMoon));
+        // A foreground star can eclipse its companion and still lights the station itself.
+        assertTrue(daylight(primary,disc("bright","star",100,.025,0,.4)));
+    }
+    @Test void theHorizonAndOccultersCanTogetherHideTheLastLight(){
+        assertTrue(daylight(disc("sun","star",1000,.02,0,-.0199999)));
+        var rising=disc("sun","star",1000,.02,0,0);
+        assertFalse(daylight(rising,disc("moon","moon",100,.0225,0,.01)));
+        assertTrue(daylight(rising,disc("moon","moon",100,.0223,0,.01)));
+    }
+    @Test void severalMasksCanHideADiscOrLeaveASliverOrInteriorHole(){
+        var star=new Daylight.Disc(X,.02);
+        double cover=acos(cos(.02)*cos(.01));
+        for(double delta:new double[]{1e-9,-1e-9}){
+            var masks=List.of(new Daylight.Disc(polar(.01,0),cover+delta),
+                    new Daylight.Disc(polar(-.01,0),cover+delta));
+            assertEquals(delta<0,Daylight.exposed(star,masks));
+        }
+        // Four disks cover the entire outer limb but leave the stellar centre exposed.
+        var masks=new ArrayList<Daylight.Disc>();
+        for(Vec direction:List.of(Y,Z,Y.mul(-1),Z.mul(-1)))
+            masks.add(new Daylight.Disc(X.mul(cos(.015)).add(direction.mul(sin(.015))),.0149));
+        assertTrue(Daylight.exposed(star,masks));
+    }
     @Test void lightAndCoordinates(){
         assertEquals(499.004783836,AU_KM/C,1e-8);
         assertEquals(20.49,angle(X,aberrate(X,Y.mul(29.78)))/RAD*3600,.02);

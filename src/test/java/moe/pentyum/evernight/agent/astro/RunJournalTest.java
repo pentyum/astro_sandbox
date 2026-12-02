@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RunJournalTest {
     private static final String REG_IP="192.0.2.41", STEP_IP="2001:db8::5";
     @Autowired RunJournal journal;
+    @Autowired Sky sky;
     @Autowired WorldStore worlds;
     @Autowired Population population;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
@@ -23,7 +24,7 @@ class RunJournalTest {
     private String invitation() {return invitation(false);}
     private String invitation(boolean timeForwardOnly) {
         var settings=new WorldFactory.Options("solar","planet",true,null,null,null,null,false,timeForwardOnly);
-        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(false,30,10,timeForwardOnly)).agentKey();
+        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(WorldStore.Movement.fixed,30,10,timeForwardOnly,true,true)).agentKey();
     }
     private static RunJournal.Action observation(String reason,Double t,Double lon) {
         return new RunJournal.Action("observation","检验运动",reason,null,t,null,lon,null,null,180d,3d,null);
@@ -31,10 +32,67 @@ class RunJournalTest {
     private static RunJournal.Action statement(String kind,String text) {
         return new RunJournal.Action(kind,null,null,text,null,null,null,null,null,null,null,null);
     }
+    @Test void daylightRuleAppliesAtRequestedTimeAndSiteBeforeSavingAnyChanges(){
+        var options=new WorldFactory.Options("solar","planet",true,null,null,null,null,true,true);
+        var solar=population.draw(options);
+        var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
+        var rule=ObservationRules.startingAt(options,0,0);
+        assertFalse(rule.allowDaylightObservation());
+        var keys=worlds.save(earth,rule);
+        var reg=journal.register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("昼夜","test","test"));
+        String token="Bearer "+reg.get("runKey");
+        assertEquals(rule.forAgent(),reg.get("stationRule"));
+        // Find a daytime longitude at the epoch; the opposite site is in darkness.
+        double sun=sky.locate(sky.context(earth,0,0,0),"body:primary").alt_deg();
+        double day=sun>0?0:180,night=sun>0?180:0;
+        var baseline=journal.submit(token,STEP_IP,"night",observation("首次夜测",0d,night));
+        var refused=assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,"next",observation("尝试白天",120d,day)));
+        assertEquals(422,refused.getStatusCode().value());
+        assertEquals(1,journal.status(token).get("steps"));
+        assertEquals(baseline.observation(),journal.latest(token));
+        var resumed=journal.submit(token,STEP_IP,"next",observation("原站复测",60d,null));
+        assertEquals(night,resumed.observation().station_lon_deg());
+        assertEquals(baseline,journal.submit(token,STEP_IP,"night",observation("首次夜测",0d,night)));
+        var enabled=json.readValue("{\"allowDaylightObservation\":true}",WorldFactory.Options.class);
+        var allowed=worlds.save(earth,ObservationRules.startingAt(enabled,0,day));
+        var other=journal.register("Bearer "+allowed.agentKey(),REG_IP,new RunJournal.Registration("日间","test","test"));
+        assertNotNull(journal.submit("Bearer "+other.get("runKey"),STEP_IP,null,observation("白天",0d,null)).observation());
+
+        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation') WHERE owner_hash=?",
+                worlds.inviteOwner(keys.agentKey()));
+        var old=(WorldStore.AgentRule)journal.status(token).get("stationRule");
+        assertTrue(old.allowDaylightObservation());
+    }
+
+    @Test void aStationOnAMoonCanObserveDuringLocalMiddayTotality(){
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var primary=solar.body("primary");
+        var spin=new SystemModel.Spin(1,0,0,0,0,null,null);
+        var planetOrbit=new SystemModel.Orbit(Vec.AU_KM,0,0,0,0,0,365,"ecliptic");
+        var moonOrbit=new SystemModel.Orbit(400000,0,0,0,0,0,10,"ecliptic");
+        var moon=new SystemModel.Body("moon","月面站","moon","giant","generated","",.01,1000,250,0,0,0,0,.2,.2,0,"",moonOrbit,spin);
+        for(double radius:List.of(70000d,900d)){
+            var planet=new SystemModel.Body("giant","遮挡天体","planet","primary","generated","",300,radius,250,0,0,0,0,.2,.2,0,"",planetOrbit,spin);
+            var world=new SystemModel.World(5,"SUN","测试星系","moon",true,solar.backgroundExclusions(),List.of(primary,planet,moon));
+            var view=sky.locate(sky.context(world,0,0,180),"body:primary");
+            assertTrue(view.alt_deg()>80);
+            var refs=new HashMap<String,String>();
+            if(radius==70000){
+                var stars=sky.agentSky(world,0,0,180,false,refs);
+                assertTrue(stars.count()>0);
+                assertFalse(refs.containsValue("body:primary"));
+            }else{
+                assertThrows(ResponseStatusException.class,()->sky.agentSky(world,0,0,180,false,refs));
+                sky.agentSky(world,0,0,180,true,refs);
+                assertTrue(refs.containsValue("body:primary"));
+            }
+        }
+    }
+
     @Test void agentRowsExposeObserverRadialVelocityAndKeepOldRepliesReadable() {
         var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
         var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
-        var invite=worlds.save(earth,new WorldStore.StationRule(true,0,0,false));
+        var invite=worlds.save(earth,new WorldStore.StationRule(WorldStore.Movement.coordinates,0,0,false,true,true));
         var registered=journal.register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("测量","测试","测试"));
         String id=(String)registered.get("runId"),token="Bearer "+registered.get("runKey");
         var action=new RunJournal.Action("observation","测量天体运动","全天基准",null,0d,null,null,null,null,180d,6d,null);
@@ -116,7 +174,7 @@ class RunJournalTest {
         var teleport=new RunJournal.Action("observation","测地平","另选站点",null,null,-30d,61d,null,null,1d,2d,null);
         for(var mode:WorldStore.Movement.values()){
             for(boolean reveal:List.of(true,false)){
-                var rule=new WorldStore.StationRule(mode,0,145,false,reveal);
+                var rule=new WorldStore.StationRule(mode,0,145,false,reveal,true);
                 var keys=worlds.save(moon,rule);
                 String invite="Bearer "+keys.agentKey();
                 var registered=journal.register(invite,REG_IP,reg);

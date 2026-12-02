@@ -83,14 +83,14 @@ class WorldStore {
             return new Coordinates(next.lat(),Math.IEEEremainder(next.lon(),360));
         }
     }
-    record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly){}
-    record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates) {
+    record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly,boolean allowDaylightObservation){}
+    record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,boolean allowDaylightObservation) {
         StationRule(boolean allow,double lat,double lon,boolean timeForwardOnly){
-            this(allow?Movement.coordinates:Movement.fixed,lat,lon,timeForwardOnly,true);
+            this(allow?Movement.coordinates:Movement.fixed,lat,lon,timeForwardOnly,true,false);
         }
         boolean allowStationMove(){return movementMode!=Movement.fixed;}
         AgentRule forAgent(){
-            return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,timeForwardOnly);
+            return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,timeForwardOnly,allowDaylightObservation);
         }
         Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,double radiusKm){
             if(move!=null){
@@ -120,12 +120,9 @@ class WorldStore {
     }
     record Game(World world, StationRule rule) {}
     StationRule newRule(WorldFactory.Options opts) {
-        var mode=opts!=null&&opts.movementMode()!=null?opts.movementMode():
-                opts!=null&&Boolean.FALSE.equals(opts.allowStationMove())?Movement.fixed:Movement.coordinates;
         double lat = Math.toDegrees(Math.asin(2*rng.nextDouble()-1));
         double lon = 360*rng.nextDouble()-180;
-        return new StationRule(mode,Math.round(lat*1000)/1000d,Math.round(lon*1000)/1000d,
-                opts!=null&&Boolean.TRUE.equals(opts.timeForwardOnly()),opts==null||!Boolean.FALSE.equals(opts.revealStartCoordinates()));
+        return ObservationRules.startingAt(opts,Math.round(lat*1000)/1000d,Math.round(lon*1000)/1000d);
     }
     record Opening(String gameId,String gamePassword,Keys keys,StationRule stationRule){}
     @Transactional
@@ -184,9 +181,10 @@ class WorldStore {
             if(!rules.has("timeForwardOnly"))rules.put("timeForwardOnly",false);
             if(!rules.has("movementMode"))rules.put("movementMode",rules.path("allowStationMove").asBoolean(true)?"coordinates":"fixed");
             if(!rules.has("revealStartCoordinates"))rules.put("revealStartCoordinates",true);
+            if(!rules.has("allowDaylightObservation"))rules.put("allowDaylightObservation",true); // Games created before the daylight rule.
             rules.remove("allowStationMove");
         }
-        StationRule rule=saved==null?new StationRule(true,0,0,false):json.treeToValue(saved,StationRule.class);
+        StationRule rule=saved==null?new StationRule(Movement.coordinates,0,0,false,true,true):json.treeToValue(saved,StationRule.class);
         node.remove("stationRule");
         return new Game(json.treeToValue(node,World.class),rule);
     }

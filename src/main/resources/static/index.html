@@ -54,10 +54,8 @@
 <label>恒星系范围<select x-model="filters.area"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
 <label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
 <label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
-<label>观测站移动方式<select x-model="filters.movementMode"><option value="fixed">禁止移动</option><option value="surface">按地表距离移动</option><option value="coordinates">移动至任意经纬度</option></select></label>
-<label class="toggle">告知起始经纬度<input type="checkbox" x-model="filters.revealStartCoordinates"></label>
-<label class="toggle">观测时间不可倒退<input type="checkbox" x-model="filters.timeForwardOnly"></label>
-<p class="note">每局从数据库中已有的系统抽取。可观测范围为距太阳 10 pc，极限 G 星等为 6。</p><button class="primary wide" :disabled="submitting">随机开始</button></form></template>
+<div x-init="loadMatchRules()" x-html="matchRuleInputs"></div>
+<p class="note">每局从数据库中已有的系统抽取。可观测范围为距太阳 10 pc，极限 G 星等为 6。</p><button class="primary wide" :disabled="submitting || !matchRules.length">随机开始</button></form></template>
 <template x-if="panel==='prompt'"><div><label x-show="keys?.gamePassword">本局结束密码<input type="password" readonly :value="keys?.gamePassword" @focus="$event.target.select()"></label><label>Agent 可访问的服务地址<input x-model="agentBase"></label><p class="note">同机 Agent 可直接使用本机地址。异机 Agent 需要可达的服务地址。</p><textarea readonly rows="4" :value="promptText()"></textarea><button class="primary wide" @click="copyPrompt()" x-text="copied?'已复制':'复制提示词'"></button></div></template>
 <template x-if="panel==='edit'"><form @submit.prevent="saveEdit()">
 <label>观测站所在天体<select x-model="stationChoice" :disabled="fixedSite"><template x-for="b in solids()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>

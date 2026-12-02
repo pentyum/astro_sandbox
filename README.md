@@ -34,7 +34,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 共用框架
 
-原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.1.0` 和 `evernight-video:0.1.0`。两个库的源码位于 `werewolf_agent/server/`，本版本对应提交 `08c0cbc`，各自有独立的 Maven 工程。前者提供对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供语音后端接口、本地 MeloTTS、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。
+原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.2.0` 和 `evernight-video:0.1.0`。两个库的源码位于 `werewolf_agent/server/`，本版本对应提交 `8f3be1e`，各自有独立的 Maven 工程。前者提供规则目录、默认值、依赖关系、不可变的对局配置和对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供语音后端接口、本地 MeloTTS、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。
 
 独立运行 `tools/render_replay.py` 时，可使用构建后的观测台 JAR，或设置 `ASTRO_MEDIA_JAR` 指向独立的 `evernight-video` JAR。服务启动后使用随应用打包的同版媒体库。离线配音继续通过 `ASTRO_TTS_HOME` 指定模型目录。
 
@@ -67,6 +67,10 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | 移动至任意经纬度 | `coordinates` | 用 `lat`（纬度）和 `lon`（东经）指定新站点。 |
 
 省略移动参数即在原地观测。每个 Agent 独立记录站点，同一步使用相同的幂等键重试只移动一次。关闭「告知起始经纬度」时，邀请提示词、登记和状态回执、原始星表与匿名复盘均隐藏起点。按距离移动后坐标继续保密。在任意经纬度模式下，Agent 主动给出一对经纬度后，从该步起可以看到其选定的位置。观众的上帝视角可查看真实站点和移动记录。
+
+「允许白天进行观测」对应 `allowDaylightObservation`，新局默认关闭。服务在计算本次 Agent 星表前，按目标时刻和目标站点逐一检查本恒星系的母恒星。任一恒星在地平线上方仍有可见亮面就拒绝观测，包括偏食、环食及日出日落的亮边。地平线和多个前景天体可共同遮挡亮面。打开开关后可在白天获取正常星表。历史对局沿用创建时允许白天观测的规则，已保存星表仍可重读。
+
+观众和管理员的开局表单均通过 `GET /api/watch/rule-definitions` 读取规则目录及默认值。Agent 登记与查询状态时读取本局已经确定的规则。
 
 开局时显示独立的本局结束密码，并在创建浏览器中设置限定此局路径的 HttpOnly、SameSite=Strict cookie。在该浏览器确认结束即可；换浏览器时需先登录观众并输入相同的本局密码。请单独保存结束密码。邀请与 runKey 只用于 Agent 加入、观测或复盘。结束对局后，正在运行的 Agent 各自收到系统的「对局结束」步骤，已结算的运行和历史观测继续保留。
 

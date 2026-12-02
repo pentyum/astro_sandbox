@@ -204,7 +204,7 @@ final class RunJournal {
         int step=run.steps+1;Capture capture=null;byte[] privateSky=null;
         if(observing){
             Map<String,String> ids=new HashMap<>();
-            var full=sky.at(game.world(),t,station.lat(),station.lon(),0,0,180,Stars.LIMIT,ids);
+            var full=sky.agentSky(game.world(),t,station.lat(),station.lon(),rule.allowDaylightObservation(),ids);
             Vec centre=polar(az*RAD,alt*RAD);double edge=cos(radius*RAD);
             var inside=new ArrayList<Sky.Row>();
             for(var row:full.sources())if(row.mag_g()<=mag&&polar(row.az_deg()*RAD,row.alt_deg()*RAD).dot(centre)>=edge-1e-14)inside.add(row);

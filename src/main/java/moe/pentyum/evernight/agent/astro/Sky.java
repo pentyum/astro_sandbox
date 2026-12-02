@@ -58,7 +58,16 @@ final class Sky {
     }
     Snapshot at(World w,double t,double lat,double lon,double az,double alt,double radius,double mag,Map<String,String> refs){
         GalaxyApi.angles(az,alt,radius,mag);
+        return catalogue(context(w,t,lat,lon),t,lat,lon,az,alt,radius,mag,refs);
+    }
+    Snapshot agentSky(World w,double t,double lat,double lon,boolean allowDaylight,Map<String,String> refs){
         Observation c=context(w,t,lat,lon);
+        if(!allowDaylight && Daylight.at(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground))
+            throw WorldFactory.bad("本站在该时刻仍有母恒星亮面可见，本局禁止白天观测。");
+        return catalogue(c,t,lat,lon,0,0,180,Stars.LIMIT,refs);
+    }
+    private Snapshot catalogue(Observation c,double t,double lat,double lon,double az,double alt,double radius,double mag,Map<String,String> refs){
+        World w=c.world();
         Vec aim=polar(az*RAD,alt*RAD);double cosR=cos(radius*RAD);
         List<Row> rows=new ArrayList<>();Set<String> excluded=new HashSet<>(w.backgroundExclusions());
         for(Stars.Light light:stars.observe(c.eye,c.skyTime,mag,ray->{Vec h=enu(ray,c.site);return h.z()>=0&&h.dot(aim)>=cosR;},excluded)){
@@ -93,6 +102,7 @@ final class Sky {
         if(height+ang<=0)return null;
         double horizon=horizonFraction(height,ang),diam=2*ang/RAD*3600;double[] f;Double phase=null;String sp=null;
         if(b.star()){
+            if(!Daylight.starVisible(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground,target))return null;
             double open=visible(c.obs,target.p(),b.radiusKm(),c.foreground,b,c.station);
             f=shifted(direct(b,distance),Bands.spectrum(b.tempK()),ray.mul(1/distance),target.v(),c.site.state().v());
             for(int k=0;k<3;k++)f[k]*=open;

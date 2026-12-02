@@ -18,7 +18,7 @@
 <label>移动方位角 / °<input type="number" step="any" placeholder="0° 北，90° 东" x-model.number="bearing" :required="distance!=null && distance!==''" :disabled="movementMode!=='surface'||finished"></label>
 <label>地表距离 / km<input type="number" min="0" step="any" x-model.number="distance" :required="bearing!=null && bearing!==''" :disabled="movementMode!=='surface'||finished"></label></div>
 <p class="note">从上一站沿大圆移动，两项留空即原地观测。</p></div></div></template>
-<template data-slot="time-extra"><p class="note" x-show="runKey && timeForwardOnly">本局观测时间只可保持或前进。</p></template>
+<template data-slot="time-extra"><p class="note" x-show="runKey && !allowDaylightObservation">本局只允许在所有母恒星的亮面均不可见时观测。</p><p class="note" x-show="runKey && timeForwardOnly">本局观测时间只可保持或前进。</p></template>
 </div>
 <p role="alert" class="dialog-error" x-text="error || previewError"></p></main>
 <div class="backdrop" x-show="joinDialog" x-cloak @click.self="!busy && (joinDialog=false)" @keydown.escape.window="!busy && (joinDialog=false)">

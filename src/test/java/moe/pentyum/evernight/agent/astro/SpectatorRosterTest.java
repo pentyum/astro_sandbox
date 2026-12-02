@@ -81,7 +81,7 @@ class SpectatorRosterTest {
     @Test void eachLiveRunShowsItsOwnLatestSiteAndTheMoonsParent(){
         var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
         var moon=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"moon",true,solar.backgroundExclusions(),solar.bodies());
-        var game=store.save(moon,new WorldStore.StationRule(true,30,120,false));
+        var game=store.save(moon,new WorldStore.StationRule(WorldStore.Movement.coordinates,30,120,false,true,true));
         owner=store.inviteOwner(game.agentKey());
         String invite="Bearer "+game.agentKey();
         var a=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner A","openai/gpt-4o"));

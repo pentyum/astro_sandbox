@@ -28,6 +28,7 @@ final class GameLobbyApi {
                 .secure(req.isSecure()||publicHttps).maxAge(age).build();
         res.addHeader("Set-Cookie",c.toString());
     }
+    @GetMapping("/api/watch/rule-definitions") List<ObservationRules.Control> ruleDefinitions(){return ObservationRules.CONTROLS;}
     @GetMapping(BASE) Object games(){
         return db.queryForList("""
             SELECT g.id,w.settings->>'$.title' AS systemName,

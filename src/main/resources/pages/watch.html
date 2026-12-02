@@ -46,10 +46,8 @@
 <label>恒星系范围<select x-model="filters.area"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
 <label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
 <label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
-<label>观测站移动方式<select x-model="filters.movementMode"><option value="fixed">禁止移动</option><option value="surface">按地表距离移动</option><option value="coordinates">移动至任意经纬度</option></select></label>
-<label class="toggle">告知起始经纬度<input type="checkbox" x-model="filters.revealStartCoordinates"></label>
-<label class="toggle">观测时间不可倒退<input type="checkbox" x-model="filters.timeForwardOnly"></label>
-<button class="primary wide" :disabled="busy">开始对局</button></form>
+<div x-init="loadMatchRules()" x-html="matchRuleInputs"></div>
+<button class="primary wide" :disabled="busy || !matchRules.length">开始对局</button></form>
 <form x-show="dialog==='end'" @submit.prevent="endGame()">
 <p x-text="'结束对局 '+gameId.slice(0,8)+' 后，将停止本局所有正在进行的 Agent，并关闭邀请。已有记录可继续复盘。'"></p>
 <p class="note" x-show="remembered">将使用此浏览器保存的本局结束密码。</p>
