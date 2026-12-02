@@ -86,6 +86,7 @@ final class RunJournal {
         String id=UUID.randomUUID().toString();byte[] bytes=new byte[32];random.nextBytes(bytes);
         String key=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         tx.executeWithoutResult(ignored->{
+            store.requireOpen(owner);
             db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",id,harness,model,sourceIp);
         });
@@ -147,7 +148,7 @@ final class RunJournal {
                 return unpack((byte[])previous.get(0).get("response"),Reply.class);
             }
         }
-        if(run.finished)throw new ResponseStatusException(HttpStatus.CONFLICT,"这个 Agent 已提交最终结论");
+        if(run.finished)throw new ResponseStatusException(HttpStatus.CONFLICT,"这次 Agent 运行已结束");
         String type=required(a.type,"步骤类型",16);boolean observing=type.equals("observation");
         if(!Set.of("observation","note","conclusion","final").contains(type))throw WorldFactory.bad("未知步骤类型");
         String thought=observing?required(a.thought,"当前假设或观测目的",5000):text(a.thought,"当前假设");
@@ -188,12 +189,33 @@ final class RunJournal {
             capture=new Capture("horizontal",step,t,station.lat(),station.lon(),az,alt,radius,mag,rule.allowStationMove(),publicRows.size(),publicRows);
         }
         var event=new Event(step,type,thought,reason,statement,t,station.lat(),station.lon(),az,alt,radius,mag,capture==null?0:capture.count,refs,Instant.now().toString(),sourceIp);
-        var reply=new Reply(step,type,type.equals("final")?"finished":"active",capture);
+        return record(run.id,event,type.equals("final"),capture,retry,input,privateSky);
+    }
+    private Reply record(String runId,Event event,boolean finished,Capture capture,String retry,byte[] input,byte[] privateSky){
+        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture);
         db.update("INSERT INTO observatory_step(run_id,step_no,kind,retry_key,input_hash,event,response,sky) VALUES(?,?,?,?,?,?,?,?)",
-                run.id,step,type,retry,input,json.writeValueAsString(event),zip(reply),privateSky);
-        db.update("UPDATE observatory_run SET step_count=?,finished=? WHERE id=?",step,type.equals("final"),run.id);
-        publisher.publishEvent(new LiveFeed.Update(run.id,event));
+                runId,event.step,event.type,retry,input,json.writeValueAsString(event),zip(reply),privateSky);
+        db.update("UPDATE observatory_run SET step_count=?,finished=? WHERE id=?",event.step,finished,runId);
+        publisher.publishEvent(new LiveFeed.Update(runId,event));
         return reply;
+    }
+    void closeGame(String id,String password,String sourceIp){
+        tx.executeWithoutResult(ignored->{
+            var room=store.room(id,true);
+            if(!room.accepts(password))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"需要正确的本局结束密码");
+            if(room.closed())return;
+            var runs=db.queryForList("SELECT id,step_count FROM observatory_run WHERE owner_hash=? AND NOT finished ORDER BY id FOR UPDATE",room.owner());
+            var rule=store.runWorld(room.owner()).rule();
+            for(var run:runs){
+                String runId=(String)run.get("id");int count=((Number)run.get("step_count")).intValue();
+                Event last=count==0?null:json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=? FOR SHARE",String.class,runId,count),Event.class);
+                var end=new Event(count+1,"game_end","","","开局观众已结束对局。",last==null?0:last.t,last==null?rule.lat():last.lat,
+                        last==null?rule.lon():last.lon,last==null?0:last.az,last==null?0:last.alt,last==null?180:last.radius,
+                        last==null?6:last.mag,0,List.of(),Instant.now().toString(),sourceIp);
+                record(runId,end,true,null,null,null,null);
+            }
+            db.update("UPDATE observatory_game SET closed_at=CURRENT_TIMESTAMP(6) WHERE id=?",id);
+        });
     }
     private static double pick(Double v,double fallback){return v==null?fallback:v;}
     private static final Pattern MENTION=Pattern.compile("(?:(?:第\\s*)?(\\d+)\\s*步(?:的|中)?[\\s:：/·-]*)?(?:[#＃]\\s*(\\d+)|(?:编号|序号)\\s*[#＃]?\\s*(\\d+)|(?:第\\s*)?(\\d+)\\s*号(?:天体|目标|星)?)");

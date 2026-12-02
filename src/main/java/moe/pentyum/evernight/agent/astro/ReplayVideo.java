@@ -39,7 +39,7 @@ final class ReplayVideo {
     Job queue(String id){
         var done=db.queryForList("SELECT finished FROM observatory_run WHERE id=?",Boolean.class,id);
         if(done.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"存档不存在");
-        if(!done.get(0))throw WorldFactory.bad("提交最终结论后可生成完整视频");
+        if(!done.get(0))throw WorldFactory.bad("本次运行结束后可生成完整视频");
         db.update("INSERT IGNORE INTO observatory_video(run_id,state) VALUES(?,'queued')",id);
         db.update("UPDATE observatory_video SET state='queued',error_text='' WHERE run_id=? AND state='failed'",id);
         return status(id);

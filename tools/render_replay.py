@@ -31,6 +31,7 @@ TYPES = {
     "note": "笔记",
     "conclusion": "结论",
     "final": "最终结论",
+    "game_end": "对局结束",
 }
 
 

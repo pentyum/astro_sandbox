@@ -1,6 +1,6 @@
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
- let viewer,snapshot,rows=[],stream,poll,active=true,ticket=0,config={},fallback=false;
+ let viewer,snapshot,rows=[],stream,poll,active=true,ticket=0,listVersion=0,rosterVersion=0,invitation=null,config={},fallback=false;
  async function get(path,options={}){
   const r=await fetch(path,{cache:'no-store',...options});
   if(r.status===401)location.replace('/spectator/login?next=watch');
@@ -31,24 +31,45 @@ document.addEventListener('alpine:init',()=>{
  const degrees=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
  Alpine.data('skyWatch',()=>({
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,
-  q:'',pickName:'',coords:'',status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,newTimeForwardOnly:false,adminLogin:false,
+  q:'',pickName:'',coords:'',status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
+  games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
+  filters:{area:'any',target:'any',realOnly:false,allowStationMove:true,timeForwardOnly:false},
   async init(){
    try{
     const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:x=>this.hud=x,pick:x=>this.pick(x.id,false),focus:k=>{this.focus=k;this.draw();}});
-    config=await get('/api/observe/endpoint');this.adminLogin=config.adminLoginAvailable;await this.refreshList();
+    config=await get('/api/observe/endpoint');this.adminLogin=config.adminLoginAvailable;await this.refreshList(sessionStorage.getItem('astro-watch-game'));
    }catch(e){this.error=e.message;}
   },
   destroy(){active=false;clearTimeout(poll);stream?.close();viewer?.resize.disconnect();ticket++;},
-  async refreshList(){
+  gameLabel(g){return g.systemName+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
+  async refreshList(preferred){
+   clearTimeout(poll);const v=++listVersion;
    try{
-    const list=await get('/api/watch/runs');if(!active)return;this.runs=list.map(r=>({...r,badge:modelBadge(r.model)}));
-    if(list.length){
-     const current=list.find(x=>x.id===this.run);
-     if(!current)await this.select(list[0].id);
-     else if(fallback&&current.steps!==(snapshot?.step?.step||0))await this.loadLive(this.run);
-    }else if(this.run||!snapshot){await this.select('');}
-   }catch(e){this.error=e.message;}finally{if(active)poll=setTimeout(()=>this.refreshList(),2400);}
+    const games=await get('/api/watch/games');if(!active||v!==listVersion)return;this.games=games;
+    const wanted=preferred||this.gameId;
+    const id=(games.find(g=>g.id===wanted)||games[0])?.id||'';
+    if(id!==this.gameId)await this.switchGame(id);
+    else if(id)await this.refreshRoster(id);
+    else if(!snapshot)await this.select('');
+   }catch(e){if(v===listVersion)this.error=e.message;}finally{if(active&&v===listVersion)poll=setTimeout(()=>this.refreshList(),2400);}
+  },
+  async switchGame(id){
+   this.gameId=id;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
+   this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.prompt='';this.copied=false;invitation=null;
+   this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.count=0;this.coords='';this.pickName='';
+   viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',rows,null,null,true,'bary');
+   if(!id){await this.select('');return;}
+   try{await this.refreshRoster(id);}catch(e){if(id===this.gameId)this.error=e.message;}
+  },
+  async refreshRoster(id){
+   const v=++rosterVersion,r=await get('/api/watch/games/'+id+'/runs');
+   if(!active||v!==rosterVersion||id!==this.gameId)return;
+   this.remembered=r.remembered;this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model)}));
+   const current=this.runs.find(agent=>agent.id===this.run);
+   if(!this.runs.length){if(this.run||!snapshot)await this.select('');}
+   else if(!current)await this.select(this.runs[0].id);
+   else if(fallback&&current.steps!==(snapshot?.step?.step||0))await this.loadLive(this.run);
   },
   async select(id){
    stream?.close();ticket++;this.run=id;this.focus='bary';this.q='';this.event=null;this.pickName='';this.coords='';fallback=true;
@@ -66,7 +87,7 @@ document.addEventListener('alpine:init',()=>{
      if(this.run!==id)return;const event=JSON.parse(e.data);
      if(this.event&&event.step<=this.event.step)return;this.event=event;
      if(event.type==='observation')this.loadLive(id);
-     if(event.type==='final'){stream.close();this.status='本次运行已结束';}
+     if(event.type==='final'||event.type==='game_end'){stream.close();this.status='本次运行已结束';}
     });
    }
    await this.loadLive(id);
@@ -107,12 +128,34 @@ document.addEventListener('alpine:init',()=>{
    return (lat<0?'南纬 ':'北纬 ')+degrees.format(Math.abs(lat))+'° · '+(east<0?'西经 ':'东经 ')+degrees.format(Math.abs(east))+'°';
   },
   lines(){const e=this.event;return e?[['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
-  kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论'})[k]||k;},
-  async invite(){this.inviting=true;this.error='';try{
-   const rule={timeForwardOnly:this.newTimeForwardOnly};
-   const game=await get('/api/observe/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rule)});
-   this.prompt=observationPrompt(agentServiceBase(config),game.agentKey,rule);this.copied=false;
-  }catch(e){this.error=e.message;}finally{this.inviting=false;}},
-  async copy(){try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}catch{this.$refs.prompt.focus();this.$refs.prompt.select();}}
+  kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'})[k]||k;},
+  async openGame(){
+   this.busy=true;this.error='';
+   try{
+    const game=await get('/api/watch/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(this.filters)});
+    this.dialog='';
+    clearTimeout(poll);listVersion++;
+    const switched=this.switchGame(game.gameId);
+    this.newPassword=game.gamePassword;invitation={agentKey:game.agentKey,stationRule:game.stationRule};
+    await switched;await this.refreshList();
+   }catch(e){this.error=e.message;}finally{this.busy=false;}
+  },
+  async copyInvite(){
+   const id=this.gameId;if(!id)return;this.inviting=true;this.error='';
+   try{
+    const data=invitation||await get('/api/watch/games/'+id+'/invite',{method:'POST'});
+    if(id!==this.gameId)return;
+    invitation=data;this.prompt=observationPrompt(agentServiceBase(config),data.agentKey,data.stationRule);
+    try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}
+    catch{this.copied=false;this.$nextTick(()=>{this.$refs.prompt.focus();this.$refs.prompt.select();});}
+   }catch(e){if(id===this.gameId)this.error=e.message;}finally{this.inviting=false;}
+  },
+  async endGame(){
+   const id=this.gameId;if(!id)return;this.busy=true;this.error='';
+   try{
+    await get('/api/watch/games/'+id+'/close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gamePassword:this.endPassword.trim()})});
+    this.dialog='';this.endPassword='';await this.refreshList();
+   }catch(e){this.error=e.message;if(e.status===403)this.remembered=false;}finally{this.busy=false;}
+  }
  }));
 });

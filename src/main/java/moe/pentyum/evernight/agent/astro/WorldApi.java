@@ -13,17 +13,11 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 final class WorldApi {
     final WorldFactory factory;final WorldStore store;final Sky sky;final Population population;final int agentPort,webPort;final String agentPublicUrl;final TargetIndex targets;
     WorldApi(WorldFactory factory,WorldStore store,Sky sky,Population population,TargetIndex targets,org.springframework.core.env.Environment env){this.targets=targets;this.webPort=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);this.agentPublicUrl=env.getProperty("ASTRO_AGENT_PUBLIC_URL","").strip();this.agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);this.factory=factory;this.store=store;this.sky=sky;this.population=population;}
-    @PostMapping("/worlds") WorldStore.Keys create(@RequestBody(required=false) WorldFactory.Options opts){return store.save(population.draw(opts),store.newRule(opts==null?null:opts.allowStationMove(),opts==null?null:opts.timeForwardOnly()));}
     @PostMapping("/admin/archives/{id}/world") WorldStore.Keys manageRun(@PathVariable UUID id){return store.manageRun(id.toString());}
     record Adoption(String agentKey){}
     @PostMapping("/world/adopt") WorldStore.Keys adopt(@RequestBody Adoption request){return store.adopt(request.agentKey());}
     @GetMapping("/observe/endpoint") Map<String,Object> endpoint(jakarta.servlet.http.HttpServletRequest req){
         return Map.of("agentPort",agentPort,"agentPublicUrl",agentPublicUrl,"adminLoginAvailable",req.getLocalPort()!=webPort);
-    }
-    record BlindOptions(Boolean allowStationMove,Boolean timeForwardOnly){}
-    @PostMapping("/observe/games") Map<String,String> blind(@RequestBody(required=false) BlindOptions options){
-        var keys=store.save(population.draw(null),store.newRule(options==null?null:options.allowStationMove(),options==null?null:options.timeForwardOnly()));
-        return Map.of("agentKey",keys.agentKey());
     }
     @GetMapping("/population") Population.Info population(@RequestHeader("X-Owner-Key") String token){store.owner(token);return population.info();}
     @PostMapping("/population/regenerate") Population.Info regenerate(@RequestHeader("X-Owner-Key") String token,@RequestBody Population.Rules rules){store.owner(token);return population.regenerate(rules);}

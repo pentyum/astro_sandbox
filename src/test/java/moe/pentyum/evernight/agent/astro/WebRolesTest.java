@@ -45,7 +45,7 @@ class WebRolesTest {
     }
     @Test void spectatorPasswordPrecedesWatchingLiveTruth()throws Exception{
         for(var role:new Role[]{Role.GUEST,Role.GUEST_WITH_KEY,Role.ADMIN}){
-            for(String path:new String[]{"/api/watch/runs","/api/watch/runs/"+FIRST,"/api/watch/runs/"+FIRST+"/stream","/api/watch/earth"}){
+            for(String path:new String[]{"/api/watch/games","/api/watch/games/"+FIRST+"/runs","/api/watch/runs/"+FIRST,"/api/watch/runs/"+FIRST+"/stream","/api/watch/earth"}){
                 assertEquals(401,status(8766,"GET",path,role));
             }
             assertEquals(204,status(8766,"POST","/api/replay/session",role));
@@ -79,6 +79,14 @@ class WebRolesTest {
         assertEquals(403,status(8766,"PATCH","/api/archives/"+FIRST,Role.USER));
         assertEquals(403,status(8766,"GET","/api/archives",Role.USER));
         assertEquals(403,status(8766,"POST","/api/population/regenerate",Role.USER));
+    }
+    @Test void onlySpectatorWebCanCreateAndManageGames()throws Exception{
+        for(String path:new String[]{"/api/watch/games","/api/observe/games","/api/watch/games/"+FIRST+"/invite","/api/watch/games/"+FIRST+"/close"}){
+            assertEquals(401,status(8766,"POST",path,Role.GUEST));
+            assertEquals(401,status(8766,"POST",path,Role.GUEST_WITH_KEY));
+            assertEquals(404,status(8768,"POST",path,Role.SPECTATOR));
+            assertEquals(204,status(8766,"POST",path,Role.SPECTATOR));
+        }
     }
     @Test void spectatorAgentAndAdminUseDistinctPermissions()throws Exception{
         assertEquals(204,status(8766,"GET","/api/watch/runs/"+FIRST,Role.SPECTATOR));

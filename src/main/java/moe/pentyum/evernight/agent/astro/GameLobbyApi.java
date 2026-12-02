@@ -1,0 +1,101 @@
+package moe.pentyum.evernight.agent.astro;
+
+import java.time.Duration;
+import java.util.*;
+import jakarta.servlet.http.*;
+import org.springframework.core.env.Environment;
+import org.springframework.http.ResponseCookie;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+final class GameLobbyApi {
+    private static final String BASE="/api/watch/games";
+    private final WorldStore store;private final Population population;private final RunJournal journal;
+    private final JdbcTemplate db;private final boolean publicHttps;
+    GameLobbyApi(WorldStore store,Population population,RunJournal journal,JdbcTemplate db,Environment env){
+        this.store=store;this.population=population;this.journal=journal;this.db=db;
+        publicHttps=env.getProperty("ASTRO_WEB_PUBLIC_URL","").startsWith("https://");
+    }
+    private static String cookieName(String id){return "ASTRO_GAME_"+id;}
+    private static String cookie(HttpServletRequest req,String id){
+        if(req.getCookies()!=null)for(Cookie c:req.getCookies())if(c.getName().equals(cookieName(id)))return c.getValue();
+        return null;
+    }
+    private void remember(HttpServletRequest req,HttpServletResponse res,String id,String password,Duration age){
+        var c=ResponseCookie.from(cookieName(id),password).path(BASE+"/"+id).httpOnly(true).sameSite("Strict")
+                .secure(req.isSecure()||publicHttps).maxAge(age).build();
+        res.addHeader("Set-Cookie",c.toString());
+    }
+    private WorldStore.StationRule rule(WorldFactory.Options opts){
+        return store.newRule(opts==null?null:opts.allowStationMove(),opts==null?null:opts.timeForwardOnly());
+    }
+    @GetMapping(BASE) Object games(){
+        return db.queryForList("""
+            SELECT g.id,w.settings->>'$.title' AS systemName,
+                   (SELECT COUNT(*) FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished) AS activeRuns
+            FROM observatory_game g JOIN observatory_world w ON w.owner_hash=g.owner_hash
+            WHERE g.closed_at IS NULL AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run a
+                WHERE a.owner_hash=g.owner_hash AND NOT a.finished))
+            ORDER BY w.created_at DESC,g.id""");
+    }
+    @PostMapping({BASE,"/api/observe/games"})
+    Object open(@RequestBody(required=false) WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res){
+        return open(opts,req,res,false);
+    }
+    @PostMapping("/api/worlds")
+    Object adminOpen(@RequestBody(required=false) WorldFactory.Options opts,@RequestParam(defaultValue="false") boolean preview,
+                     HttpServletRequest req,HttpServletResponse res){
+        if(preview)return store.save(population.draw(opts),rule(opts));
+        return open(opts,req,res,true);
+    }
+    private Object open(WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res,boolean admin){
+        var game=store.open(population.draw(opts),rule(opts));
+        remember(req,res,game.gameId(),game.gamePassword(),Duration.ofDays(180));
+        var result=new LinkedHashMap<String,Object>();
+        result.put("gameId",game.gameId());result.put("gamePassword",game.gamePassword());
+        result.put("agentKey",game.keys().agentKey());result.put("stationRule",game.stationRule());
+        if(admin)result.put("ownerKey",game.keys().ownerKey());
+        return result;
+    }
+    List<Map<String,Object>> active(byte[] owner){
+        return db.queryForList("""
+            SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
+                   LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
+                   station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
+                   s.kind AS lastType,COALESCE(JSON_VALUE(s.event,'$.t' RETURNING DOUBLE),0) AS t,
+                   COALESCE(JSON_VALUE(s.event,'$.lat' RETURNING DOUBLE),
+                            JSON_VALUE(w.settings,'$.stationRule.lat' RETURNING DOUBLE),0) AS lat,
+                   COALESCE(JSON_VALUE(s.event,'$.lon' RETURNING DOUBLE),
+                            JSON_VALUE(w.settings,'$.stationRule.lon' RETURNING DOUBLE),0) AS lon
+            FROM observatory_run r
+            JOIN observatory_world w ON w.owner_hash=r.owner_hash
+            LEFT JOIN observatory_run_identity h ON h.run_id=r.id
+            LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no=r.step_count
+            LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(
+                bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name',
+                kind VARCHAR(16) PATH '$.kind',parentKey VARCHAR(255) PATH '$.parent'
+            )) station ON station.bodyKey=w.settings->>'$.stationKey'
+            LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(
+                bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name'
+            )) parent ON station.kind='moon' AND parent.bodyKey=station.parentKey
+            WHERE r.owner_hash=? AND r.finished=FALSE ORDER BY r.created_at,r.id""",owner);
+    }
+    @GetMapping(BASE+"/{id}/runs")
+    Object roster(@PathVariable UUID id,HttpServletRequest req){
+        var room=store.room(id.toString(),false);
+        if(room.closed())throw WorldStore.closed();
+        return Map.of("runs",active(room.owner()),"remembered",room.accepts(cookie(req,id.toString())));
+    }
+    @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id){return store.invite(id.toString());}
+
+    record Close(String gamePassword){}
+    @PostMapping(BASE+"/{id}/close")
+    Object close(@PathVariable UUID id,@RequestBody(required=false) Close input,HttpServletRequest req,HttpServletResponse res){
+        String game=id.toString(),password=input==null||input.gamePassword()==null||input.gamePassword().isEmpty()
+                ?cookie(req,game):input.gamePassword();
+        journal.closeGame(game,password,req.getRemoteAddr());
+        remember(req,res,game,"",Duration.ZERO);
+        return Map.of("gameId",game,"closed",true);
+    }
+}

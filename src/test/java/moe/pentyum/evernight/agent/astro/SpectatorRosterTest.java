@@ -12,18 +12,20 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named="ASTRO_DB_TESTS",matches="1")
 @Transactional
 class SpectatorRosterTest {
-    @Autowired SpectatorApi spectator;
+    @Autowired GameLobbyApi lobby;
     @Autowired Population population;
     @Autowired RunJournal journal;
     @Autowired WorldStore store;
 
+    private byte[] owner;
     private Map<String,Object> row(String id){
-        return spectator.active().stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow();
+        return lobby.active(owner).stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow();
     }
     @Test void eachLiveRunShowsItsOwnLatestSiteAndTheMoonsParent(){
         var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
         var moon=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"moon",true,solar.backgroundExclusions(),solar.bodies());
         var game=store.save(moon,new WorldStore.StationRule(true,30,120,false));
+        owner=store.inviteOwner(game.agentKey());
         String invite="Bearer "+game.agentKey();
         var a=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner A","openai/gpt-4o"));
         var b=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner B","自定义模型"));
@@ -43,6 +45,6 @@ class SpectatorRosterTest {
         assertEquals(initial.get("gameTag"),unchanged.get("gameTag"));assertNull(unchanged.get("lastType"));
         assertEquals(120,((Number)unchanged.get("lon")).doubleValue());
         journal.submit(token,"127.0.0.1",null,new RunJournal.Action("final",null,null,"已完成",null,null,null,null,null,null,null,null));
-        assertTrue(spectator.active().stream().noneMatch(r->id.equals(r.get("id"))));assertEquals(other,row(other).get("id"));
+        assertTrue(lobby.active(owner).stream().noneMatch(r->id.equals(r.get("id"))));assertEquals(other,row(other).get("id"));
     }
 }

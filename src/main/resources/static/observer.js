@@ -1,9 +1,9 @@
 document.addEventListener('alpine:init',()=>{
- let viewer,raw=[];
+ let viewer,raw=[],statusTimer,alive=true;
  const saved='astro-blind-key',savedRun='astro-blind-run';
  Alpine.data('blindObservatory',()=>({
-  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movable:true,newMovable:true,timeForwardOnly:false,newTimeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
-  thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'加入已有对局，或随机开一局。',copied:false,manualCopy:false,shareText:'',
+  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movable:true,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'使用开局观众提供的邀请密钥加入对局。',
   async init(){
    try{const {Viewer}=await import('/viewer.js');viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,pick:p=>this.pick(raw.find(r=>r.id===p.id),false),focus:()=>{}});
     viewer.set('sky',[],null,null,true,'bary');
@@ -12,7 +12,7 @@ document.addEventListener('alpine:init',()=>{
     const previous=JSON.parse(sessionStorage.getItem(savedRun)||'null');
     if(previous?.invite===invite){this.key=invite;this.runKey=previous.token;
      const st=await this.call('/run');this.replayUrl=st.replayUrl;this.finished=st.status==='finished';this.agentName=st.name;this.harness=st.harness;this.model=st.model;this.applyRule(st.stationRule);
-     this.status='已恢复 '+st.name+' · '+st.steps+' 步'+(this.finished?' · 已结束':'');
+     this.scheduleStatus();this.status='已恢复 '+st.name+' · '+st.steps+' 步'+(this.finished?' · 已结束':'');
      if(st.steps){try{this.show(await this.call('/catalog'));}catch(e){if(e.status!==422)throw e;}}
     }else{this.entry=invite;this.status='填写署名、运行框架和模型后加入该局，开始独立记录。';}
    }catch(e){this.error=e.message;}
@@ -24,16 +24,26 @@ document.addEventListener('alpine:init',()=>{
   },
   pending:null,
   async submit(action){const serial=JSON.stringify(action);if(this.pending?.serial!==serial)this.pending={serial,id:crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)};
-   const r=await this.call('/steps',action,this.runKey,this.pending.id);this.pending=null;return r;},
+   try{const r=await this.call('/steps',action,this.runKey,this.pending.id);this.pending=null;return r;}
+   catch(e){if(e.status===409&&(await this.call('/run')).status==='finished'){this.finished=true;this.status='本次运行已结束，可凭 runKey 复盘。';}throw e;}
+  },
   applyRule(rule){this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movable=rule.allowStationMove;this.lat=rule.lat;this.lon=rule.lon;},
-  enterPlayer(){const invite=this.key||this.entry.trim();if(invite){sessionStorage.setItem(saved,invite);sessionStorage.setItem('astro-adopt-observation','1');}},
+  destroy(){alive=false;clearTimeout(statusTimer);viewer?.resize.disconnect();},
+  scheduleStatus(){
+   clearTimeout(statusTimer);const token=this.runKey;if(!alive||!token||this.finished)return;
+   statusTimer=setTimeout(async()=>{
+    try{const state=await this.call('/run',undefined,token);
+     if(alive&&token===this.runKey&&state.status==='finished'){this.finished=true;this.status='本次运行已结束，可凭 runKey 复盘。';}
+    }catch(e){if(alive&&token===this.runKey)this.error=e.message;}
+    if(alive&&token===this.runKey)this.scheduleStatus();
+   },4000);
+  },
   identityReady(){return !!(this.agentName.trim() && this.harness.trim() && this.model.trim());},
   async start(invite){
-   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.key=invite;this.runKey=j.runKey;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.finished=false;this.entry='';this.query='';this.t=0;this.selected=null;this.rows=[];raw=[];this.pending=null;this.copied=false;this.manualCopy=false;
+   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.key=invite;this.runKey=j.runKey;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.finished=false;this.entry='';this.query='';this.t=0;this.selected=null;this.rows=[];raw=[];this.pending=null;this.scheduleStatus();
    sessionStorage.setItem(saved,invite);sessionStorage.setItem(savedRun,JSON.stringify({invite,token:j.runKey}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status='已登记 '+j.name+'，填写假设与理由后开始观测。';
   },
   async join(){this.busy=true;this.error='';try{await this.start(this.entry.trim());}catch(e){this.error=e.message;}finally{this.busy=false;}},
-  async create(){this.busy=true;this.error='';try{const r=await fetch('/api/observe/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({allowStationMove:this.newMovable,timeForwardOnly:this.newTimeForwardOnly})});if(!r.ok)throw Error('无法创建观测对局');await this.start((await r.json()).agentKey);}catch(e){this.error=e.message;}finally{this.busy=false;}},
   show(j){this.t=j.t_seconds;this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movable=j.allow_station_move;
    raw=j.sources.map(r=>({...r,id:String(r.number)}));this.rows=raw;this.query='';this.selected=raw[0]||null;viewer.selectedId=this.selected?.id;
    viewer.set('sky',raw,null,null,true,'bary');if(j.radius<90)viewer.pointAt(j.az,j.alt);},
@@ -42,9 +52,5 @@ document.addEventListener('alpine:init',()=>{
   results(){let q=this.query.trim().replace(/^#/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
   pick(r,centre){if(!r)return;this.selected=r;this.query='';viewer.selectedId=r.id;if(centre)viewer.pointAt(r.az_deg,r.alt_deg);else viewer.draw();},
   zoom(f){viewer?.zoom(f);},
-  async copy(){
-   try{const config=await fetch('/api/observe/endpoint',{cache:'no-store'});if(!config.ok)throw Error('无法读取 Agent 服务地址');
-    this.shareText=observationPrompt(agentServiceBase(await config.json()),this.key,{allowStationMove:this.movable,timeForwardOnly:this.timeForwardOnly,lat:this.lat,lon:this.lon});}catch(e){this.error=e.message;return;}
-   try{await navigator.clipboard.writeText(this.shareText);this.copied=true;}catch{this.manualCopy=true;this.$nextTick(()=>this.$refs.copyBox.select());}}
  }));
 });

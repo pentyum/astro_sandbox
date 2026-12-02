@@ -37,9 +37,9 @@ document.addEventListener('alpine:init',()=>{
    let j;try{j=await res.json();}catch{j={};}
    if(!res.ok){if(j.loginRequired){location.assign('/login');}const err=new Error(j.error||('HTTP '+res.status));err.status=res.status;throw err;}return j;
   },
-  persist(){if(this.keys)try{localStorage.setItem(keyStore,JSON.stringify({keys:this.keys,t:this.t,lat:this.lat,lon:this.lon}));}catch{}},
+  persist(){if(this.keys)try{localStorage.setItem(keyStore,JSON.stringify({keys:{ownerKey:this.keys.ownerKey,agentKey:this.keys.agentKey},t:this.t,lat:this.lat,lon:this.lon}));}catch{}},
   async newWorld(initial=false){this.submitting=true;this.dialogError='';this.stopPlay();
-   try{const keys=await this.api('/worlds',{method:'POST',owner:false,data:initial?{area:'any',target:'any'}:this.filters});this.keys=keys;this.t=0;this.ready=false;await this.loadWorld();this.panel='';}
+   try{const keys=await this.api(initial?'/worlds?preview=true':'/worlds',{method:'POST',owner:false,data:initial?{area:'any',target:'any'}:this.filters});this.keys=keys;this.t=0;this.ready=false;await this.loadWorld();this.panel='';}
    catch(e){if(initial)throw e;this.dialogError=e.message;}finally{this.submitting=false;}},
   async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;this.agentBase=agentServiceBase(rawWorld);this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
    this.fixedSite=!rawWorld.stationRule.allowStationMove;

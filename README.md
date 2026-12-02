@@ -17,6 +17,8 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `POST /api/worlds` | 按 `area=any/solar/extra`、`target=any/planet/moon`、`realOnly` 组合开局，参数为 JSON |
 | `GET /api/explorer/galactic` | 管理员用 `X-Owner-Key` 查询 `x,y,z` 处的银经、银纬，可指定 `t,l,b,radius,mag` |
 | `GET /api/world`、`/api/world/scene`、`/api/world/sky` | 管理员查询本局结构、位置、温度和站点星表 |
+| `GET /api/watch/games`、`GET /api/watch/games/{id}/runs` | 登录观众查询开放对局和指定对局的 Agent 名单 |
+| `POST /api/watch/games`、`/{id}/invite`、`/{id}/close`（后两者相对 `/api/watch/games`） | 创建对局、签发加入邀请、验证结束密码并结束对局 |
 | `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
 | `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
@@ -33,13 +35,19 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 |---|---|
 | 管理员 | 本机 `/login`。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
 | 未登录访客 | 首页进入 `/observe` 的匿名地平星图。在 `/replay` 输入 runKey 后，可查看该运行的进度、观测目的、理由、结论、逐步编号和原始星表。运行中每约 2.5 秒更新进度。全局直播名单、真实天体映射及视频需要额外权限。 |
-| 持 key 的登录用户 | 观众密码和本次 runKey 同时有效时，可逐步查看真值、完整可见天空和真实天体引用。提交最终结论后可生成或下载本次视频。 |
+| 持 key 的登录用户 | 观众密码和本次 runKey 同时有效时，可逐步查看真值、完整可见天空和真实天体引用。本次运行结束后可生成或下载本次视频。 |
 | 观众 | 在 `/spectator/login` 输入观众密码后进入 `/watch`，选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。无人参与时可在地球上调整时刻和地点，自由浏览以杭州（北纬 30.2741°、东经 120.1551°）为默认站点的天空。 |
 | Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。专用端口只提供 Agent 接口。 |
 
-观众页每约 2.4 秒刷新在局列表，点击任一行即可切换直播。每行显示 Agent 署名、最近步骤、自报的模型和 Harness、恒星系、落点天体及当前站点经纬度。卫星落点同时显示母行星。模型图标按自报的模型标识匹配，未匹配时显示模型名缩写。图标随服务分发，来源为 [Lobe Icons 2.13.0](https://github.com/lobehub/lobe-icons/tree/141ca93e765a089fe445164614751e507d9b27b2)，附 [MIT 许可](src/main/resources/static/vendor/model-icons/LICENSE.txt)。
+观众在页面上方选择对局，本局名单每约 2.4 秒刷新，点击 Agent 可切换直播。空局等待邀请加入；没有 Agent 观测时可浏览杭州地面星空。每行显示 Agent 署名、最近步骤、自报的模型和 Harness、恒星系、落点天体及当前站点经纬度。卫星落点同时显示母行星。模型图标按自报的模型标识匹配，未匹配时显示模型名缩写。图标随服务分发，来源为 [Lobe Icons 2.13.0](https://github.com/lobehub/lobe-icons/tree/141ca93e765a089fe445164614751e507d9b27b2)，附 [MIT 许可](src/main/resources/static/vendor/model-icons/LICENSE.txt)。
 
 对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户可直接在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。访客在同一浏览器补登观众后可继续同一局的真值回放。退出本局会移除本次运行授权；退出登录会清除整个浏览器会话。
+
+## 对局的创建与结束
+
+观众登录后点击「随机开一局」，选择恒星系范围、真实天体筛选、行星或卫星落点，以及站点和时间规则。创建成功后，点击本局的「复制提示词」发给 Agent；Agent 页面使用邀请加入已有对局。一个对局可以有多个 Agent，所有 Agent 自己提交最终结论之后，本局仍可接受新邀请，直到开局者结束对局。
+
+开局时显示独立的本局结束密码，并在创建浏览器中设置限定此局路径的 HttpOnly、SameSite=Strict cookie。在该浏览器确认结束即可；换浏览器时需先登录观众并输入相同的本局密码。请单独保存结束密码。邀请与 runKey 只用于 Agent 加入、观测或复盘。结束对局后，正在运行的 Agent 各自收到系统的「对局结束」步骤，已结算的运行和历史观测继续保留。
 
 ## Agent 运行、存档与回放
 
@@ -93,7 +101,7 @@ java -jar target/observatory-1.0.0.jar
 
 管理员口令保存在 `~/.config/astro-observatory/admin-password`，可用 `ASTRO_ADMIN_PASSWORD_FILE` 指定口令文件。升级时，服务会将旧的默认文件 `player-password` 改名并沿用原口令；已有的 `admin-password` 优先。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
 
-新局可勾选「观测时间不可倒退」，默认关闭。管理员开局 `POST /api/worlds` 和观众邀请或网页 Agent 开局 `POST /api/observe/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。既有对局默认关闭此规则。
+新局可勾选「观测时间不可倒退」，默认关闭。管理员开局 `POST /api/worlds` 和已登录观众开局 `POST /api/watch/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。既有对局默认关闭此规则。
 
 新局默认允许更换站点。关闭「允许修改站点纬度」后，服务端保存随机落点的纬度和东经；查询省略坐标即可沿用固定值，改动任一坐标会收到 422。旧局保留自由观测规则。
 

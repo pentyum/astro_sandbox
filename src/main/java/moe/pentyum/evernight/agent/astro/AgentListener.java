@@ -20,11 +20,13 @@ class AgentListener {
     private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie)?");
     private static final Pattern AGENT_REPLAY=Pattern.compile("/api/replay/runs/("+UUID_PATH+")(?:/steps/[0-9]+/response)?");
     private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");
+    private static final Pattern GAME_RUNS=Pattern.compile("/api/watch/games/"+UUID_PATH+"/runs");
+    private static final Pattern GAME_ACTION=Pattern.compile("/api/watch/games/"+UUID_PATH+"/(?:invite|close)");
     private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream)?");
     private static final Set<String> PUBLIC_READ=Set.of("/spectator/login","/spectator-login.js","/observe","/replay","/replay-key","/replay-key.js","/archives.js","/api/replay/self",
         "/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
-    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/watch.js","/api/watch/runs","/api/watch/earth");
+    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/watch.js","/api/watch/games","/api/watch/earth");
     @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
         return factory->{
             addConnector(factory,env,"ASTRO_AGENT",8768);
@@ -73,12 +75,13 @@ class AgentListener {
                 req.setAttribute(ReplayAccess.TRUTH_VIEW,spectator);
                 if(read&&path.equals("/")&&!admin){redirect(res,spectator?"/watch":"/observe");return;}
                 if(read&&path.equals("/watch")&&!spectator){redirect(res,"/observe");return;}
-                boolean spectatorRoute=read&&(SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches());
+                boolean spectatorRoute=(read&&(SPECTATOR_READ.contains(path)||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()))
+                    ||(post&&(path.equals("/api/watch/games")||path.equals("/api/observe/games")||GAME_ACTION.matcher(path).matches()));
                 Matcher blind=AGENT_REPLAY.matcher(path);
                 boolean agentReplayPath=blind.matches();
                 boolean ownAgentReplay=read&&agentReplayPath&&blind.group(1).equals(ReplayAccess.run(req));
                 boolean allowed=agentRoute||admin||sessionExit||ownAgentReplay||(read&&PUBLIC_READ.contains(path))
-                    ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/replay/session")||path.equals("/api/observe/games")))
+                    ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/replay/session")))
                     ||(spectator&&(spectatorRoute||ownArchive(path,read,post,req)))
                     ||(!publicPortOnly&&path.equals("/login")&&(read||post));
                 if(allowed){chain.doFilter(req,res);return;}

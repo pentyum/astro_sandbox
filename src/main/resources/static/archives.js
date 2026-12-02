@@ -3,7 +3,7 @@ document.addEventListener('alpine:init',()=>{
  const personal=location.pathname==='/replay';
  let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoTimer,progressTimer,advance;
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论'};
+ const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'};
  async function request(path,options={},base="/api/archives"){
   const r=await fetch(base+path,{credentials:'same-origin',cache:'no-store',...options});
   if(personal&&(r.status===401||r.status===403)){location.replace('/replay');throw Error('复盘授权已变化');}
@@ -147,6 +147,6 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(id===this.selectedId)this.error=e.message;}
   },
   async videoStart(){const id=this.selectedId;try{await request('/'+id+'/video',{method:'POST'});if(id===this.selectedId)await this.pollVideo(id);}catch(e){this.error=e.message;}},
-  videoMessage(){return ({none:this.data?.finished?'可生成完整运行的视频':'提交最终结论后可生成视频',queued:'已排队',rendering:'正在生成配音及画面',failed:this.video.error,ready:'已就绪 · '+(this.video.bytes/1048576).toFixed(1)+' MiB'})[this.video.status]||'';}
+  videoMessage(){return ({none:this.data?.finished?'可生成完整运行的视频':'本次运行结束后可生成视频',queued:'已排队',rendering:'正在生成配音及画面',failed:this.video.error,ready:'已就绪 · '+(this.video.bytes/1048576).toFixed(1)+' MiB'})[this.video.status]||'';}
  }));
 });

@@ -30,29 +30,6 @@ class SpectatorApi {
     }
     @GetMapping(value="/watch",produces="text/html")
     ClassPathResource page(){return new ClassPathResource("pages/watch.html");}
-    @GetMapping("/api/watch/runs") List<Map<String,Object>> active(){
-        return db.queryForList("""
-            SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
-                   LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
-                   station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
-                   s.kind AS lastType,COALESCE(JSON_VALUE(s.event,'$.t' RETURNING DOUBLE),0) AS t,
-                   COALESCE(JSON_VALUE(s.event,'$.lat' RETURNING DOUBLE),
-                            JSON_VALUE(w.settings,'$.stationRule.lat' RETURNING DOUBLE),0) AS lat,
-                   COALESCE(JSON_VALUE(s.event,'$.lon' RETURNING DOUBLE),
-                            JSON_VALUE(w.settings,'$.stationRule.lon' RETURNING DOUBLE),0) AS lon
-            FROM observatory_run r
-            JOIN observatory_world w ON w.owner_hash=r.owner_hash
-            LEFT JOIN observatory_run_identity h ON h.run_id=r.id
-            LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no=r.step_count
-            LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(
-                bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name',
-                kind VARCHAR(16) PATH '$.kind',parentKey VARCHAR(255) PATH '$.parent'
-            )) station ON station.bodyKey=w.settings->>'$.stationKey'
-            LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(
-                bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name'
-            )) parent ON station.kind='moon' AND parent.bodyKey=station.parentKey
-            WHERE r.finished=FALSE ORDER BY r.created_at,r.id""");
-    }
     private static ResponseStatusException ended(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"这次运行当前未在直播");}
     @GetMapping(value="/api/watch/runs/{id}/stream",produces="text/event-stream;charset=UTF-8")
     SseEmitter stream(@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest request){

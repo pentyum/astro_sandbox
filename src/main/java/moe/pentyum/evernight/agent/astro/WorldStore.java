@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
@@ -20,8 +21,17 @@ class WorldStore {
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world (owner_hash BINARY(32) PRIMARY KEY, agent_hash BINARY(32) NOT NULL UNIQUE, settings JSON NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world_invite (invite_hash BINARY(32) PRIMARY KEY,owner_hash BINARY(32) NOT NULL,FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_player_grant (grant_hash BINARY(32) PRIMARY KEY, owner_hash BINARY(32) NOT NULL, FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
+        jdbc.execute("""
+            CREATE TABLE IF NOT EXISTS observatory_game (
+                id CHAR(36) CHARACTER SET ascii PRIMARY KEY,owner_hash BINARY(32) NOT NULL UNIQUE,
+                close_hash BINARY(32) NOT NULL,listed BOOLEAN NOT NULL,closed_at TIMESTAMP(6) NULL,
+                FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash)) ENGINE=InnoDB""");
+        jdbc.update("""
+            INSERT IGNORE INTO observatory_game(id,owner_hash,close_hash,listed)
+            SELECT UUID(),w.owner_hash,w.owner_hash,FALSE FROM observatory_world w
+            LEFT JOIN observatory_game g ON g.owner_hash=w.owner_hash WHERE g.id IS NULL""");
     }
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public Keys manageRun(String id){
         var found=jdbc.queryForList("SELECT owner_hash FROM observatory_run WHERE id=?",byte[].class,id);
         if(found.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"运行不存在");
@@ -74,14 +84,45 @@ class WorldStore {
         double lon = 360*rng.nextDouble()-180;
         return new StationRule(!Boolean.FALSE.equals(allow), Math.round(lat*1000)/1000d, Math.round(lon*1000)/1000d,Boolean.TRUE.equals(timeForwardOnly));
     }
-    Keys save(World w){return save(w,newRule(true,false));}
-    Keys save(World w, StationRule rule) {
+    record Opening(String gameId,String gamePassword,Keys keys,StationRule stationRule){}
+    @Transactional
+    public Keys save(World w){return save(w,newRule(true,false));}
+    @Transactional
+    public Keys save(World w,StationRule rule){return persist(w,rule,false).keys();}
+    @Transactional
+    public Opening open(World w,StationRule rule){return persist(w,rule,true);}
+    private Opening persist(World w,StationRule rule,boolean listed){
         ObjectNode snapshot=json.valueToTree(w);
         snapshot.set("stationRule",json.valueToTree(rule));
-        String a=token(),b=token();
+        String owner=token(),invite=token(),password=listed?token():owner;
+        String id=UUID.randomUUID().toString();byte[] ownerHash=digest(owner);
         jdbc.update("INSERT INTO observatory_world(owner_hash,agent_hash,settings) VALUES(?,?,?)",
-                digest(a),digest(b),json.writeValueAsString(snapshot));
-        return new Keys(a,b);
+                ownerHash,digest(invite),json.writeValueAsString(snapshot));
+        jdbc.update("INSERT INTO observatory_game(id,owner_hash,close_hash,listed) VALUES(?,?,?,?)",id,ownerHash,digest(password),listed);
+        return new Opening(id,password,new Keys(owner,invite),rule);
+    }
+    void requireOpen(byte[] owner){
+        var rows=jdbc.queryForList("SELECT closed_at IS NULL FROM observatory_game WHERE owner_hash=? FOR SHARE",Boolean.class,owner);
+        if(rows.isEmpty()||!rows.get(0))throw closed();
+    }
+    static ResponseStatusException closed(){return new ResponseStatusException(HttpStatus.CONFLICT,"对局已结束");}
+    record Room(byte[] owner,byte[] closeHash,boolean closed){
+        boolean accepts(String password){
+            return password!=null&&password.matches("[A-Za-z0-9_-]{32}")&&MessageDigest.isEqual(closeHash,digest(password));
+        }
+    }
+    Room room(String id,boolean lock){
+        var rows=jdbc.query("SELECT owner_hash,close_hash,closed_at FROM observatory_game WHERE id=?"+(lock?" FOR UPDATE":""),
+                (r,n)->new Room(r.getBytes(1),r.getBytes(2),r.getTimestamp(3)!=null),id);
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"对局不存在");
+        return rows.get(0);
+    }
+    @Transactional
+    public Map<String,Object> invite(String id){
+        var room=room(id,false);requireOpen(room.owner());
+        String key=token();
+        jdbc.update("INSERT INTO observatory_world_invite(invite_hash,owner_hash) VALUES(?,?)",digest(key),room.owner());
+        return Map.of("agentKey",key,"stationRule",runWorld(room.owner()).rule());
     }
     World owner(String key){return ownerGame(key).world();}
     Game ownerGame(String key){return read(key,true);}

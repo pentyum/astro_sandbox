@@ -40,7 +40,7 @@ final class LiveFeed {
                     if(u==null)emitter.send(SseEmitter.event().comment("live"));
                     else{
                         emitter.send(SseEmitter.event().name("step").data(visible(u.event)));
-                        if(u.event.type().equals("final"))break;
+                        if(u.event.type().equals("final")||u.event.type().equals("game_end"))break;
                     }
                 }
                 emitter.complete();

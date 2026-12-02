@@ -15,7 +15,7 @@ function observationPrompt(base,invitation,station){
  't 为 SI 秒，lat、lon、az、alt、radius 为度；方位角自北向东，radius=180 可取整个可见半球，G 极限为 6。'+position+timeRule,
  '每步只提供当步从 1 开始的 number、方位与高度、角直径、G/BP/RP 星等及可用光谱型和亮面比例。每次重新编号，跨步同一性需要自行推断。每次观测填写可公开的假设或目的 thought 和选择理由 reason。',
  '理由中用 #3 引用上次观测的第 3 号，用“第2步#3”引用指定观测。也可传 references:[{"step":2,"number":3}]。未指定新中心时，引用可将天区中心放到该目标上次记录的方位和高度。',
- '3. 在同一 /steps 路径 POST {"type":"note","text":"操作记录"} 或 {"type":"conclusion","text":"阶段性结论和证据"}。结束时 POST {"type":"final","text":"最终结论、预测及不确定性"}，随后此运行停止接收新步骤。',
+ '3. 在同一 /steps 路径 POST {"type":"note","text":"操作记录"} 或 {"type":"conclusion","text":"阶段性结论和证据"}。结束时 POST {"type":"final","text":"最终结论、预测及不确定性"}，随后此运行停止接收新步骤。若开局观众提前结束对局，邀请会关闭，本局运行也会停止；可继续凭 runKey 复盘。',
  'GET '+url+'/run 可读本 Agent 的状态；GET '+url+'/catalog 只重读最近一次观测。重试 POST /steps 可复用同一 Idempotency-Key 请求头。'
  ].join('\n\n');
 }
