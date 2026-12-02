@@ -1,6 +1,6 @@
-# 星野观测台
+# 原星观测台
 
-玩家在本机打开 [观测台](http://127.0.0.1:8765/)，选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
+玩家在本机打开 [原星观测台](http://127.0.0.1:8765/)，选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
 ## 开局与数据库
 
@@ -10,7 +10,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 接口
 
-玩家服务默认在 `127.0.0.1:8765`。Agent 专用监听器默认在 `127.0.0.1:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每个 Agent 登记后单独领取运行密钥。上帝视图需先登录。
+玩家服务默认在 `127.0.0.1:8765`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每个 Agent 登记后单独领取运行密钥。上帝视图需先登录。
 
 | 接口 | 用途 |
 |---|---|
@@ -43,7 +43,9 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 只有先前星表中存在的序号可以引用。`#2` 指最近一次观测的 2 号，`第1步#2` 指定原观测。也可传入 `"references":[{"step":1,"number":2}]`。省略中心时优先使用引用目标原先的地平方位。Agent 需要自行通过观测证据跨步辨认天体。使用 `note`、`conclusion`、`final` 加 `text` 记操作笔记、阶段结论和最终结论。最终结论会结束该运行。步骤请求支持 `Idempotency-Key`，重复发送同一键与内容可取回原回复。
 
-玩家的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。运行日志与真实映射存储于 MySQL，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
+玩家的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
+
+完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。玩家接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
 ## 星空与精度
 
@@ -57,7 +59,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 本机运行
 
-应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认采用工作区的本地凭据。配置文件和密码不应纳入版本库。
+Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认采用工作区的本地凭据。配置文件和密码不应纳入版本库。
 
 ```bash
 mvn test
@@ -66,7 +68,7 @@ mvn package
 java -jar target/observatory-1.0.0.jar
 ```
 
-第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。玩家端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。异机 Agent 需要能访问的 `ASTRO_AGENT_BIND` 与 `ASTRO_AGENT_PORT`；复制提示词前可在界面修改 Agent 访问地址。
+第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。玩家端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。用 `ASTRO_AGENT_PUBLIC_URL` 设置两个视图复制到提示词里的对外地址，例如 `http://astro.example.org:8768`。
 
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 

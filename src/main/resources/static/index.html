@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b1016"><title>星野观测台</title>
+<meta name="theme-color" content="#0b1016"><title>原星观测台</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
 <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
 <script defer src="/protocol.js"></script><script defer src="/app.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="observatory" @keydown.escape.window="panel=''; picked=null">
-<header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>星野观测台</b><span>STELLAR OBSERVATORY</span></div></div>
+<header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div>
 <div class="head-actions"><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button @click="openPrompt()" :disabled="!keys" class="outline">⧉ <span>Agent 提示词</span></button><button class="primary" @click="panel='new'">＋ 新开一局</button></div></header>
 <main><div class="page-title"><div><p class="eyebrow">观测工作台</p><h1 x-text="mode==='sky'?'地面天球':mode==='orbit'?'恒星系全览':'银道巡览'"></h1></div>
 <div class="tabs" role="tablist" aria-label="视图"><template x-for="tab in tabs" :key="tab.id"><button role="tab" :aria-selected="mode===tab.id" :class="{active:mode===tab.id}" @click="switchMode(tab.id)"><span x-text="tab.glyph"></span> <span x-text="tab.label"></span></button></template></div></div>

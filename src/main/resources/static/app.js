@@ -41,7 +41,7 @@ document.addEventListener('alpine:init',()=>{
   async newWorld(initial=false){this.submitting=true;this.dialogError='';this.stopPlay();
    try{const keys=await this.api('/worlds',{method:'POST',owner:false,data:initial?{area:'any',target:'any'}:this.filters});this.keys=keys;this.t=0;this.ready=false;await this.loadWorld();this.panel='';}
    catch(e){if(initial)throw e;this.dialogError=e.message;}finally{this.submitting=false;}},
-  async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;const agentUrl=new URL(location.origin);if(rawWorld.agentPort>0)agentUrl.port=String(rawWorld.agentPort);this.agentBase=agentUrl.origin;this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
+  async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;this.agentBase=agentServiceBase(rawWorld);this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
    this.fixedSite=!rawWorld.stationRule.allowStationMove;
    if(this.fixedSite||!restore){this.lat=rawWorld.stationRule.lat;this.lon=rawWorld.stationRule.lon;}
    this.scene=null;this.selectedRef='';this.selected=null;this.matches=[];this.query='';visibleRefs={};selectionStamp++;searchStamp++;

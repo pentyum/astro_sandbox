@@ -1,0 +1,123 @@
+package moe.pentyum.evernight.agent.astro;
+
+import java.util.*;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.server.ResponseStatusException;
+import static java.lang.Math.*;
+import static moe.pentyum.evernight.agent.astro.SystemModel.*;
+import static moe.pentyum.evernight.agent.astro.Vec.*;
+
+@RestController
+@RequestMapping("/api")
+final class WorldApi {
+    final WorldFactory factory;final WorldStore store;final Sky sky;final Population population;final int agentPort;final String agentPublicUrl;final TargetIndex targets;
+    WorldApi(WorldFactory factory,WorldStore store,Sky sky,Population population,TargetIndex targets,org.springframework.core.env.Environment env){this.targets=targets;this.agentPublicUrl=env.getProperty("ASTRO_AGENT_PUBLIC_URL","").strip();this.agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);this.factory=factory;this.store=store;this.sky=sky;this.population=population;}
+    @PostMapping("/worlds") WorldStore.Keys create(@RequestBody(required=false) WorldFactory.Options opts){return store.save(population.draw(opts),store.newRule(opts==null?null:opts.allowStationMove()));}
+    record Adoption(String agentKey){}
+    @PostMapping("/world/adopt") WorldStore.Keys adopt(@RequestBody Adoption request){return store.adopt(request.agentKey());}
+    @GetMapping("/observe/endpoint") Map<String,Object> endpoint(){
+        return Map.of("agentPort",agentPort,"agentPublicUrl",agentPublicUrl);
+    }
+    record BlindOptions(Boolean allowStationMove){}
+    @PostMapping("/observe/games") Map<String,String> blind(@RequestBody(required=false) BlindOptions options){
+        var keys=store.save(population.draw(null),store.newRule(options==null?null:options.allowStationMove()));
+        return Map.of("agentKey",keys.agentKey());
+    }
+    @GetMapping("/population") Population.Info population(@RequestHeader("X-Owner-Key") String token){store.owner(token);return population.info();}
+    @PostMapping("/population/regenerate") Population.Info regenerate(@RequestHeader("X-Owner-Key") String token,@RequestBody Population.Rules rules){store.owner(token);return population.regenerate(rules);}
+    @GetMapping("/world") Object info(@RequestHeader("X-Owner-Key") String key){
+        var game=store.ownerGame(key);World w=game.world();Stars.Star h=sky.stars.keys.get(w.hostKey());
+        Map<String,List<Vec>> tracks=new LinkedHashMap<>();
+        for(Body b:w.bodies())if(b.orbit()!=null){
+            List<Vec> path=new ArrayList<>();for(int i=0;i<=180;i++)path.add(orbit(b.orbit(),b.orbit().periodDays()*DAY*i/180,frame(b.orbit(),h)).p());tracks.put(b.key(),path);
+        }
+        Map<String,String> skyKeys=new HashMap<>();for(Body b:w.bodies())skyKeys.put(WorldStore.opaque(w.salt(),"local/"+b.key()),b.key());
+        return Map.ofEntries(Map.entry("stationRule",game.rule()),Map.entry("disputed",factory.disputed(w)),Map.entry("agentPort",agentPort),Map.entry("agentPublicUrl",agentPublicUrl),Map.entry("skyKeys",skyKeys),Map.entry("title",w.title()),Map.entry("solar",w.solar()),Map.entry("stationKey",w.stationKey()),Map.entry("hostPc",h.p),Map.entry("bodies",w.bodies()),Map.entry("tracksKm",tracks),
+                Map.entry("rangePc",Stars.RANGE),Map.entry("limitingG",Stars.LIMIT),Map.entry("confirmedHosts",factory.confirmedHosts()));
+    }
+    @GetMapping("/world/scene") Object state(@RequestHeader("X-Owner-Key") String key,@RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+        GalaxyApi.finite(t,"时刻");var game=store.ownerGame(key);var coords=game.rule().resolve(lat,lon);World w=game.world();var objects=Photometry.scene(w,sky.stars.keys.get(w.hostKey()),t);
+        Map<String,Vec> positions=new LinkedHashMap<>();positions.put("bary",ZERO);double sunlight=0;
+        for(var o:objects){positions.put(o.body().key(),o.p());if(o.body().key().equals(w.stationKey()))sunlight=Photometry.incomingBolometric(o,objects);}
+        Body s=w.station();double eq=temp(sunlight,s.bond(),0);
+        var place=objects.stream().filter(o->o.body()==s).findFirst().orElseThrow();
+        Site site=site(s,new State(place.p(),place.v()),t,coords.lat(),coords.lon(),sky.stars.keys.get(w.hostKey()));
+        Map<String,Object> discs=new HashMap<>();
+        for(var obj:objects){
+            if(obj.body()==s)continue;Vec ray=obj.p().sub(site.state().p());double dist=ray.len(),angular=asin(clamp(obj.body().radiusKm()/dist,0,1));
+            if(angular/RAD*3600<.5)continue;Vec dir=ray.mul(1/dist),enu=Sky.enu(dir,site);double az=enu.lon()*RAD;
+            Vec right=site.east().mul(cos(az)).sub(site.north().mul(sin(az))),up=right.cross(dir).unit();
+            List<Map<String,Double>> lamps=new ArrayList<>(),masks=new ArrayList<>();
+            for(var other:objects){if(other.body()==obj.body())continue;
+                if(other.body().star()&&!obj.body().star()){
+                    Vec incident=other.p().sub(obj.p());double d=incident.len();Vec l=incident.mul(1/d);
+                    double vis=Photometry.visible(obj.p(),other.p(),other.body().radiusKm(),objects,other.body(),obj.body());
+                    lamps.add(Map.of("x",l.dot(right),"y",l.dot(up),"z",-l.dot(dir),"weight",vis*other.body().luminosity()*pow(AU_KM/d,2)));
+                }
+                if(other.body()==s)continue;Vec d=other.p().sub(site.state().p());double z=d.len();
+                if(z>=dist||z<=other.body().radiusKm())continue;
+                Vec v=d.mul(1/z);double a=angle(v,dir),r=asin(other.body().radiusKm()/z);if(a>=r+angular)continue;
+                double scale=a<1e-15?0:a/(sin(a)*angular);
+                masks.add(Map.of("x",v.dot(right)*scale,"y",v.dot(up)*scale,"r",r/angular));
+            }
+            discs.put(obj.body().key(),Map.of("lamps",lamps,"masks",masks,"distanceKm",dist));
+        }
+        return Map.of("stationFacts",StationFacts.at(w,sky.stars.keys.get(w.hostKey()),t),"discs",discs,"positionsKm",positions,"equilibriumK",eq,"surfaceEstimateK",eq+s.greenhouse(),"incidentEarthFlux",sunlight);
+    }
+    @GetMapping("/world/sky") Object ownerSky(@RequestHeader("X-Owner-Key") String token,
+            @RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+        var game=store.ownerGame(token);var c=game.rule().resolve(lat,lon);Map<String,String> refs=new HashMap<>();
+        var snap=sky.at(game.world(),t,c.lat(),c.lon(),0,0,180,Stars.LIMIT,refs);
+        return Map.of("frame",snap.frame(),"t_seconds",t,"station_lat_deg",c.lat(),"station_lon_deg",c.lon(),"count",snap.count(),"sources",snap.sources(),"refs",refs);
+    }
+    @GetMapping("/world/targets") List<TargetIndex.Target> search(@RequestHeader("X-Owner-Key") String token,@RequestParam String q){
+        return targets.search(store.owner(token),q);
+    }
+    @GetMapping("/world/target") Object locate(@RequestHeader("X-Owner-Key") String token,@RequestParam String ref,
+            @RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+        var game=store.ownerGame(token);var c=game.rule().resolve(lat,lon);
+        var target=targets.get(game.world(),ref);
+        return Map.of("target",target,"direction",sky.locate(sky.context(game.world(),t,c.lat(),c.lon()),ref));
+    }
+    record Revision(String stationKey,String bodyKey,Map<String,Double> values){}
+    @PostMapping("/world/revise") WorldStore.Keys revise(@RequestHeader("X-Owner-Key") String token,@RequestBody Revision req){
+        var game=store.ownerGame(token);World w=game.world();String station=req.stationKey()==null?w.stationKey():req.stationKey();
+        if(!game.rule().allowStationMove()&&!station.equals(w.stationKey()))throw WorldFactory.bad("本局已锁定观测天体和站点");
+        if(w.bodies().stream().noneMatch(b->b.key().equals(station)&&!b.star()))throw WorldFactory.bad("落点必须为本局行星或卫星");
+        List<Body> out=new ArrayList<>(w.bodies());var v=req.values();
+        if(v!=null&&!v.isEmpty()){
+            Body b=w.bodies().stream().filter(q->q.key().equals(req.bodyKey())&&!q.star()).findFirst().orElseThrow(()->WorldFactory.bad("请选择可配置的行星或卫星"));
+            Set<String> allowed=Set.of("aKm","e","inc","node","peri","mean","spinDays","tilt","spinNode","phase","precessionYears","albedo","bond","greenhouse","radiusKm","massEarth");
+            if(!allowed.containsAll(v.keySet())||v.values().stream().anyMatch(n->n==null||!Double.isFinite(n)))throw WorldFactory.bad("存在无效的天体参数");
+            double mass=get(v,"massEarth",b.massEarth(),1e-12,10000),radius=get(v,"radiusKm",b.radiusKm(),.05,150000);
+            double a=get(v,"aKm",b.orbit().aKm(),1,3e11),e=get(v,"e",b.orbit().e(),0,.95);
+            Body parent=w.bodies().stream().filter(q->q.key().equals(b.parent())).findFirst().orElse(null);
+            double central=parent==null?w.bodies().stream().filter(Body::star).mapToDouble(Body::massEarth).sum():parent.massEarth();
+            if(parent!=null&&a*(1-e)<parent.radiusKm()+radius)throw WorldFactory.bad("近心点位于母体表面以内");
+            if(b.kind().equals("moon")&&parent!=null&&parent.orbit()!=null&&(v.containsKey("aKm")||v.containsKey("e"))){
+                double centralStar=w.bodies().stream().filter(Body::star).mapToDouble(Body::massEarth).sum();
+                double hill=parent.orbit().aKm()*(1-parent.orbit().e())*cbrt(parent.massEarth()/(3*centralStar));
+                if(a*(1+e)>=hill)throw WorldFactory.bad("卫星远心点超出母行星希尔球");
+            }
+            Orbit old=b.orbit();double P=v.containsKey("aKm")||v.containsKey("massEarth")?period(a,central+mass):old.periodDays();
+            Orbit orb=new Orbit(a,e,get(v,"inc",old.inc(),0,180),get(v,"node",old.node(),-720,720),get(v,"peri",old.peri(),-720,720),get(v,"mean",old.mean(),-720,720),P,old.plane());
+            Spin s=b.spin();double days=get(v,"spinDays",s.days(),-1e5,1e5);if(abs(days)<.01)throw WorldFactory.bad("自转周期绝对值至少为 0.01 天");
+            Spin spin=new Spin(days,get(v,"tilt",s.tilt(),0,180),get(v,"spinNode",s.node(),-720,720),get(v,"phase",s.phase(),-720,720),
+                get(v,"precessionYears",s.precessionYears(),-1e8,1e8),v.containsKey("tilt")?null:s.poleRa(),v.containsKey("tilt")?null:s.poleDec(),s.raRate(),s.decRate());
+            Body changed=new Body(b.key(),b.name(),b.kind(),b.parent(),"customized","基于原局参数的自定义版本",mass,radius,0,0,0,0,0,get(v,"albedo",b.albedo(),0,2),
+                get(v,"bond",b.bond(),0,1),get(v,"greenhouse",b.greenhouse(),0,500),b.colour(),orb,spin);
+            out.set(out.indexOf(b),changed);
+        }
+        return store.save(new World(new java.security.SecureRandom().nextLong(),w.hostKey(),w.title(),station,w.solar(),w.backgroundExclusions(),out),game.rule());
+    }
+    static double get(Map<String,Double> v,String key,double fallback,double lo,double hi){
+        if(!v.containsKey(key))return fallback;double x=v.get(key);GalaxyApi.range(x,lo,hi,key);return x;
+    }
+}
+@RestControllerAdvice
+class ApiErrors{
+    @ExceptionHandler(ResponseStatusException.class) ResponseEntity<Map<String,String>> status(ResponseStatusException e){
+        return ResponseEntity.status(e.getStatusCode()).body(Map.of("error",Objects.toString(e.getReason(),"请求失败")));
+    }
+}

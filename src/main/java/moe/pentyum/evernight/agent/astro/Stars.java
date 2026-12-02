@@ -1,0 +1,108 @@
+package moe.pentyum.evernight.agent.astro;
+
+import java.sql.*;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.stereotype.Service;
+import static java.lang.Math.*;
+import static moe.pentyum.evernight.agent.astro.Vec.*;
+
+@Service
+final class Stars {
+    static final double LIMIT=6, RANGE=10;
+    final List<Star> all=new ArrayList<>(),hosts=new ArrayList<>();
+    final Map<String,Star> keys=new HashMap<>();
+    final Map<Integer,Star> byHip=new HashMap<>();
+    final Dust dust;
+    static final class Star {
+        String key,spec;int hip,index;boolean host,sun;
+        Vec u,p,v,proper;
+        double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum,oldColumn=Double.NaN;
+        double[] spectrum;
+    }
+    private static double n(ResultSet r,String col)throws SQLException{
+        double v=r.getDouble(col);return r.wasNull()?Double.NaN:v;
+    }
+    static double or(double x,double fallback){return Double.isFinite(x)?x:fallback;}
+    Stars(JdbcTemplate jdbc,Dust dust){
+        this.dust=dust;
+        jdbc.query("SELECT * FROM observer_star ORDER BY star_key",(RowCallbackHandler)r->{
+            Star s=new Star();s.key=r.getString("star_key");s.hip=r.getInt("hip_id");s.spec=r.getString("spec");
+            double ra=n(r,"ra_deg")*RAD,dec=n(r,"dec_deg")*RAD,plx=n(r,"plx_mas");
+            s.d=plx>0?1000/plx:Double.POSITIVE_INFINITY;
+            s.u=gal(polar(ra,dec));s.p=Double.isFinite(s.d)?s.u.mul(s.d):ZERO;
+            Vec east=gal(new Vec(-sin(ra),cos(ra),0)),north=gal(new Vec(-cos(ra)*sin(dec),-sin(ra)*sin(dec),cos(dec)));
+            s.proper=east.mul(or(n(r,"pmra"),0)).add(north.mul(or(n(r,"pmdec"),0))).mul(MAS/YEAR);
+            s.v=s.u.mul(or(n(r,"rv"),0)).add(Double.isFinite(s.d)?s.proper.mul(s.d*PC_KM):ZERO);
+            s.epoch=n(r,"epoch_jy");s.g=n(r,"g");s.bp=n(r,"bp");s.rp=n(r,"rp");
+            s.a0=n(r,"a0");s.ag=n(r,"ag");s.abp=n(r,"abp");s.arp=n(r,"arp");
+            s.colour=or(s.bp-s.rp-or(n(r,"reddening"),0),.82);
+            s.temp=or(n(r,"teff"),Bands.estimatedT(s.colour));s.spectrum=Bands.spectrum(s.temp);
+            double mG=s.g-5*log10(s.d/10)-or(s.ag,0);
+            double R=Double.isFinite(mG)?sqrt(Bands.flux(mG-4.67)/s.spectrum[0]):1;
+            s.radius=clamp(or(n(r,"radius_solar"),R),.005,1500);
+            s.lum=pow(s.radius,2)*pow(s.temp/5772,4);
+            s.mass=clamp(or(n(r,"mass_solar"),pow(s.lum,1/3.8)),.07,50);
+            s.host=r.getBoolean("host_ok") && s.d<=RANGE && s.radius<3 && s.lum>.00005;
+            add(s);
+        });
+        Star sol=new Star();sol.sun=true;sol.key="SUN";sol.spec="G2V";sol.p=ZERO;sol.u=X;sol.v=ZERO;sol.proper=ZERO;
+        sol.d=0;sol.epoch=2016;sol.g=4.67;sol.bp=5.03;sol.rp=4.21;sol.colour=.82;sol.radius=sol.mass=sol.lum=1;
+        sol.temp=5772;sol.a0=sol.ag=sol.abp=sol.arp=0;sol.spectrum=Bands.spectrum(5772);add(sol);
+        if(all.size()<180000||hosts.isEmpty())throw new IllegalStateException("Observer catalogue unavailable");
+    }
+    private void add(Star s){s.index=all.size();all.add(s);keys.put(s.key,s);if(s.hip>0)byHip.put(s.hip,s);if(s.host)hosts.add(s);}
+    record Eye(Vec p,Vec v,Vec dustOrigin){}
+    record Light(Star source,Vec dir,double g,Double bp,Double rp,double diameter){}
+    static Vec propagated(Star s,double time){return s.p.add(s.v.mul((time+(2016-s.epoch)*YEAR)/PC_KM));}
+    final Map<Vec,double[]> caches=Collections.synchronizedMap(new LinkedHashMap<>(12,.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<Vec,double[]> entry){return size()>8;}
+    });
+    private double[] cache(Vec o){synchronized(caches){return caches.computeIfAbsent(o,k->{double[] v=new double[all.size()];Arrays.fill(v,Double.NaN);return v;});}}
+    private double extinctionDelta(Star s,Vec o,double[] cached){
+        if(o.len()<1e-10)return 0;
+        double a=cached[s.index];if(Double.isFinite(a))return a;
+        Vec target=Double.isFinite(s.d)?s.p:s.u.mul(2000);
+        synchronized(s){if(!Double.isFinite(s.oldColumn))s.oldColumn=dust.column(ZERO,target);}
+        a=dust.column(o,target)-s.oldColumn;cached[s.index]=a;return a;
+    }
+    interface Filter {boolean accept(Vec apparent);}
+    List<Light> observe(Eye eye,double t,double limit,Filter field,Set<String> exclude){
+        return observe(all,eye,t,limit,field,exclude);
+    }
+    List<Light> observe(Iterable<Star> candidates,Eye eye,double t,double limit,Filter field,Set<String> exclude){
+        List<Light> found=new ArrayList<>();double[] cached=cache(eye.dustOrigin);
+        for(Star s:candidates){
+            if(exclude.contains(s.key))continue;
+            double dt=t+(2016-s.epoch)*YEAR;
+            Vec ray;double dist,distMag;
+            if(Double.isFinite(s.d)){
+                Vec geometric=propagated(s,t).sub(eye.p);
+                double delay=(s.d-geometric.len())*PC_KM/C;
+                ray=geometric.add(s.v.mul(delay/PC_KM));
+                dist=ray.len();if(dist<=s.radius*RS/PC_KM)continue;
+                distMag=5*log10(dist/(s.sun?10:s.d));ray=ray.mul(1/dist);
+            }else{ray=s.u.add(s.proper.mul(dt)).unit();dist=Double.POSITIVE_INFINITY;distMag=0;}
+            Vec apparent=aberrate(ray,eye.v);if(!field.accept(apparent))continue;
+            // Original measured extinction caps the possible brightening when available.
+            if(Double.isFinite(s.ag)&&s.g+distMag-s.ag>limit+.05)continue;
+            double diff=extinctionDelta(s,eye.dustOrigin,cached);
+            double old=Double.isFinite(s.a0)?s.a0:or(s.oldColumn,0),now=max(0,old+diff);
+            double ds=s.v.dot(ray.sub(s.u)),dv=eye.v.dot(ray);
+            double g=s.g+distMag+correction(s,0,old,now,ds,dv);
+            if(g>limit)continue;
+            Double bp=Double.isFinite(s.bp)?s.bp+distMag+correction(s,1,old,now,ds,dv):null;
+            Double rp=Double.isFinite(s.rp)?s.rp+distMag+correction(s,2,old,now,ds,dv):null;
+            double angularRadius=Double.isFinite(dist)?s.radius*RS/(dist*PC_KM):
+                RS/(10*PC_KM)*sqrt(Bands.flux(g-Bands.extinction(0,s.colour,now)-4.67)/s.spectrum[0]);
+            found.add(new Light(s,apparent,g,bp,rp,2*toDegrees(asin(clamp(angularRadius,0,1)))*3600));
+        }return found;
+    }
+    private static double correction(Star s,int band,double old,double now,double ds,double dv){
+        double measured=switch(band){case 0->s.ag;case 1->s.abp;default->s.arp;};
+        double ext=old>.02&&Double.isFinite(measured)?(now-old)*measured/old:
+            Bands.extinction(band,s.colour,now)-Bands.extinction(band,s.colour,old);
+        double k=s.spectrum[3+band];return ext+2.5/log(10)*(k*ds-(k-2)*dv)/C;
+    }
+}

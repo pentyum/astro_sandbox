@@ -1,3 +1,9 @@
+function agentServiceBase(config){
+ if(config.agentPublicUrl)return config.agentPublicUrl;
+ const url=new URL(location.origin);
+ if(config.agentPort>0)url.port=String(config.agentPort);
+ return url.origin;
+}
 function observationPrompt(base,invitation,station){
  const url=base.replace(/\/+$/,'')+'/api/agent';
  const position=station?('开局纬度 '+station.lat+'°，东经 '+station.lon+'°。'+(station.allowStationMove?'本局允许改变经纬度。':'本局锁定经纬度，建议省略 lat、lon。')):'未指定经纬度时沿用上次站点或开局位置。';

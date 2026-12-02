@@ -2,7 +2,7 @@ document.addEventListener('alpine:init',()=>{
  let viewer,raw=[];
  const saved='astro-blind-key',savedRun='astro-blind-run';
  Alpine.data('blindObservatory',()=>({
-  key:'',runKey:'',agentName:'网页观测者',harness:'星野观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movable:true,newMovable:true,busy:false,rows:[],query:'',selected:null,
+  key:'',runKey:'',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movable:true,newMovable:true,busy:false,rows:[],query:'',selected:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'加入已有对局，或随机开一局。',copied:false,manualCopy:false,shareText:'',
   async init(){
    try{const {Viewer}=await import('/viewer.js');viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,pick:p=>this.pick(raw.find(r=>r.id===p.id),false),focus:()=>{}});
@@ -42,6 +42,9 @@ document.addEventListener('alpine:init',()=>{
   results(){let q=this.query.trim().replace(/^#/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
   pick(r,centre){if(!r)return;this.selected=r;this.query='';viewer.selectedId=r.id;if(centre)viewer.pointAt(r.az_deg,r.alt_deg);else viewer.draw();},
   zoom(f){viewer?.zoom(f);},
-  async copy(){this.shareText=observationPrompt(location.origin,this.key,{allowStationMove:this.movable,lat:this.lat,lon:this.lon});try{await navigator.clipboard.writeText(this.shareText);this.copied=true;}catch{this.manualCopy=true;this.$nextTick(()=>this.$refs.copyBox.select());}}
+  async copy(){
+   try{const config=await fetch('/api/observe/endpoint',{cache:'no-store'});if(!config.ok)throw Error('无法读取 Agent 服务地址');
+    this.shareText=observationPrompt(agentServiceBase(await config.json()),this.key,{allowStationMove:this.movable,lat:this.lat,lon:this.lon});}catch(e){this.error=e.message;return;}
+   try{await navigator.clipboard.writeText(this.shareText);this.copied=true;}catch{this.manualCopy=true;this.$nextTick(()=>this.$refs.copyBox.select());}}
  }));
 });
