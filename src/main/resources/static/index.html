@@ -62,6 +62,7 @@
 <label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
 <label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
 <label class="toggle">允许修改站点纬度<input type="checkbox" x-model="filters.allowStationMove"></label><p class="note">关闭后，整局固定使用开局的经纬度。</p>
+<label class="toggle">观测时间不可倒退<input type="checkbox" x-model="filters.timeForwardOnly"></label>
 <p class="note">每局从数据库中已有的系统抽取。可观测范围为距太阳 10 pc，极限 G 星等为 6。</p><button class="primary wide" :disabled="submitting">随机开始</button></form></template>
 <template x-if="panel==='prompt'"><div><label>Agent 可访问的服务地址<input x-model="agentBase"></label><p class="note">同机 Agent 可直接使用本机地址。异机 Agent 需要可达的服务地址。</p><textarea readonly rows="10" :value="promptText()"></textarea><button class="primary wide" @click="copyPrompt()" x-text="copied?'已复制':'复制提示词'"></button></div></template>
 <template x-if="panel==='edit'"><form @submit.prevent="saveEdit()">

@@ -24,9 +24,9 @@ class SpectatorApi {
     static final double HANGZHOU_LAT=30.2741,HANGZHOU_LON=120.1551;
     SpectatorApi(WorldApi worlds,RunJournal journal,JdbcTemplate db,JsonMapper json,LiveFeed feed){
         this.worlds=worlds;this.journal=journal;this.db=db;this.json=json;this.feed=feed;
-        var solar=worlds.population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true));
+        var solar=worlds.population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
         var w=new World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
-        earth=new WorldStore.Game(w,new WorldStore.StationRule(true,HANGZHOU_LAT,HANGZHOU_LON));
+        earth=new WorldStore.Game(w,new WorldStore.StationRule(true,HANGZHOU_LAT,HANGZHOU_LON,false));
     }
     @GetMapping(value="/watch",produces="text/html")
     ClassPathResource page(){return new ClassPathResource("pages/watch.html");}

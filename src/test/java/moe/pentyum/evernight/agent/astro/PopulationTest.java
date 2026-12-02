@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 class PopulationTest {
     @Autowired Population pop;@Autowired JdbcTemplate db;@Autowired WorldStore store;
-    private static WorldFactory.Options options(String area,String target,boolean real,String host){return new WorldFactory.Options(area,target,real,null,null,null,host,null);}
+    private static WorldFactory.Options options(String area,String target,boolean real,String host){return new WorldFactory.Options(area,target,real,null,null,null,host,null,null);}
     @Test void stableDrawsAndFrozenKnownSystems(){
         var info=pop.info();String host=db.queryForObject("SELECT host_key FROM observatory_system WHERE generation=? AND real_planets=0 AND planets>0 LIMIT 1",String.class,info.version());
         var two=options("extra","planet",false,host);World a=pop.draw(two),b=pop.draw(two);

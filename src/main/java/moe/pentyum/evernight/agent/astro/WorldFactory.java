@@ -13,7 +13,7 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 @Service
 final class WorldFactory {
-    record Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove){}
+    record Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly){}
     private final Stars stars;
     private final Map<String,List<Map<String,String>>> confirmed=new HashMap<>();
     private final List<Map<String,String>> solar;

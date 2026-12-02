@@ -54,7 +54,7 @@ class WorldStore {
         return HexFormat.of().formatHex(digest(seed+"/"+id),0,10);
     }
     record Coordinates(double lat, double lon) {}
-    record StationRule(boolean allowStationMove, double lat, double lon) {
+    record StationRule(boolean allowStationMove, double lat, double lon, boolean timeForwardOnly) {
         Coordinates resolve(Double requestedLat, Double requestedLon) {
             double latitude = requestedLat == null ? lat : requestedLat;
             double longitude = requestedLon == null ? lon : requestedLon;
@@ -69,12 +69,12 @@ class WorldStore {
         }
     }
     record Game(World world, StationRule rule) {}
-    StationRule newRule(Boolean allow) {
+    StationRule newRule(Boolean allow, Boolean timeForwardOnly) {
         double lat = Math.toDegrees(Math.asin(2*rng.nextDouble()-1));
         double lon = 360*rng.nextDouble()-180;
-        return new StationRule(!Boolean.FALSE.equals(allow), Math.round(lat*1000)/1000d, Math.round(lon*1000)/1000d);
+        return new StationRule(!Boolean.FALSE.equals(allow), Math.round(lat*1000)/1000d, Math.round(lon*1000)/1000d,Boolean.TRUE.equals(timeForwardOnly));
     }
-    Keys save(World w){return save(w,newRule(true));}
+    Keys save(World w){return save(w,newRule(true,false));}
     Keys save(World w, StationRule rule) {
         ObjectNode snapshot=json.valueToTree(w);
         snapshot.set("stationRule",json.valueToTree(rule));
@@ -96,7 +96,8 @@ class WorldStore {
     private Game decode(String settings){
         ObjectNode node=(ObjectNode)json.readTree(settings);
         var saved=node.get("stationRule");
-        StationRule rule=saved==null?new StationRule(true,0,0):json.treeToValue(saved,StationRule.class);
+        if(saved instanceof ObjectNode rules && !rules.has("timeForwardOnly"))rules.put("timeForwardOnly",false);
+        StationRule rule=saved==null?new StationRule(true,0,0,false):json.treeToValue(saved,StationRule.class);
         node.remove("stationRule");
         return new Game(json.treeToValue(node,World.class),rule);
     }

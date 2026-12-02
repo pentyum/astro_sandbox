@@ -159,9 +159,14 @@ final class RunJournal {
         var lastRows=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",String.class,run.id);
         Event last=lastRows.isEmpty()?null:json.readValue(lastRows.get(0),Event.class);
         var station=rule.resolve(pick(a.lat,last==null?rule.lat():last.lat),pick(a.lon,last==null?rule.lon():last.lon));
-        double t=pick(a.t,last==null?0:last.t),az=pick(a.az,last==null?0:last.az),alt=pick(a.alt,last==null?0:last.alt),
+        double currentTime=last==null?0:last.t;
+        double t=pick(a.t,currentTime);
+        GalaxyApi.finite(t,"时刻");
+        if(rule.timeForwardOnly() && t<currentTime)
+            throw WorldFactory.bad("本局观测时间不可倒退，本次运行的当前时刻为 "+currentTime+" 秒。");
+        double az=pick(a.az,last==null?0:last.az),alt=pick(a.alt,last==null?0:last.alt),
                 radius=pick(a.radius,last==null?180:last.radius),mag=pick(a.mag,last==null?6:last.mag);
-        GalaxyApi.finite(t,"时刻");GalaxyApi.angles(az,alt,radius,mag);az=((az%360)+360)%360;
+        GalaxyApi.angles(az,alt,radius,mag);az=((az%360)+360)%360;
         List<Reference> refs=resolve(run.id,last,a.references,thought+"\n"+reason+"\n"+statement);
         if(observing&&!refs.isEmpty()){
             if(a.az==null)az=refs.get(0).az;

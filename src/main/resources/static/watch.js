@@ -10,7 +10,7 @@ document.addEventListener('alpine:init',()=>{
  const now=()=>Math.round((Date.now()-Date.UTC(2000,0,1,12))/1000);
  Alpine.data('skyWatch',()=>({
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,identity:'',
-  q:'',pickName:'',coords:'',status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
+  q:'',pickName:'',coords:'',status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,newTimeForwardOnly:false,adminLogin:false,
   async init(){
    try{
     const {Viewer}=await import('/viewer.js');
@@ -80,8 +80,9 @@ document.addEventListener('alpine:init',()=>{
   lines(){const e=this.event;return e?[['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
   kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论'})[k]||k;},
   async invite(){this.inviting=true;this.error='';try{
-   const game=await get('/api/observe/games',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-   this.prompt=observationPrompt(agentServiceBase(config),game.agentKey,null);this.copied=false;
+   const rule={timeForwardOnly:this.newTimeForwardOnly};
+   const game=await get('/api/observe/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rule)});
+   this.prompt=observationPrompt(agentServiceBase(config),game.agentKey,rule);this.copied=false;
   }catch(e){this.error=e.message;}finally{this.inviting=false;}},
   async copy(){try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}catch{this.$refs.prompt.focus();this.$refs.prompt.select();}}
  }));

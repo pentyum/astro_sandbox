@@ -87,7 +87,7 @@ final class Population {
         });return info();
     }
     World draw(WorldFactory.Options o){
-        if(o==null)o=new WorldFactory.Options(null,null,false,null,null,null,null,null);
+        if(o==null)o=new WorldFactory.Options(null,null,false,null,null,null,null,null,null);
         String area=WorldFactory.valid(o.area(),"any","any","solar","extra"),target=WorldFactory.valid(o.target(),"any","any","moon","planet");
         boolean real=Boolean.TRUE.equals(o.realOnly());
         String count=switch(target){case "moon"->real?"real_moons":"moons";case "planet"->real?"real_planets":"planets";default->real?"real_planets+real_moons":"planets+moons";};

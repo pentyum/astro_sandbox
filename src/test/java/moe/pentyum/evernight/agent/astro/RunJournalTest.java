@@ -18,9 +18,10 @@ class RunJournalTest {
     @Autowired WorldStore worlds;
     @Autowired Population population;
 
-    private String invitation() {
-        var settings=new WorldFactory.Options("solar","planet",true,null,null,null,null,false);
-        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(false,30,10)).agentKey();
+    private String invitation() {return invitation(false);}
+    private String invitation(boolean timeForwardOnly) {
+        var settings=new WorldFactory.Options("solar","planet",true,null,null,null,null,false,timeForwardOnly);
+        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(false,30,10,timeForwardOnly)).agentKey();
     }
     private static RunJournal.Action observation(String reason,Double t,Double lon) {
         return new RunJournal.Action("observation","检验运动",reason,null,t,null,lon,null,null,180d,3d,null);
@@ -50,6 +51,29 @@ class RunJournalTest {
         assertFalse(registered.containsKey("registrationIp"));
         assertEquals("模型乙",journal.status("Bearer "+other.get("runKey")).get("model"));
         assertThrows(ResponseStatusException.class,()->journal.status(invite));
+    }
+    @Test void forwardOnlyObservationsUseEachRunsLastAcceptedTime() {
+        var reg=new RunJournal.Registration("巡天","test harness","test model");
+        String invite=invitation(true);
+        String a="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
+        String b="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
+        assertEquals(422,assertThrows(ResponseStatusException.class,
+                ()->journal.submit(a,STEP_IP,null,observation("开局前",-1d,null))).getStatusCode().value());
+        var first=observation("首测",0d,null);
+        var original=journal.submit(a,STEP_IP,"first",first);
+        journal.submit(a,STEP_IP,null,observation("前进",12.5,null));
+        journal.submit(a,STEP_IP,null,statement("note","保存测量目的"));
+        assertEquals(12.5,journal.submit(a,STEP_IP,null,observation("同一时刻",12.5,null)).observation().t_seconds());
+        assertEquals(12.5,journal.submit(a,STEP_IP,null,observation("沿用时刻",null,null)).observation().t_seconds());
+        assertEquals(422,assertThrows(ResponseStatusException.class,
+                ()->journal.submit(a,STEP_IP,null,observation("回到更早的时刻",12.49,null))).getStatusCode().value());
+        assertEquals(original,journal.submit(a,STEP_IP,"first",first));
+        assertEquals(5,journal.status(a).get("steps"));
+        assertEquals(12.5,journal.latest(a).t_seconds());
+        assertEquals(2d,journal.submit(b,STEP_IP,null,observation("另一条时间线",2d,null)).observation().t_seconds());
+        String free="Bearer "+journal.register(invitation(false),REG_IP,reg).get("runKey");
+        journal.submit(free,STEP_IP,null,observation("基准",4d,null));
+        assertEquals(-2d,journal.submit(free,STEP_IP,null,observation("历史时刻",-2d,null)).observation().t_seconds());
     }
     @Test void capturesAreNumberedAndImmutableAndReferencesArePrivate() {
         String invite=invitation();

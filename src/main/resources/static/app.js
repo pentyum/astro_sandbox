@@ -12,7 +12,7 @@ document.addEventListener('alpine:init',()=>{
   mode:'sky',panel:'',keys:null,world:null,scene:null,station:null,focus:'bary',focusName:'整个恒星系',
   t:0,lat:28,lon:0,step:3600,grid:true,playing:false,position:{x:0,y:0,z:0},picked:null,hud:'',visibleCount:0,
   busy:false,ready:false,submitting:false,status:'正在连接观测服务',error:'',dialogError:'',copied:false,agentBase:location.origin,
-  fixedSite:false,query:'',matches:[],searchHint:'',selected:null,selectedRef:'',filters:{area:'any',target:'any',realOnly:false,allowStationMove:true},rules:null,popVersion:0,systems:0,regenConfirm:false,editKey:'',stationChoice:'',edit:{},
+  fixedSite:false,query:'',matches:[],searchHint:'',selected:null,selectedRef:'',filters:{area:'any',target:'any',realOnly:false,allowStationMove:true,timeForwardOnly:false},rules:null,popVersion:0,systems:0,regenConfirm:false,editKey:'',stationChoice:'',edit:{},
   ruleFields:[['minPlanets','行星数下限',1],['maxPlanets','行星数上限',1],['maxMoons','每颗最多卫星',1],['spacing','轨道间距倍数',.01],['eMax','偏心率上限',.01],['giantFraction','巨行星概率',.01],['binaryFraction','模拟双星概率',.01],['albedoMin','几何反照率下限',.01],['albedoMax','几何反照率上限',.01],['tiltMax','轴倾角上限 / °',1],['spinMinDays','自转最短 / 天',.01],['spinMaxDays','自转最长 / 天',.01]],
   editFields:[['aKm','半长轴 / km'],['e','偏心率'],['inc','轨道倾角 / °'],['node','升交点 / °'],['peri','近心点幅角 / °'],['mean','初始平近点角 / °'],['spinDays','有符号自转 / 天'],['tilt','轴倾角 / °'],['spinNode','自转轴节点 / °'],['phase','本初子午线相位 / °'],['precessionYears','轴进动 / 年（0 关闭）'],['albedo','几何反照率'],['bond','Bond 反照率'],['greenhouse','温室增温 / K'],['radiusKm','半径 / km'],['massEarth','质量 / 地球质量']],
   async init(){
