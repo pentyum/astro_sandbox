@@ -18,6 +18,7 @@ class RunJournalTest {
     @Autowired WorldStore worlds;
     @Autowired Population population;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+    @Autowired tools.jackson.databind.json.JsonMapper json;
 
     private String invitation() {return invitation(false);}
     private String invitation(boolean timeForwardOnly) {
@@ -29,6 +30,36 @@ class RunJournalTest {
     }
     private static RunJournal.Action statement(String kind,String text) {
         return new RunJournal.Action(kind,null,null,text,null,null,null,null,null,null,null,null);
+    }
+    @Test void agentRowsExposeObserverRadialVelocityAndKeepOldRepliesReadable() {
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
+        var invite=worlds.save(earth,new WorldStore.StationRule(true,0,0,false));
+        var registered=journal.register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("测量","测试","测试"));
+        String id=(String)registered.get("runId"),token="Bearer "+registered.get("runKey");
+        var action=new RunJournal.Action("observation","测量天体运动","全天基准",null,0d,null,null,null,null,180d,6d,null);
+        var reply=journal.submit(token,STEP_IP,"rv",action);
+        var sources=reply.observation().sources();
+        var frame=Arrays.asList(journal.frame(id,1));
+        var star=frame.stream().filter(s->s.ref().startsWith("star:")&&sources.get(s.number()-1).radial_velocity_kms()!=null)
+                .findFirst().orElseThrow();
+        var local=frame.stream().filter(s->s.ref().startsWith("body:")).findFirst().orElseThrow();
+        for(var s:List.of(star,local)){
+            var row=sources.get(s.number()-1);
+            assertEquals(journal.frameTarget(id,1,s.ref()).radial_velocity_kms(),row.radial_velocity_kms(),1e-8);
+            assertEquals(Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","angular_diameter_arcsec",
+                    "illuminated_fraction","spectral_type","radial_velocity_kms"),Set.copyOf(json.valueToTree(row).propertyNames()));
+        }
+        assertTrue(sources.stream().anyMatch(s->s.radial_velocity_kms()==null));
+        assertEquals(reply.observation(),journal.latest(token));assertEquals(reply,journal.savedReply(id,1));
+        assertEquals(reply,journal.submit(token,STEP_IP,"rv",action));
+
+        var old=json.valueToTree(reply);
+        for(var row:old.path("observation").path("sources"))
+            ((tools.jackson.databind.node.ObjectNode)row).remove("radial_velocity_kms");
+        db.update("UPDATE observatory_step SET response=? WHERE run_id=? AND step_no=1",journal.zip(old),id);
+        assertEquals(sources.size(),journal.latest(token).sources().size());
+        assertNull(journal.savedReply(id,1).observation().sources().get(star.number()-1).radial_velocity_kms());
     }
     @Test void registrationRequiresBothFieldsAndIsSearchable() {
         String invite=invitation();

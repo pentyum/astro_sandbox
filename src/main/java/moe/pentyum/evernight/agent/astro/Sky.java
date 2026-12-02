@@ -12,7 +12,7 @@ final class Sky {
     static final double PHASE_LIMIT=1; // arcseconds
     final Stars stars;
     Sky(Stars stars){this.stars=stars;}
-    record Row(String id,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type){}
+    record Row(String id,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type,Double radial_velocity_kms){}
     record Snapshot(String frame,double t_seconds,double station_lat_deg,double station_lon_deg,int count,List<Row> sources,boolean allow_station_move){
         Snapshot withRule(boolean movable){return new Snapshot(frame,t_seconds,station_lat_deg,station_lon_deg,count,sources,movable);}
     }
@@ -81,7 +81,7 @@ final class Sky {
         if(open<=0)return null;
         double dm=Bands.mag(open);if(light.g()+dm>mag)return null;
         return new Row(WorldStore.opaque(c.world.salt(),light.source().key),h.lon(),h.lat(),light.g()+dm,
-                light.bp()==null?null:light.bp()+dm,light.rp()==null?null:light.rp()+dm,light.diameter(),null,light.source().spec);
+                light.bp()==null?null:light.bp()+dm,light.rp()==null?null:light.rp()+dm,light.diameter(),null,light.source().spec,light.radialVelocity());
     }
     private Vec localDirection(Observation c,ObjectAt target){
         return aberrate(target.p().sub(c.obs).unit(),c.site.state().v());
@@ -103,7 +103,8 @@ final class Sky {
         }
         if(f[0]*horizon<=0)return null;
         double g=Bands.mag(f[0]*horizon);if(g>mag)return null;
-        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]*horizon),Bands.mag(f[2]*horizon),diam,phase,sp);
+        double rv=target.v().sub(c.site.state().v()).dot(ray.unit());
+        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]*horizon),Bands.mag(f[2]*horizon),diam,phase,sp,rv);
     }
     TargetAstrometry astrometry(Observation c,String ref){
         if(ref.startsWith("star:")){

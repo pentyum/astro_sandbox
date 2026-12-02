@@ -27,7 +27,7 @@ final class RunJournal {
     record Event(int step,String type,String thought,String reason,String text,double t,double lat,double lon,
                  double az,double alt,double radius,double mag,int count,List<Reference> references,String recordedAt,String sourceIp){}
     record Numbered(int number,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,
-                    double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type){}
+                    double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type,Double radial_velocity_kms){}
     record Capture(String frame,int step,double t_seconds,double station_lat_deg,double station_lon_deg,
                    double az,double alt,double radius,double mag,boolean allow_station_move,int count,List<Numbered> sources){}
     record Reply(int step,String type,String status,Capture observation){}
@@ -188,7 +188,11 @@ final class RunJournal {
             for(var row:full.sources())if(row.mag_g()<=mag&&polar(row.az_deg()*RAD,row.alt_deg()*RAD).dot(centre)>=edge-1e-14)inside.add(row);
             Collections.shuffle(inside,random);
             var numbers=new HashMap<String,Integer>();List<Numbered> publicRows=new ArrayList<>();
-            for(var row:inside){int n=publicRows.size()+1;numbers.put(row.id(),n);publicRows.add(new Numbered(n,row.az_deg(),row.alt_deg(),row.mag_g(),row.mag_bp(),row.mag_rp(),row.angular_diameter_arcsec(),row.illuminated_fraction(),row.spectral_type()));}
+            for(var row:inside){
+                int n=publicRows.size()+1;numbers.put(row.id(),n);
+                publicRows.add(new Numbered(n,row.az_deg(),row.alt_deg(),row.mag_g(),row.mag_bp(),row.mag_rp(),
+                        row.angular_diameter_arcsec(),row.illuminated_fraction(),row.spectral_type(),row.radial_velocity_kms()));
+            }
             var all=new ArrayList<Truth>();
             for(var row:full.sources()){String ref=ids.get(row.id());all.add(Truth.from(row,names.get(game.world(),ref).name(),ref,numbers.get(row.id())));}
             privateSky=zip(all);

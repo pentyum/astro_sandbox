@@ -20,6 +20,11 @@ final class Stars {
         Vec u,p,v,proper;
         double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum,oldColumn=Double.NaN;
         double[] spectrum;
+        Double radialVelocity(Eye observer,Vec sightline){
+            if(!Double.isFinite(radial))return null;
+            if(Double.isFinite(d))return v.sub(observer.v).dot(sightline);
+            return radial-observer.v.dot(sightline);
+        }
     }
     private static double n(ResultSet r,String col)throws SQLException{
         double v=r.getDouble(col);return r.wasNull()?Double.NaN:v;
@@ -56,7 +61,7 @@ final class Stars {
     }
     private void add(Star s){s.index=all.size();all.add(s);keys.put(s.key,s);if(s.hip>0)byHip.put(s.hip,s);if(s.host)hosts.add(s);}
     record Eye(Vec p,Vec v,Vec dustOrigin){}
-    record Light(Star source,Vec dir,double g,Double bp,Double rp,double diameter){}
+    record Light(Star source,Vec dir,double g,Double bp,Double rp,double diameter,Double radialVelocity){}
     static Vec propagated(Star s,double time){return s.p.add(s.v.mul((time+(2016-s.epoch)*YEAR)/PC_KM));}
     private static Vec emittedOffset(Star s,Eye eye,double t){
         Vec geometric=propagated(s,t).sub(eye.p);
@@ -65,7 +70,7 @@ final class Stars {
     TargetAstrometry astrometry(Star s,Eye eye,double t){
         if(!Double.isFinite(s.d)){
             Vec ray=s.u.add(s.proper.mul(t+(2016-s.epoch)*YEAR)),u=ray.unit();
-            return TargetAstrometry.project(u,null,Double.isFinite(s.radial)?s.radial-eye.v.dot(u):null,
+            return TargetAstrometry.project(u,null,s.radialVelocity(eye,u),
                     s.properKnown?s.proper.mul(1/ray.len()):null,null,"M");
         }
         Vec ray=emittedOffset(s,eye,t),u=ray.unit(),relative=s.v.sub(eye.v);
@@ -73,7 +78,7 @@ final class Stars {
         double ag=Double.isFinite(s.ag)?s.ag:Bands.extinction(0,s.colour,
                 Double.isFinite(s.a0)?s.a0:dust.column(ZERO,s.p));
         double absolute=(s.sun?s.g:s.g-5*log10(s.d/10)-ag)+TargetAstrometry.G_AB_OFFSET;
-        return TargetAstrometry.project(u,dist,dist>0&&Double.isFinite(s.radial)?relative.dot(u):null,
+        return TargetAstrometry.project(u,dist,dist>0?s.radialVelocity(eye,u):null,
                 dist>0&&s.properKnown?relative.mul(1/(dist*PC_KM)):null,absolute,"M");
     }
     final Map<Vec,double[]> caches=Collections.synchronizedMap(new LinkedHashMap<>(12,.75f,true){
@@ -114,7 +119,8 @@ final class Stars {
             Double rp=Double.isFinite(s.rp)?s.rp+distMag+correction(s,2,old,now,ds,dv):null;
             double angularRadius=Double.isFinite(dist)?s.radius*RS/(dist*PC_KM):
                 RS/(10*PC_KM)*sqrt(Bands.flux(g-Bands.extinction(0,s.colour,now)-4.67)/s.spectrum[0]);
-            found.add(new Light(s,apparent,g,bp,rp,2*toDegrees(asin(clamp(angularRadius,0,1)))*3600));
+            found.add(new Light(s,apparent,g,bp,rp,2*toDegrees(asin(clamp(angularRadius,0,1)))*3600,
+                    s.radialVelocity(eye,ray)));
         }return found;
     }
     private static double correction(Star s,int band,double old,double now,double ds,double dv){

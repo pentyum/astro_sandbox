@@ -102,6 +102,10 @@ export class Viewer {
    .filter(([,value])=>Number.isFinite(value)).map(([band,value])=>band+' '+value.toFixed(3));
   let text='视星等 '+(bands.join(' · ')||'无可用测量');
   if(row.stellar!==false)text+='　光谱型 '+(row.spectral_type||'缺测');
+  if('radial_velocity_kms' in row){
+   const rv=row.radial_velocity_kms;
+   text+='　视向速度 '+(Number.isFinite(rv)?(rv>0?'+':'')+rv.toFixed(3)+' km/s':'缺测');
+  }
   if(row.illuminated_fraction!=null)text+=' · 亮面 '+(100*row.illuminated_fraction).toFixed(1)+'%';
   return text;
  }
