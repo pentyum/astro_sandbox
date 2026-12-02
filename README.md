@@ -95,6 +95,15 @@ java -jar target/observatory-1.0.0.jar
 
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
+Gaia DR4 首批增补使用近邻星动力学表自带的 DR3 编号与文献光谱型。原始 VOParquet 保存在数据目录的 `gaia-dr4/`。MySQL 表 `dr4_nearest_stars_dynamics` 按 DR4 编号和动力学模型分别保存位置、参考历元、视差、自行、视向速度和测光等字段。`dr4_nearby_spectrum` 保存可唯一对应的两个版本的编号、光谱型和文献出处。工作星表采用 DR3 天体测量和测光，只为已有匹配且光谱型空缺的天体补值。双星轨道、亮星天体测量和系外行星候选表也可在上述数据目录读取。[ESA DR4 数据说明](https://www.cosmos.esa.int/web/gaia/dr4)、[近邻星表字段](https://gaia.aip.de/metadata/gaiadr4/nearest_stars_dynamics/)
+
+重建 `observer_star` 后，在项目目录运行以下命令可以重复应用增补。服务启动时读取工作星表。
+
+```bash
+/mnt/data/yaoyao/astro-catalog-import/photometry-tools/bin/python import_gaia_dr4.py
+```
+
+
 ## 管理口令与观测规则
 
 观众密码首次启动时随机生成，保存在 `~/.config/astro-observatory/spectator-password`，文件权限为 `0600`。可用 `ASTRO_SPECTATOR_PASSWORD_FILE` 指定已有的密码文件，重启服务后生效。面向公网使用 HTTPS 传输密码、密钥和浏览器会话。
