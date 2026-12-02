@@ -18,13 +18,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
     private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie)?");
+    private static final Pattern AGENT_REPLAY=Pattern.compile("/api/replay/runs/("+UUID_PATH+")(?:/steps/[0-9]+/response)?");
     private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");
     private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream)?");
-    private static final Set<String> PUBLIC_READ=Set.of("/spectator/login","/spectator-login.js","/observe",
+    private static final Set<String> PUBLIC_READ=Set.of("/spectator/login","/spectator-login.js","/observe","/replay","/replay-key","/replay-key.js","/archives.js","/api/replay/self",
         "/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
-    private static final Set<String> SPECTATOR_PAGES=Set.of("/watch","/replay","/replay-key");
-    private static final Set<String> SPECTATOR_READ=Set.of("/watch.js","/replay-key.js","/archives.js","/api/watch/runs","/api/watch/earth","/api/replay/self");
+    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/watch.js","/api/watch/runs","/api/watch/earth");
     @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
         return factory->{
             addConnector(factory,env,"ASTRO_AGENT",8768);
@@ -70,14 +70,15 @@ class AgentListener {
                     if(!same.equals(origin)&&!(publicPortOnly&&origin.equals(publicOrigin))&&!sameOriginExit){res.setStatus(403);return;}
                 }
                 boolean spectator=PlayerAccess.canWatch(req.getSession(false),!publicPortOnly&&!agentPortOnly);
-                if(read&&path.equals("/")&&!admin){redirect(res,spectator?"/watch":"/spectator/login");return;}
-                if(read&&SPECTATOR_PAGES.contains(path)&&!spectator){
-                    redirect(res,"/spectator/login?next="+path.substring(1));return;
-                }
-                boolean spectatorRoute=(read&&(SPECTATOR_PAGES.contains(path)||SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()))
-                    ||(post&&path.equals("/api/replay/session"));
-                boolean allowed=agentRoute||admin||sessionExit||(read&&PUBLIC_READ.contains(path))
-                    ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/observe/games")))
+                req.setAttribute(ReplayAccess.TRUTH_VIEW,spectator);
+                if(read&&path.equals("/")&&!admin){redirect(res,spectator?"/watch":"/observe");return;}
+                if(read&&path.equals("/watch")&&!spectator){redirect(res,"/observe");return;}
+                boolean spectatorRoute=read&&(SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches());
+                Matcher blind=AGENT_REPLAY.matcher(path);
+                boolean agentReplayPath=blind.matches();
+                boolean ownAgentReplay=read&&agentReplayPath&&blind.group(1).equals(ReplayAccess.run(req));
+                boolean allowed=agentRoute||admin||sessionExit||ownAgentReplay||(read&&PUBLIC_READ.contains(path))
+                    ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/replay/session")||path.equals("/api/observe/games")))
                     ||(spectator&&(spectatorRoute||ownArchive(path,read,post,req)))
                     ||(!publicPortOnly&&path.equals("/login")&&(read||post));
                 if(allowed){chain.doFilter(req,res);return;}
@@ -85,8 +86,9 @@ class AgentListener {
                     PlayerAccess.rememberArchive(req);redirect(res,"/login");return;
                 }
                 if(!publicPortOnly&&read&&path.equals("/index.html")){redirect(res,"/login");return;}
-                res.setStatus(spectator?403:401);res.setContentType("application/json;charset=UTF-8");
-                if(!spectator&&(spectatorRoute||ARCHIVE.matcher(path).matches()))
+                res.setStatus(spectator||(agentReplayPath&&ReplayAccess.run(req)!=null)?403:401);res.setContentType("application/json;charset=UTF-8");
+                if(agentReplayPath)res.getWriter().write("{\"error\":\"需要本次运行的 runKey\"}");
+                else if(!spectator&&(spectatorRoute||ARCHIVE.matcher(path).matches()))
                     res.getWriter().write("{\"error\":\"请先输入观众密码\",\"spectatorLoginRequired\":true}");
                 else res.getWriter().write("{\"error\":\"当前身份无权访问此资源\"}");
             }

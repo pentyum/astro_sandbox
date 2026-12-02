@@ -20,7 +20,8 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
 | `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
-| `GET /api/archives`、`/api/archives/{id}` | 管理员分页搜索所有运行。持 key 用户可读自己的时间线 |
+| `GET /api/archives`、`/api/archives/{id}` | 管理员分页搜索所有运行。观众登录并持有本次 runKey 后可读真值时间线 |
+| `GET /api/replay/runs/{id}`、`/api/replay/runs/{id}/steps/{step}/response` | 网页验证本次 runKey 后读取 Agent 视角的时间线和逐步原始回复。时间线支持 `after` 增量更新 |
 | `GET /api/world/targets`、`/api/world/target` | 管理员使用本局密钥搜索或定位真实天体 |
 | `GET /api/population`、`POST /api/population/regenerate` | 管理员读取或显式发布生成配置 |
 
@@ -31,13 +32,14 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | 身份 | 入口和权限 |
 |---|---|
 | 管理员 | 本机 `/login`。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
-| 用户 | 在网页 `/replay` 先用观众密码登录，再输入 Agent 转交的 `runKey`，立即按步回看这次运行的真值、星表及引用。提交最终结论后可生成或下载本次视频。 |
+| 未登录访客 | 首页进入 `/observe` 的匿名地平星图。在 `/replay` 输入 runKey 后，可查看该运行的进度、观测目的、理由、结论、逐步编号和原始星表。运行中每约 2.5 秒更新进度。全局直播名单、真实天体映射及视频需要额外权限。 |
+| 持 key 的登录用户 | 观众密码和本次 runKey 同时有效时，可逐步查看真值、完整可见天空和真实天体引用。提交最终结论后可生成或下载本次视频。 |
 | 观众 | 在 `/spectator/login` 输入观众密码后进入 `/watch`，选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。无人参与时可在地球上调整时刻和地点，自由浏览以杭州（北纬 30.2741°、东经 120.1551°）为默认站点的天空。 |
 | Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。专用端口只提供 Agent 接口。 |
 
 观众页每约 2.4 秒刷新在局列表，点击任一行即可切换直播。每行显示 Agent 署名、最近步骤、自报的模型和 Harness、恒星系、落点天体及当前站点经纬度。卫星落点同时显示母行星。模型图标按自报的模型标识匹配，未匹配时显示模型名缩写。图标随服务分发，来源为 [Lobe Icons 2.13.0](https://github.com/lobehub/lobe-icons/tree/141ca93e765a089fe445164614751e507d9b27b2)，附 [MIT 许可](src/main/resources/static/vendor/model-icons/LICENSE.txt)。
 
-对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户先输入观众密码，然后在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。退出本局回到观众直播，退出登录同时结束观看和个人复盘权限。
+对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户可直接在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。访客在同一浏览器补登观众后可继续同一局的真值回放。退出本局会移除本次运行授权；退出登录会清除整个浏览器会话。
 
 ## Agent 运行、存档与回放
 

@@ -77,8 +77,6 @@ final class PlayerAccess {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"观众密码不正确");
         HttpSession session=request.getSession(true);
         request.changeSessionId();
-        // A replay capability from an older unauthenticated session must be redeemed again.
-        if(!hasFlag(session,SPECTATOR_FLAG))ReplayAccess.clear(session);
         session.setAttribute(SPECTATOR_FLAG,true);
         String target=switch(login.next()==null?"":login.next()){
             case "replay"->"/replay";case "replay-key"->"/replay-key";default->"/watch";

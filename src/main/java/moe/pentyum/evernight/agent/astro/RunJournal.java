@@ -239,6 +239,32 @@ final class RunJournal {
         if(result.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"步骤不存在");
         return unpack(result.get(0),Reply.class);
     }
+    record AgentStep(int step,String type,String thought,String reason,String text,double t,double lat,double lon,
+                     double az,double alt,double radius,double mag,int count,List<Citation> references){
+        static AgentStep from(Event e){
+            var refs=e.references.stream().map(r->new Citation(r.step,r.number)).toList();
+            return new AgentStep(e.step,e.type,e.thought,e.reason,e.text,e.t,e.lat,e.lon,e.az,e.alt,e.radius,e.mag,e.count,refs);
+        }
+    }
+    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps){}
+    AgentTimeline agentTimeline(String id,int after){
+        if(after<0)throw WorldFactory.bad("步骤编号不能为负数");
+        return db.query("""
+            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event
+            FROM observatory_run r LEFT JOIN observatory_run_identity h ON h.run_id=r.id
+            LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no>?
+            WHERE r.id=? ORDER BY s.step_no""",rs->{
+            if(!rs.next())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份运行记录");
+            var steps=new ArrayList<AgentStep>();
+            var timeline=new AgentTimeline(id,rs.getString("agent_name"),rs.getString("harness"),rs.getString("model"),
+                    rs.getBoolean("finished"),rs.getInt("step_count"),steps);
+            do{
+                String event=rs.getString("event");
+                if(event!=null)steps.add(AgentStep.from(json.readValue(event,Event.class)));
+            }while(rs.next());
+            return timeline;
+        },after,id);
+    }
     Map<String,Object> archive(String id){
         var rows=db.queryForList("SELECT owner_hash,agent_name,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,registration_ip,finished,archived,step_count FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?",id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录");

@@ -19,7 +19,7 @@ class SpectatorLoginTest {
         PlayerAccess.migrateAdminPassword(dir);
         assertEquals("existing password",Files.readString(admin));assertEquals("another password",Files.readString(old));
     }
-    @Test void passwordUpgradesSessionWithoutInheritingAnOldReplay(@TempDir Path dir)throws Exception{
+    @Test void spectatorLoginRotatesSessionAndKeepsRedeemedRun(@TempDir Path dir)throws Exception{
         var env=new MockEnvironment()
                 .withProperty("ASTRO_ADMIN_PASSWORD_FILE",Files.writeString(dir.resolve("admin"),"test admin password").toString())
                 .withProperty("ASTRO_SPECTATOR_PASSWORD_FILE",Files.writeString(dir.resolve("viewer"),"test spectator password").toString());
@@ -31,7 +31,7 @@ class SpectatorLoginTest {
         assertFalse(PlayerAccess.canWatch(session,false));
         var success=new PlayerAccess.SpectatorLogin("test spectator password","replay");
         assertEquals("/replay",access.spectatorLogin(success,req).get("next"));
-        assertNotEquals(oldId,session.getId());assertNull(ReplayAccess.run(req));
+        assertNotEquals(oldId,session.getId());assertEquals("old grant",ReplayAccess.run(req));
         assertTrue(PlayerAccess.canWatch(session,false));assertFalse(PlayerAccess.loggedIn(req));
         session.setAttribute("observatory.runKeyGrant","new grant");
         assertEquals("/watch",access.spectatorLogin(new PlayerAccess.SpectatorLogin("test spectator password","https://example.org"),req).get("next"));

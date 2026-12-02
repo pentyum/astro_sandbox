@@ -1,12 +1,13 @@
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
  const personal=location.pathname==='/replay';
- let viewer,frames=new Map(),ticket=0,listVersion=0,videoTimer,advance;
+ let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoTimer,progressTimer,advance;
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论'};
- async function request(path,options={}){
-  const r=await fetch('/api/archives'+path,{credentials:'same-origin',cache:'no-store',...options});
-  if(r.status===401){location.replace(personal?'/spectator/login?next=replay':'/login');throw Error('需要重新验证身份');}
+ async function request(path,options={},base="/api/archives"){
+  const r=await fetch(base+path,{credentials:'same-origin',cache:'no-store',...options});
+  if(personal&&(r.status===401||r.status===403)){location.replace('/replay');throw Error('复盘授权已变化');}
+  if(r.status===401){location.replace('/login');throw Error('需要重新验证身份');}
   const result=await r.json();
   if(!r.ok)throw Error(result.error||result.message||'读取存档失败');
   return result;
@@ -26,23 +27,23 @@ document.addEventListener('alpine:init',()=>{
   });
  }
  Alpine.data('journalBrowser',()=>({
-  personal,q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
+  personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
   async init(){
    try{const {Viewer}=await import('/viewer.js');
-    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=p.name;viewer.draw();}});
+    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=this.blind?p.name+' · '+p.details:p.name;viewer.draw();}});
     let id;
     if(personal){
      const r=await fetch('/api/replay/self',{cache:'no-store'});
-     if(r.status===401){location.replace('/spectator/login?next=replay');return;}
-     id=(await r.json()).runId;
+     const grant=await r.json();id=grant.runId;this.blind=grant.view==='agent';
+     if(this.blind)this.base='/api/replay/runs';
      if(!id){location.replace('/replay-key');return;}
     }else{
      await this.list();id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;
     }
-    if(id)await this.open(id);
+    if(id)await this.open(id,this.blind?null:0);
    }catch(e){this.error=e.message;}
   },
-  destroy(){ticket++;clearTimeout(videoTimer);clearTimeout(advance);viewer?.resize.disconnect();},
+  destroy(){ticket++;openVersion++;clearTimeout(progressTimer);clearTimeout(videoTimer);clearTimeout(advance);viewer?.resize.disconnect();},
   kind(k){return kinds[k]||k;},
   async list(){
    const v=++listVersion;
@@ -53,30 +54,52 @@ document.addEventListener('alpine:init',()=>{
   async reload(){if(!personal)await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
-   this.stop();const v=ticket;clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.index=-1;
+   this.stop();const v=ticket,version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.index=-1;
    if(this.$refs.movie){this.$refs.movie.removeAttribute('src');this.$refs.movie.load();}
-   try{const a=await request('/'+encodeURIComponent(id));if(v!==ticket)return;
+   try{const a=await request('/'+encodeURIComponent(id),{},this.base);if(v!==ticket)return;
     this.data=a;if(!personal)history.replaceState(null,'','/archives?'+new URLSearchParams({run:id}));await this.$nextTick();
-    this.pollVideo(id);
-    if(a.steps.length)await this.show(Math.max(0,Math.min(initial,a.steps.length-1)));
+    if(!this.blind)this.pollVideo(id);
+    else if(!a.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
+    if(a.steps.length)await this.show(Math.max(0,Math.min(initial??a.steps.length-1,a.steps.length-1)));
     else{viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}
    }catch(e){if(id===this.selectedId)this.error=e.message;}
   },
+  async pollProgress(id,version){
+   if(version!==openVersion||id!==this.selectedId||!this.data)return;
+   try{
+    const after=this.data.steps.length;
+    const update=await request('/'+id+'?after='+after,{},this.base);
+    if(version!==openVersion)return;
+    if(update.steps.length)this.data.steps=this.data.steps.concat(update.steps);
+    this.data.finished=update.finished;
+    if(this.index<0 && this.data.steps.length)await this.show(0);
+   }catch(e){if(version===openVersion)this.error=e.message;}
+   if(version===openVersion&&!this.data.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
+  },
   async frame(step,version){
    const id=this.selectedId,cache=frames;
-   if(!cache.has(step))cache.set(step,request('/'+id+'/frames/'+step).then(stars=>stars.map(s=>({
-    id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number
-   }))).catch(e=>{cache.delete(step);throw e;}));
-   const rows=await cache.get(step);if(ticket!==version)return false;
+   if(!cache.has(step)){
+    const pending=this.blind
+     ?request('/'+id+'/steps/'+step+'/response',{},this.base).then(r=>r.observation.sources.map(s=>({
+       ...s,id:step+'-'+s.number,display_name:'#'+s.number
+      })))
+     :request('/'+id+'/frames/'+step).then(stars=>stars.map(s=>({
+       id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number
+      })));
+    cache.set(step,pending.catch(e=>{cache.delete(step);throw e;}));
+   }
+   const rows=await cache.get(step);if(ticket!==version)return null;
    if(cache.size>6)cache.delete(cache.keys().next().value);
-   viewer.set('sky',rows,null,null,true,'bary');return true;
+   viewer.set('sky',rows,null,null,true,'bary');return rows;
   },
+  refLabel(ref){return '第 '+ref.step+' 步 #'+ref.number+(this.blind?'':' · '+ref.name);},
   async reference(ref,version){
-   if(!await this.frame(ref.step,version))return;
-   const original=this.data.steps.find(s=>s.step===ref.step);
-   viewer.queryCone=original;viewer.selectedId=ref.ref;
-   this.caption='第 '+ref.step+' 步 #'+ref.number+'　'+ref.name;
-   await slew(viewer,ref.az,ref.alt,Math.min(48,viewer.fov),version);
+   const rows=await this.frame(ref.step,version);if(!rows)return;
+   const target=this.blind?rows.find(s=>s.number===ref.number):{id:ref.ref,az_deg:ref.az,alt_deg:ref.alt};
+   if(!target)return;
+   viewer.queryCone=this.data.steps.find(s=>s.step===ref.step);viewer.selectedId=target.id;
+   this.caption=this.refLabel(ref);
+   await slew(viewer,target.az_deg,target.alt_deg,Math.min(48,viewer.fov),version);
   },
   async focusRef(ref){this.stop();try{await this.reference(ref,ticket);}catch(e){this.error=e.message;}},
   async jump(i){this.stop();await this.show(i);},

@@ -98,6 +98,11 @@ class RunJournalTest {
         var events=(List<?>)journal.archive(id).get("steps");
         assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());
         assertEquals(STEP_IP,((RunJournal.Event)events.get(0)).sourceIp());
+        var blind=journal.agentTimeline(id,0);
+        assertEquals(2,blind.totalSteps());assertFalse(blind.finished());
+        assertEquals(List.of(new RunJournal.Citation(1,1)),blind.steps().get(1).references());
+        assertEquals(blind.steps().subList(1,2),journal.agentTimeline(id,1).steps());
+        assertTrue(journal.agentTimeline(id,2).steps().isEmpty());
         assertEquals("finished",journal.submit(key,STEP_IP,null,statement("final","复测结束")).status());
         assertEquals(409,assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,null,first)).getStatusCode().value());
         assertEquals(result,journal.submit(key,"198.51.100.27","obs-1",first));

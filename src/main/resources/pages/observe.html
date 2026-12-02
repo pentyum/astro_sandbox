@@ -3,7 +3,7 @@
 <title>观测者视图 · 原星观测台</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,">
 <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
 <script defer src="/protocol.js"></script><script defer src="/observer.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
-<body x-data="blindObservatory"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div><a class="view-link" href="/watch">观众直播</a></header>
+<body x-data="blindObservatory"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div><nav class="watch-actions"><a class="view-link" href="/replay">用 runKey 查看进度与复盘</a><a class="view-link" href="/spectator/login?next=watch">观众登录</a></nav></header>
 <main><div class="page-title"><div><p class="eyebrow">观测者视图</p><h1>地面天球</h1></div></div>
 <div class="workgrid"><section class="instrument"><div class="viewport" x-ref="stage" tabindex="0" aria-label="匿名地平天球">
 <canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
