@@ -1,0 +1,79 @@
+# 星野观测台
+
+玩家在本机打开 [观测台](http://127.0.0.1:8765/)，选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
+
+## 开局与数据库
+
+Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首次运行时生成。每个宿主、种子和生成分布决定一套模型，保存在 `observatory_system`。抽取新局只选系统与落点，并创建独立的观测密钥。可在「行星生成设置」中修改种子、行星数、卫星数、轨道间距、偏心率、双星概率、反照率、自转和轴倾角分布。点击确认后，应用在同一事务中发布新版目录。真实行星和既有对局保留。对单局天体的手工调整会另存新局，具有自定义参数的天体会显示相应标记。
+
+太阳系收录 8 颗大行星和 20 颗主要卫星。太阳系外采用 NASA 已确认行星目录，保留档案中的争议标记和参数缺测。确认的是天体身份，模型会为缺测的相位、轨道朝向、半径、反照率或自转提供补值。10 pc 样本中有 124 条已收录行星记录，匹配到 63 个宿主，其中 14 条带档案争议标记。已识别的共宿主组件共享系统；已知行星系统优先使用收录成员。太阳系外真实卫星筛选目前没有合格落点。
+
+## 接口
+
+玩家服务默认在 `127.0.0.1:8765`。Agent 专用监听器默认在 `127.0.0.1:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每个 Agent 登记后单独领取运行密钥。上帝视图需先登录。
+
+| 接口 | 用途 |
+|---|---|
+| `POST /api/worlds` | 按 `area=any/solar/extra`、`target=any/planet/moon`、`realOnly` 组合开局，参数为 JSON |
+| `GET /api/explorer/galactic` | 玩家用 `X-Owner-Key` 查询 `x,y,z` 处的银经、银纬，可指定 `t,l,b,radius,mag` |
+| `GET /api/world`、`/api/world/scene`、`/api/world/sky` | 玩家查询本局结构、位置、温度和站点星表 |
+| `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
+| `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
+| `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
+| `GET /api/archives`、`/api/archives/{id}` | 已登录玩家分页搜索运行、查看完整时间线 |
+| `GET /api/world/targets`、`/api/world/target` | 玩家使用本局密钥搜索或定位真实天体 |
+| `GET /api/population`、`POST /api/population/regenerate` | 玩家读取或显式发布生成配置 |
+
+角度以度计，东经为正，方位角从北向东增加，视直径以角秒计。天区按球面夹角裁剪。时刻为连续 SI 秒，银河巡览以 J2016.0 为参考，系统轨道以 J2000.0 为初始历元。每份观测独立洗牌并从 1 编号，同一次请求重试会重现原表。G 极限为 6，亮面比例对角直径达到 1 角秒的反射天体提供。全食或低于亮度阈值的目标不会出现在结果里。
+
+## Agent 运行、存档与回放
+
+开局后复制界面提供的提示词。Agent 第一次请求使用邀请密钥执行 `POST /api/agent/runs`，JSON 示例如下。harness 为运行客户端或编排框架，可以带版本。model 使用模型的实际标识。这两项由 Agent 自报，并在本次运行中固定。相同的署名、框架和模型也可分别进行多次独立运行。
+
+```json
+{"name":"巡天员 A","harness":"我的 HTTP runner 1.2","model":"实际模型标识"}
+```
+
+后续改用 `Authorization: Bearer <runKey>`，将操作提交到 `POST /api/agent/steps`。每次观测填写可公开的假设或目的 `thought` 以及选区、时刻或站点的理由 `reason`。以下两行分别代表两次 POST。
+
+```jsonl
+{"type":"observation","t":0,"az":180,"alt":30,"radius":35,"mag":6,"thought":"寻找南面稳定的亮源","reason":"先记录基准位置以便复测"}
+{"type":"observation","t":600,"radius":15,"thought":"检验短时位移","reason":"以第1步#2的原位置为中心复测"}
+```
+
+只有先前星表中存在的序号可以引用。`#2` 指最近一次观测的 2 号，`第1步#2` 指定原观测。也可传入 `"references":[{"step":1,"number":2}]`。省略中心时优先使用引用目标原先的地平方位。Agent 需要自行通过观测证据跨步辨认天体。使用 `note`、`conclusion`、`final` 加 `text` 记操作笔记、阶段结论和最终结论。最终结论会结束该运行。步骤请求支持 `Idempotency-Key`，重复发送同一键与内容可取回原回复。
+
+玩家的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。运行日志与真实映射存储于 MySQL，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
+
+## 星空与精度
+
+可用位置为日心半径 10 pc 的球体。优先工作目录有 187,643 个候选源（太阳另外加入）。参考候选覆盖 Gaia 的亮星、25 pc 近邻、CNS5/Hipparcos 补充源和高消光边界源。对太阳与 62 个边界站点、48 个等面积天区执行了 J2016.0 的密度对照。启用尘埃模型后，实际 HTTP 查询在日心得到 6,876 个源，边界站点得到 6,843–6,976 个源，最稀疏的天区有 77 个。视差或径向速度缺测、巡天遗漏和很长时间的自行外推仍有不确定性。无可靠正视差的亮源以远景近似保留。太阳在异地天空单独加入；被选为本地系统成员的恒星会从背景源中排除。
+
+几何计算包含恒星空间运动、差分光行时、观测者光行差、站点与轨道引起的视差。恒星 G/BP/RP 按距离、新旧视线消光差和一阶波段速度响应修正。工作尘埃网格以日心银道坐标表示，太阳附近从 Leike 的 G 波段光学深度转换，在 Edenhofer 分辨的区域使用其密度与 Zhang 等人的消光曲线。内部与外部工作网格分别采用 1 pc 与 10 pc 采样，外层覆盖到约 1.25 kpc。更远的未测差分消光近似为零。近邻宿主内 AU 量级位移共用星际尘埃列密度。
+
+太阳系采用 JPL J2000 密切轨道，长期传播使用开普勒近似。系统支持自转、轴向进动和站点速度。恒星按有限大小的均匀圆盘处理，可分辨的双星分别发光。反射天体采用 Lambert 球，分别记录几何与 Bond 反照率，以各光源的通量求和；偏食与半影使用有限盘面覆盖，多个遮挡物取并集。多光源和部分掩食时对投影盘面采样。另计一次行星或卫星的二次反照。未分解的真实子系统可采用联合光源。模型省略大气折射、天空背景、大气消光、周边昏暗、云层或地形纹理、热惯性和 N 体长期摄动。
+
+界面温度是当时辐射通量下、全表面均匀再分配的平衡温度，配合可调的温室增温显示一个表温估计。模型全食期间显示的平衡温度可以迅速下降，实际地面有热惯性。气态巨行星站点使用参考云顶半径。
+
+## 本机运行
+
+应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认采用工作区的本地凭据。配置文件和密码不应纳入版本库。
+
+```bash
+mvn test
+ASTRO_DB_TESTS=1 mvn test
+mvn package
+java -jar target/observatory-1.0.0.jar
+```
+
+第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。玩家端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。异机 Agent 需要能访问的 `ASTRO_AGENT_BIND` 与 `ASTRO_AGENT_PORT`；复制提示词前可在界面修改 Agent 访问地址。
+
+星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
+
+## 观测者与上帝视图
+
+打开首页即可免登录进入观测者视图，可用 Agent 密钥加入原局，也可开一个匿名新局。天球绘制和编号搜索使用与 Agent 相同的地平星表。登录上帝视图后可查看同一局的完整星名、轨道、银道坐标和落点资料。玩家登录使用独立的随机口令，首次启动写入 `~/.config/astro-observatory/player-password`（仅账号本人可读），也可以用 `ASTRO_PLAYER_PASSWORD_FILE` 指定预先设置的文件。玩家浏览器登录会话空闲 8 小时后失效。把 Agent 安排在独立系统账号或容器中，并隔离玩家浏览器会话、MySQL 凭据和口令文件，可将隔离延伸至 HTTP 接口之外。
+
+新局默认允许更换站点。关闭「允许修改站点纬度」后，服务端保存随机落点的纬度和东经；查询省略坐标即可沿用固定值，改动任一坐标会收到 422。旧局保留自由观测规则。
+
+落点资料将直接母体的公转周期与绕恒星或恒星系质心的年周期分别显示。黄赤交角采用物理自转极与年轨道法线之间的夹角。平太阳日为参考平均太阳相对本初子午线的会合周期，回归年使用当前春分点漂移率；两者依据本局的密切轨道和自转模型估算。同步、春分点退化与多星参考中心均有相应说明。[天文历表术语](https://aa.usno.navy.mil/faq/asa_glossary)

@@ -1,0 +1,5 @@
+astro_mysql_pw.txt
+target/
+__pycache__/
+*.pyc
+.ruff_cache/

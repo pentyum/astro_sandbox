@@ -1,0 +1,70 @@
+package org.astrosandbox.observatory;
+
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.NONE)
+@EnabledIfEnvironmentVariable(named="ASTRO_DB_TESTS",matches="1")
+@Transactional
+class RunJournalTest {
+    @Autowired RunJournal journal;
+    @Autowired WorldStore worlds;
+    @Autowired Population population;
+
+    private String invitation() {
+        var settings=new WorldFactory.Options("solar","planet",true,null,null,null,null,false);
+        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(false,30,10)).agentKey();
+    }
+    private static RunJournal.Action observation(String reason,Double t,Double lon) {
+        return new RunJournal.Action("observation","检验运动",reason,null,t,null,lon,null,null,180d,3d,null);
+    }
+    private static RunJournal.Action statement(String kind,String text) {
+        return new RunJournal.Action(kind,null,null,text,null,null,null,null,null,null,null,null);
+    }
+    @Test void registrationRequiresBothFieldsAndIsSearchable() {
+        String invite=invitation();
+        assertThrows(ResponseStatusException.class,()->journal.register(invite,new RunJournal.Registration("试验",null,"模型")));
+        assertThrows(ResponseStatusException.class,()->journal.register(invite,new RunJournal.Registration("试验","框架"," ")));
+        var registered=journal.register(invite,new RunJournal.Registration("同名","框架甲","模型甲"));
+        var other=journal.register(invite,new RunJournal.Registration("同名","框架乙","模型乙"));
+        assertNotEquals(registered.get("runId"),other.get("runId"));
+        String id=(String)registered.get("runId");
+        var result=(List<?>)journal.list("all","模型甲",0).get("items");
+        assertTrue(result.stream().anyMatch(obj->id.equals(((Map<?,?>)obj).get("id"))));
+        assertEquals("框架甲",journal.archive(id).get("harness"));
+        assertEquals("模型乙",journal.status("Bearer "+other.get("runKey")).get("model"));
+        assertThrows(ResponseStatusException.class,()->journal.status(invite));
+    }
+    @Test void capturesAreNumberedAndImmutableAndReferencesArePrivate() {
+        String invite=invitation();
+        var reg=new RunJournal.Registration("巡天","test harness","test model");
+        var a=journal.register(invite,reg);String id=(String)a.get("runId"),key="Bearer "+a.get("runKey");
+        String other="Bearer "+journal.register(invite,reg).get("runKey");
+        assertThrows(ResponseStatusException.class,()->journal.submit(key,null,observation(" ",0d,null)));
+        assertThrows(ResponseStatusException.class,()->journal.submit(key,null,observation("改变站点",0d,12d)));
+        var first=observation("全天基准",0d,null);
+        var result=journal.submit(key,"obs-1",first);
+        var rows=result.observation().sources();assertTrue(rows.size()>2);
+        for(int i=0;i<rows.size();i++)assertEquals(i+1,rows.get(i).number());
+        assertEquals(result,journal.submit(key,"obs-1",first));
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->journal.submit(key,"obs-1",observation("改变时刻",1d,null))).getStatusCode().value());
+        assertThrows(ResponseStatusException.class,()->journal.submit(other,null,statement("note","引用第1步#1")));
+        assertEquals(0,journal.status(other).get("steps"));
+        var next=journal.submit(key,null,observation("用第1步#1的原始方向复测",60d,null)).observation();
+        assertEquals(rows.get(0).az_deg(),next.az());assertEquals(rows.get(0).alt_deg(),next.alt());
+        assertEquals(next,journal.latest(key));assertEquals(result,journal.savedReply(id,1));
+        var sky=journal.frame(id,1);
+        var selected=Arrays.stream(sky).filter(t->Integer.valueOf(1).equals(t.number())).findFirst().orElseThrow();
+        var events=(List<?>)journal.archive(id).get("steps");
+        assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());
+        assertEquals("finished",journal.submit(key,null,statement("final","复测结束")).status());
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->journal.submit(key,null,first)).getStatusCode().value());
+        assertEquals(result,journal.submit(key,"obs-1",first));
+    }
+}

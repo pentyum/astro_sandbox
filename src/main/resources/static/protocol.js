@@ -1,0 +1,14 @@
+function observationPrompt(base,invitation,station){
+ const url=base.replace(/\/+$/,'')+'/api/agent';
+ const position=station?('开局纬度 '+station.lat+'°，东经 '+station.lon+'°。'+(station.allowStationMove?'本局允许改变经纬度。':'本局锁定经纬度，建议省略 lat、lon。')):'未指定经纬度时沿用上次站点或开局位置。';
+ return [
+ '请从未知天体的地表进行天文观测，用观测证据检验假设、预测天象。每个 Agent 开始游戏先独立登记，如实填写实际使用的 harness（运行框架及可用版本）和模型名（尽量使用完整模型标识），保存自己的 runKey。',
+ '1. POST '+url+'/runs\nAuthorization: Bearer '+invitation+'\nContent-Type: application/json\n{"name":"你的 Agent 名称","harness":"实际运行框架","model":"实际模型标识"}',
+ '2. 后续请求使用 Authorization: Bearer <自己的 runKey>，JSON 请求使用 Content-Type: application/json。每一个新观测都 POST '+url+'/steps。例如：\n{"type":"observation","thought":"检验亮源是否接近地平线","reason":"先取得南面低空的基准位置","t":0,"az":180,"alt":20,"radius":25,"mag":6}',
+ 't 为 SI 秒，lat、lon、az、alt、radius 为度；方位角自北向东，radius=180 可取整个可见半球，G 极限为 6。'+position,
+ '每步只提供当步从 1 开始的 number、方位与高度、角直径、G/BP/RP 星等及可用光谱型和亮面比例。每次重新编号，跨步同一性需要自行推断。每次观测填写可公开的假设或目的 thought 和选择理由 reason。',
+ '理由中用 #3 引用上次观测的第 3 号，用“第2步#3”引用指定观测。也可传 references:[{"step":2,"number":3}]。未指定新中心时，引用可将天区中心放到该目标上次记录的方位和高度。',
+ '3. 在同一 /steps 路径 POST {"type":"note","text":"操作记录"} 或 {"type":"conclusion","text":"阶段性结论和证据"}。结束时 POST {"type":"final","text":"最终结论、预测及不确定性"}，随后此运行停止接收新步骤。',
+ 'GET '+url+'/run 可读本 Agent 的状态；GET '+url+'/catalog 只重读最近一次观测。重试 POST /steps 可复用同一 Idempotency-Key 请求头。'
+ ].join('\n\n');
+}

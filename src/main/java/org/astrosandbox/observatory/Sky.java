@@ -1,0 +1,130 @@
+package org.astrosandbox.observatory;
+
+import java.util.*;
+import org.springframework.stereotype.Service;
+import static java.lang.Math.*;
+import static org.astrosandbox.observatory.Vec.*;
+import static org.astrosandbox.observatory.SystemModel.*;
+import static org.astrosandbox.observatory.Photometry.*;
+
+@Service
+final class Sky {
+    static final double PHASE_LIMIT=1; // arcseconds
+    final Stars stars;
+    Sky(Stars stars){this.stars=stars;}
+    record Row(String id,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type){}
+    record Snapshot(String frame,double t_seconds,double station_lat_deg,double station_lon_deg,int count,List<Row> sources,boolean allow_station_move){
+        Snapshot withRule(boolean movable){return new Snapshot(frame,t_seconds,station_lat_deg,station_lon_deg,count,sources,movable);}
+    }
+    static double horizonFraction(double altitude,double radius){
+        if(altitude>=radius)return 1;if(altitude<=-radius)return 0;
+        double x=clamp(altitude/radius,-1,1);return (acos(-x)+x*sqrt(1-x*x))/PI;
+    }
+    static Vec enu(Vec ray,Site site){return new Vec(ray.dot(site.north()),ray.dot(site.east()),ray.dot(site.up()));}
+    record Observation(World world,Body station,Site site,Vec obs,Stars.Eye eye,double skyTime,
+                       List<ObjectAt> foreground,Map<String,List<ObjectAt>> scattering){}
+    record Direction(String id,Double az_deg,Double alt_deg,Double l_deg,Double b_deg,String visibility){}
+    Observation context(World w,double t,double lat,double lon){
+        GalaxyApi.finite(t,"时刻");GalaxyApi.range(lat,-90,90,"站点纬度");GalaxyApi.finite(lon,"站点经度");
+        Body station=w.station();Stars.Star host=stars.keys.get(w.hostKey());List<ObjectAt> now=scene(w,host,t);
+        ObjectAt place=now.stream().filter(o->o.body().key().equals(station.key())).findFirst().orElseThrow();
+        Site site=site(station,new State(place.p(),place.v()),t,lat,lon,host);Vec obs=site.state().p();
+        double skyTime=t-16*YEAR;
+        Vec anchor=Stars.propagated(host,skyTime),bulk=host.v;
+        if(!host.sun){
+            // The measured source is the primary component. Anchor the system barycentre to its catalogue position and tangent at the reference epoch.
+            double ref=(host.epoch-2000)*YEAR;State primaryRef=states(w,host,ref).get("primary");
+            anchor=anchor.sub(primaryRef.p().add(primaryRef.v().mul(t-ref)).mul(1/PC_KM));
+            bulk=bulk.sub(primaryRef.v());
+        }
+        Stars.Eye eye=new Stars.Eye(anchor.add(obs.mul(1/PC_KM)),bulk.add(site.state().v()),host.sun?ZERO:host.p);
+        GalaxyApi.range(eye.p().len(),0,Stars.RANGE,"该时刻地面站的日心距离 (pc)");
+        List<ObjectAt> foreground=new ArrayList<>();Map<String,List<ObjectAt>> scattering=new HashMap<>();
+        for(int i=0;i<now.size();i++){
+            ObjectAt target=now.get(i);List<ObjectAt> simultaneous=now;
+            if(target.body()!=station){
+                for(int j=0;j<3;j++){
+                    double emit=t-target.p().sub(obs).len()/C;
+                    simultaneous=scene(w,host,emit);target=simultaneous.get(i);
+                }
+            }
+            foreground.add(target);scattering.put(target.body().key(),simultaneous);
+        }
+        return new Observation(w,station,site,obs,eye,skyTime,foreground,scattering);
+    }
+    Snapshot at(World w,double t,double lat,double lon,double az,double alt,double radius,double mag){
+        return at(w,t,lat,lon,az,alt,radius,mag,null);
+    }
+    Snapshot at(World w,double t,double lat,double lon,double az,double alt,double radius,double mag,Map<String,String> refs){
+        GalaxyApi.angles(az,alt,radius,mag);
+        Observation c=context(w,t,lat,lon);
+        Vec aim=polar(az*RAD,alt*RAD);double cosR=cos(radius*RAD);
+        List<Row> rows=new ArrayList<>();Set<String> excluded=new HashSet<>(w.backgroundExclusions());
+        for(Stars.Light light:stars.observe(c.eye,c.skyTime,mag,ray->{Vec h=enu(ray,c.site);return h.z()>=0&&h.dot(aim)>=cosR;},excluded)){
+            Row row=backgroundRow(c,light,mag);
+            if(row!=null){rows.add(row);if(refs!=null)refs.put(row.id,"star:"+light.source().key);}
+        }
+        for(ObjectAt target:c.foreground){
+            if(target.body()==c.station)continue;
+            Vec direction=localDirection(c,target),h=enu(direction,c.site);
+            if(h.dot(aim)<cosR)continue;
+            Row row=localRow(c,target,h,mag);
+            if(row!=null){rows.add(row);if(refs!=null)refs.put(row.id,"body:"+target.body().key());}
+        }
+        rows.sort(Comparator.comparingDouble(Row::mag_g));
+        return new Snapshot("horizontal",t,lat,lon,rows.size(),rows,true);
+    }
+    private Row backgroundRow(Observation c,Stars.Light light,double mag){
+        Vec h=enu(light.dir(),c.site),geo=aberrate(light.dir(),c.eye.v().mul(-1));
+        double open=backgroundVisible(c.obs,geo,light.diameter(),c.foreground,c.station);
+        if(open<=0)return null;
+        double dm=Bands.mag(open);if(light.g()+dm>mag)return null;
+        return new Row(WorldStore.opaque(c.world.salt(),light.source().key),h.lon(),h.lat(),light.g()+dm,
+                light.bp()==null?null:light.bp()+dm,light.rp()==null?null:light.rp()+dm,light.diameter(),null,light.source().spec);
+    }
+    private Vec localDirection(Observation c,ObjectAt target){
+        return aberrate(target.p().sub(c.obs).unit(),c.site.state().v());
+    }
+    private Row localRow(Observation c,ObjectAt target,Vec h,double mag){
+        Body b=target.body();Vec ray=target.p().sub(c.obs);double distance=ray.len();
+        if(distance<=b.radiusKm())return null;
+        double ang=asin(clamp(b.radiusKm()/distance,0,1)),height=asin(clamp(h.z(),-1,1));
+        if(height+ang<=0)return null;
+        double horizon=horizonFraction(height,ang),diam=2*ang/RAD*3600;double[] f;Double phase=null;String sp=null;
+        if(b.star()){
+            double open=visible(c.obs,target.p(),b.radiusKm(),c.foreground,b,c.station);
+            f=shifted(direct(b,distance),Bands.spectrum(b.tempK()),ray.mul(1/distance),target.v(),c.site.state().v());
+            for(int k=0;k<3;k++)f[k]*=open;
+            if(b.key().equals("primary"))sp=stars.keys.get(c.world.hostKey()).spec;
+        }else{
+            Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground);
+            f=lit.flux();if(diam>=PHASE_LIMIT)phase=lit.phase();
+        }
+        if(f[0]*horizon<=0)return null;
+        double g=Bands.mag(f[0]*horizon);if(g>mag)return null;
+        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]*horizon),Bands.mag(f[2]*horizon),diam,phase,sp);
+    }
+    Direction locate(Observation c,String ref){
+        Vec dir;Row row;String id;
+        if(ref.startsWith("star:")){
+            Stars.Star s=stars.keys.get(ref.substring(5));
+            if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
+            var matches=stars.observe(List.of(s),c.eye,c.skyTime,Double.POSITIVE_INFINITY,v->true,Set.of());
+            if(matches.isEmpty())return new Direction(null,null,null,null,null,"视方向未定义");
+            var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY);
+            id=WorldStore.opaque(c.world.salt(),s.key);
+        }else{
+            ObjectAt b=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst().orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
+            id=WorldStore.opaque(c.world.salt(),"local/"+b.body().key());
+            if(b.body()==c.station){
+                dir=c.site.up().mul(-1);
+                return new Direction(id,null,-90d,dir.lon(),dir.lat(),"当前落点 · 体心在天底");
+            }
+            dir=localDirection(c,b);row=localRow(c,b,enu(dir,c.site),Double.POSITIVE_INFINITY);
+        }
+        Vec h=enu(dir,c.site);
+        String state=h.z()<0&& (row==null||ref.startsWith("star:"))?"地平线下":
+                row==null?"被遮掩或无可见光":row.mag_g()>Stars.LIMIT?"低于亮度阈值":"可观测";
+        return new Direction(id,hypot(h.x(),h.y())<1e-12?null:h.lon(),h.lat(),dir.lon(),dir.lat(),state);
+    }
+}

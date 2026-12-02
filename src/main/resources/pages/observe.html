@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>观测者视图 · 星野观测台</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
+<script defer src="/protocol.js"></script><script defer src="/observer.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
+<body x-data="blindObservatory"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>星野观测台</b><span>STELLAR OBSERVATORY</span></div></div><a class="view-link" href="/login" @click="enterPlayer()">登录上帝视图</a></header>
+<main><div class="page-title"><div><p class="eyebrow">观测者视图</p><h1>地面天球</h1></div></div>
+<div class="workgrid"><section class="instrument"><div class="viewport" x-ref="stage" tabindex="0" aria-label="匿名地平天球">
+<canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
+<section class="target-hud"><small>观测目标</small><strong x-text="selected?'#'+selected.number:'尚未选择'"></strong><output x-text="selected?'Az '+selected.az_deg.toFixed(2)+'°　Alt '+selected.alt_deg.toFixed(2)+'°':''"></output><small x-text="selected?'G '+selected.mag_g.toFixed(3)+(selected.spectral_type?' · '+selected.spectral_type:''):''"></small></section>
+<div class="hud-right" x-text="hud"></div><div class="view-tools"><button @click="zoom(.8)" aria-label="放大">＋</button><button @click="zoom(1.25)" aria-label="缩小">−</button></div>
+</div><div class="timebar"><span x-text="status" role="status"></span><span x-text="rows.length+' 个星表源'"></span></div></section>
+<aside><section class="sidecard"><h3>观测对局</h3><label>记录署名<input x-model="agentName" maxlength="80"></label><label>Harness · 运行框架<input x-model="harness" maxlength="160" required></label><label>模型名<input x-model="model" maxlength="160" required></label><form @submit.prevent="join()"><label>已有对局的 Agent 密钥<input type="password" x-model="entry" autocomplete="off"></label><button class="wide" :disabled="!entry.trim() || !identityReady() || busy">加入对局</button></form>
+<label class="toggle">新局允许修改站点纬度<input type="checkbox" x-model="newMovable"></label><button class="primary wide" :disabled="!identityReady() || busy" @click="create()">随机开一局</button>
+<button class="wide" x-show="key" @click="copy()" x-text="copied?'已复制':'复制本局 Agent 提示词'"></button><textarea x-cloak x-show="manualCopy" x-ref="copyBox" readonly rows="5" :value="shareText"></textarea></section>
+<section class="sidecard"><h3>观测参数</h3><form @submit.prevent="observe()"><label>时刻 / 秒<input x-model.number="t" required type="number" step="any"></label><div class="twocol"><label>站点纬度 / °<input :disabled="!movable" x-model.number="lat" type="number" min="-90" max="90" step="any" required></label>
+<label>站点东经 / °<input :disabled="!movable" x-model.number="lon" type="number" step="any" required></label></div><p class="note" x-show="key && !movable">本局经纬度已锁定。</p><div class="twocol"><label>方位角 / °<input type="number" step="any" x-model.number="az"></label><label>高度角 / °<input type="number" min="-90" max="90" step="any" x-model.number="alt"></label></div>
+<label>天区半径 / °<input type="number" min="0.001" max="180" step="any" x-model.number="radius"></label>
+<label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label><label>选择理由<textarea rows="2" required maxlength="5000" x-model="reason" placeholder="可用 #3 或 第2步#3 引用先前观测"></textarea></label>
+<button class="wide" :disabled="!runKey || busy || finished">提交这步观测</button></form></section>
+<section class="sidecard"><h3>提交结论</h3><label>记录类型<select x-model="entryType"><option value="note">操作笔记</option><option value="conclusion">阶段结论</option><option value="final">最终结论 · 结束运行</option></select></label><label>内容<textarea x-model="statement" rows="3" maxlength="5000"></textarea></label><button class="wide" :disabled="!runKey || finished || busy || !statement.trim()" @click="postText()">提交记录</button></section>
+<section class="sidecard finder"><label>搜索本步序号<input type="search" x-model="query" autocomplete="off"></label><div class="matches" x-show="query.trim()"><template x-for="r in results()" :key="r.id"><button @click="pick(r,true)" x-text="'#'+r.number"></button></template><p class="note" x-show="!results().length">本次星表无匹配。</p></div></section></aside></div>
+<p role="alert" class="dialog-error" x-text="error"></p></main></body></html>
