@@ -17,6 +17,7 @@ class RunJournalTest {
     @Autowired RunJournal journal;
     @Autowired WorldStore worlds;
     @Autowired Population population;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
 
     private String invitation() {return invitation(false);}
     private String invitation(boolean timeForwardOnly) {
@@ -94,6 +95,13 @@ class RunJournalTest {
         assertEquals(rows.get(0).az_deg(),next.az());assertEquals(rows.get(0).alt_deg(),next.alt());
         assertEquals(next,journal.latest(key));assertEquals(result,journal.savedReply(id,1));
         var sky=journal.frame(id,1);
+        var named=Arrays.stream(sky).filter(s->s.number()!=null&&s.details().spectral_type()!=null).findFirst().orElseThrow();
+        var measured=rows.get(named.number()-1);
+        assertEquals(measured.mag_g(),named.mag());
+        assertEquals(measured.spectral_type(),named.details().spectral_type());
+        var oldFrame=List.of(Map.of("az",named.az(),"alt",named.alt(),"mag",named.mag(),"name",named.name(),"ref",named.ref(),"number",named.number()));
+        db.update("UPDATE observatory_step SET sky=? WHERE run_id=? AND step_no=1",journal.zip(oldFrame),id);
+        assertEquals(named,journal.frame(id,1)[0]);
         var selected=Arrays.stream(sky).filter(t->Integer.valueOf(1).equals(t.number())).findFirst().orElseThrow();
         var events=(List<?>)journal.archive(id).get("steps");
         assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());

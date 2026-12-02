@@ -7,7 +7,13 @@ document.addEventListener('alpine:init',()=>{
   if(!r.ok){const err=Error((await r.json()).error||'无法读取观测');err.status=r.status;throw err;}
   return r.json();
  }
- const now=()=>Math.round((Date.now()-Date.UTC(2000,0,1,12))/1000);
+ const epoch=Date.UTC(2000,0,1,12),beijingOffset=8*3600*1000;
+ const now=()=>Math.floor((Date.now()-epoch)/1000);
+ function calendar(t){
+  const date=new Date(epoch+t*1000+beijingOffset);
+  return Number.isFinite(date.getTime())?date.toISOString().slice(0,19):'';
+ }
+ let browseGame='',pinned=false;
  // Match the reported model, including provider-prefixed IDs such as openrouter/anthropic/claude-… .
  const modelFamilies=[
   ['openai',/^(?:openai|chatgpt|gpt|o[1-9]\d*)(?=$|[\s._:-]|\d)/],
@@ -31,7 +37,7 @@ document.addEventListener('alpine:init',()=>{
  const degrees=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
  Alpine.data('skyWatch',()=>({
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,
-  q:'',pickName:'',coords:'',status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
+  q:'',pickName:'',coords:'',details:'',date:'',stepSeconds:3600,moving:false,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
   games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
   filters:{area:'any',target:'any',realOnly:false,allowStationMove:true,timeForwardOnly:false},
   async init(){
@@ -57,7 +63,8 @@ document.addEventListener('alpine:init',()=>{
   async switchGame(id){
    this.gameId=id;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
    this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.prompt='';this.copied=false;invitation=null;
-   this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.count=0;this.coords='';this.pickName='';
+   this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.count=0;this.coords='';this.pickName='';this.details='';
+   browseGame='';pinned=false;this.moving=false;
    viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',rows,null,null,true,'bary');
    if(!id){await this.select('');return;}
    try{await this.refreshRoster(id);}catch(e){if(id===this.gameId)this.error=e.message;}
@@ -67,12 +74,14 @@ document.addEventListener('alpine:init',()=>{
    if(!active||v!==rosterVersion||id!==this.gameId)return;
    this.remembered=r.remembered;this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model)}));
    const current=this.runs.find(agent=>agent.id===this.run);
+   if(this.moving||pinned)return;
    if(!this.runs.length){if(this.run||!snapshot)await this.select('');}
    else if(!current)await this.select(this.runs[0].id);
    else if(fallback&&current.steps!==(snapshot?.step?.step||0))await this.loadLive(this.run);
   },
   async select(id){
-   stream?.close();ticket++;this.run=id;this.focus='bary';this.q='';this.event=null;this.pickName='';this.coords='';fallback=true;
+   stream?.close();stream=null;ticket++;this.run=id;this.focus='bary';this.q='';this.event=null;this.pickName='';this.coords='';this.details='';fallback=true;
+   browseGame='';pinned=false;this.moving=false;
    snapshot=null;rows=[];this.bodies=[];this.count=0;viewer.queryCone=null;viewer.selectedId=null;
    viewer.set('sky',rows,null,null,true,'bary');
    if(!id){this.station='地球';await this.hangzhou();return;}
@@ -84,7 +93,7 @@ document.addEventListener('alpine:init',()=>{
     stream.addEventListener('connected',()=>{if(this.run===id){fallback=false;this.loadLive(id);}});
     stream.onerror=()=>{if(this.run===id)fallback=true;};
     stream.addEventListener('step',e=>{
-     if(this.run!==id)return;const event=JSON.parse(e.data);
+     if(this.run!==id||this.moving)return;const event=JSON.parse(e.data);
      if(this.event&&event.step<=this.event.step)return;this.event=event;
      if(event.type==='observation')this.loadLive(id);
      if(event.type==='final'||event.type==='game_end'){stream.close();this.status='本次运行已结束';}
@@ -92,28 +101,62 @@ document.addEventListener('alpine:init',()=>{
    }
    await this.loadLive(id);
   },
-  async loadLive(id){const stamp=++ticket;try{
+  async loadLive(id){if(this.moving)return;const stamp=++ticket;try{
    const data=await get('/api/watch/runs/'+id);
    if(stamp!==ticket||this.run!==id)return;
    this.receive(data);if(!this.event||this.event.step<=(data.step?.step||0))this.event=data.step;
    if(data.step&&data.step.type==='observation'){viewer.fov=Math.min(125,Math.max(12,2.5*data.step.radius));viewer.pointAt(data.step.az,data.step.alt);}
   }catch(e){if(stamp===ticket&&e.status!==404)this.error=e.message;}},
-  async earth(){const stamp=++ticket;try{
-   const data=await get('/api/watch/earth?'+new URLSearchParams({t:this.t,lat:this.lat,lon:this.lon}));
-   if(stamp===ticket&&!this.run)this.receive(data);
-  }catch(e){if(stamp===ticket)this.error=e.message;}},
-  async hangzhou(){this.t=now();this.lat=30.2741;this.lon=120.1551;await this.earth();},
+  dateSeconds(){return this.date===calendar(this.t)?this.t:(Date.parse(this.date+'+08:00')-epoch)/1000;},
+  async applyTime(offset=0){
+   if(this.run||!this.$refs.browseForm.reportValidity())return;
+   const time=this.dateSeconds()+offset;
+   if(!Number.isFinite(time)){this.error='请输入有效的观测日期和时间';return;}
+   if(offset)this.date=calendar(time);
+   await this.browse(snapshot?.world.stationKey||'earth',browseGame,time,this.lat,this.lon);
+  },
+  async hangzhou(){
+   if(this.run)return;
+   const t=now();this.date=calendar(t);this.lat=30.2741;this.lon=120.1551;
+   await this.browse('earth','',t,this.lat,this.lon);
+  },
+  async moveToFocus(){
+   if(!snapshot||this.focus==='bary'||this.moving)return;
+   const time=this.run?this.t:this.dateSeconds();
+   if(!this.run&&!this.$refs.browseForm.reportValidity())return;
+   await this.browse(this.focus,this.run?this.gameId:browseGame,time,this.lat,this.lon,true);
+  },
+  async browse(body,game,time,lat,lon,move=false){
+   const stamp=++ticket;this.moving=move;
+   try{
+    const params=new URLSearchParams({body,t:time,lat,lon});if(game)params.set('gameId',game);
+    const data=await get('/api/watch/sky?'+params);
+    if(stamp!==ticket)return;
+    if(move){
+     stream?.close();stream=null;this.run='';this.event=null;pinned=true;
+     this.mode='sky';this.date=calendar(time);viewer.selectedId=null;
+    }
+    browseGame=game;
+    this.receive(data);
+    if(this.focus!=='bary'&&!this.bodies.some(b=>b.key===this.focus)){this.focus='bary';this.draw();}
+   }catch(e){if(stamp===ticket){this.error=e.message;if(move&&this.run)fallback=true;}}
+   finally{if(stamp===ticket)this.moving=false;}
+  },
   receive(data){
-   snapshot=data;this.error='';this.t=data.t;this.lat=data.lat;this.lon=data.lon;this.bodies=data.world.bodies;
+   const previous=!this.run&&snapshot?.world.stationKey===data.world.stationKey?viewer.selectedId:null;
+   snapshot=data;this.error='';this.t=data.t;this.bodies=data.world.bodies;
+   if(this.run){this.lat=data.lat;this.lon=data.lon;}
    this.station=data.world.bodies.find(x=>x.key===data.world.stationKey)?.name||'';this.count=data.stars.length;
-   this.status=this.run?'直播中 · '+data.world.title:'地球自由浏览';this.q='';this.pickName='';this.coords='';
+   this.status=this.run?'直播中 · '+data.world.title:this.station+'自由浏览 · '+calendar(data.t).replace('T',' ')+' UTC+8';
+   this.q='';this.pickName='';this.coords='';this.details='';
    for(const b of this.bodies)data.world.skyKeys['body:'+b.key]=b.key;
    rows=data.stars.map(s=>{
     const key=data.world.skyKeys[s.ref],body=key&&this.bodies.find(b=>b.key===key),dist=key&&data.scene.discs[key]?.distanceKm;
-    return {id:s.ref,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,display_name:s.name,number:s.number,
+    return {id:s.ref,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,display_name:s.name,number:s.number,...s.details,stellar:!body||body.kind==='star',
      angular_diameter_arcsec:body&&dist?2*Math.asin(Math.min(1,body.radiusKm/dist))*180/Math.PI*3600:0};
    });
    viewer.selectedId=null;viewer.queryCone=this.run?data.step:null;this.draw();
+   if(previous)this.pick(previous,false);
   },
   draw(){if(snapshot)viewer.set(this.mode,rows,snapshot.world,snapshot.scene,true,this.focus);},
   zoom(f){viewer?.zoom(f);},
@@ -122,7 +165,7 @@ document.addEventListener('alpine:init',()=>{
    const axes=snapshot.axes,dir=['x','y','z'].map(k=>axes.north[k]*Math.cos(h)*Math.cos(a)+axes.east[k]*Math.cos(h)*Math.sin(a)+axes.up[k]*Math.sin(h));
    const l=(Math.atan2(dir[1],dir[0])*180/Math.PI+360)%360,b=Math.asin(Math.max(-1,Math.min(1,dir[2])))*180/Math.PI;
    this.pickName=(o.number?'#'+o.number+' · ':'')+o.display_name;this.coords='ℓ '+l.toFixed(2)+'°　b '+b.toFixed(2)+'°　Az '+o.az_deg.toFixed(2)+'°　Alt '+o.alt_deg.toFixed(2)+'°';viewer.selectedId=id;
-   this.q='';if(centre)viewer.pointAt(o.az_deg,o.alt_deg);else viewer.draw();},
+   this.details=viewer.sourceDetails(o);this.q='';if(centre)viewer.pointAt(o.az_deg,o.alt_deg);else viewer.draw();},
   siteText(lat,lon){
    const east=Math.abs(lon)<=180?lon:((lon%360+540)%360)-180;
    return (lat<0?'南纬 ':'北纬 ')+degrees.format(Math.abs(lat))+'° · '+(east<0?'西经 ':'东经 ')+degrees.format(Math.abs(east))+'°';

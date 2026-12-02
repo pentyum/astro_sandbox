@@ -64,6 +64,7 @@ final class WorldApi {
             }
             discs.put(obj.body().key(),Map.of("lamps",lamps,"masks",masks,"distanceKm",dist));
         }
+        if(s.star())return Map.of("discs",discs,"positionsKm",positions);
         return Map.of("stationFacts",StationFacts.at(w,sky.stars.keys.get(w.hostKey()),t),"discs",discs,"positionsKm",positions,"equilibriumK",eq,"surfaceEstimateK",eq+s.greenhouse(),"incidentEarthFlux",sunlight);
     }
     @GetMapping("/world/sky") Object ownerSky(@RequestHeader("X-Owner-Key") String token,

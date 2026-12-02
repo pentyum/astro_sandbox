@@ -30,7 +30,7 @@ document.addEventListener('alpine:init',()=>{
   personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
   async init(){
    try{const {Viewer}=await import('/viewer.js');
-    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=this.blind?p.name+' · '+p.details:p.name;viewer.draw();}});
+    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=p.name+' · '+p.details;viewer.draw();}});
     let id;
     if(personal){
      const r=await fetch('/api/replay/self',{cache:'no-store'});
@@ -84,7 +84,7 @@ document.addEventListener('alpine:init',()=>{
        ...s,id:step+'-'+s.number,display_name:'#'+s.number
       })))
      :request('/'+id+'/frames/'+step).then(stars=>stars.map(s=>({
-       id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number
+       id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number,...s.details
       })));
     cache.set(step,pending.catch(e=>{cache.delete(step);throw e;}));
    }
@@ -95,10 +95,10 @@ document.addEventListener('alpine:init',()=>{
   refLabel(ref){return '第 '+ref.step+' 步 #'+ref.number+(this.blind?'':' · '+ref.name);},
   async reference(ref,version){
    const rows=await this.frame(ref.step,version);if(!rows)return;
-   const target=this.blind?rows.find(s=>s.number===ref.number):{id:ref.ref,az_deg:ref.az,alt_deg:ref.alt};
+   const target=this.blind?rows.find(s=>s.number===ref.number):rows.find(s=>s.id===ref.ref);
    if(!target)return;
    viewer.queryCone=this.data.steps.find(s=>s.step===ref.step);viewer.selectedId=target.id;
-   this.caption=this.refLabel(ref);
+   this.caption=this.refLabel(ref)+' · '+viewer.sourceDetails(target);
    await slew(viewer,target.az_deg,target.alt_deg,Math.min(48,viewer.fov),version);
   },
   async focusRef(ref){this.stop();try{await this.reference(ref,ticket);}catch(e){this.error=e.message;}},

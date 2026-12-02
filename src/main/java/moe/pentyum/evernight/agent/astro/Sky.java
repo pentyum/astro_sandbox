@@ -23,7 +23,8 @@ final class Sky {
     static Vec enu(Vec ray,Site site){return new Vec(ray.dot(site.north()),ray.dot(site.east()),ray.dot(site.up()));}
     record Observation(World world,Body station,Site site,Vec obs,Stars.Eye eye,double skyTime,
                        List<ObjectAt> foreground,Map<String,List<ObjectAt>> scattering){}
-    record Direction(String id,Double az_deg,Double alt_deg,Double l_deg,Double b_deg,String visibility){}
+    record Direction(String id,Double az_deg,Double alt_deg,Double l_deg,Double b_deg,String visibility,
+                     Double mag_g,Double mag_bp,Double mag_rp,String spectral_type){}
     Observation context(World w,double t,double lat,double lon){
         GalaxyApi.finite(t,"时刻");GalaxyApi.range(lat,-90,90,"站点纬度");GalaxyApi.finite(lon,"站点经度");
         Body station=w.station();Stars.Star host=stars.keys.get(w.hostKey());List<ObjectAt> now=scene(w,host,t);
@@ -105,12 +106,13 @@ final class Sky {
         return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]*horizon),Bands.mag(f[2]*horizon),diam,phase,sp);
     }
     Direction locate(Observation c,String ref){
-        Vec dir;Row row;String id;
+        Vec dir;Row row;String id,spectrum=null;
         if(ref.startsWith("star:")){
             Stars.Star s=stars.keys.get(ref.substring(5));
             if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
             var matches=stars.observe(List.of(s),c.eye,c.skyTime,Double.POSITIVE_INFINITY,v->true,Set.of());
-            if(matches.isEmpty())return new Direction(null,null,null,null,null,"视方向未定义");
+            spectrum=s.spec;
+            if(matches.isEmpty())return new Direction(null,null,null,null,null,"视方向未定义",null,null,null,spectrum);
             var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY);
             id=WorldStore.opaque(c.world.salt(),s.key);
         }else{
@@ -118,13 +120,16 @@ final class Sky {
             id=WorldStore.opaque(c.world.salt(),"local/"+b.body().key());
             if(b.body()==c.station){
                 dir=c.site.up().mul(-1);
-                return new Direction(id,null,-90d,dir.lon(),dir.lat(),"当前落点 · 体心在天底");
+                return new Direction(id,null,-90d,dir.lon(),dir.lat(),"当前落点 · 体心在天底",null,null,null,null);
             }
+            if("primary".equals(b.body().key()))spectrum=stars.keys.get(c.world.hostKey()).spec;
             dir=localDirection(c,b);row=localRow(c,b,enu(dir,c.site),Double.POSITIVE_INFINITY);
         }
         Vec h=enu(dir,c.site);
         String state=h.z()<0&& (row==null||ref.startsWith("star:"))?"地平线下":
                 row==null?"被遮掩或无可见光":row.mag_g()>Stars.LIMIT?"低于亮度阈值":"可观测";
-        return new Direction(id,hypot(h.x(),h.y())<1e-12?null:h.lon(),h.lat(),dir.lon(),dir.lat(),state);
+        if(h.z()<0&&ref.startsWith("star:"))row=null;
+        return new Direction(id,hypot(h.x(),h.y())<1e-12?null:h.lon(),h.lat(),dir.lon(),dir.lat(),state,
+                row==null?null:row.mag_g(),row==null?null:row.mag_bp(),row==null?null:row.mag_rp(),spectrum);
     }
 }

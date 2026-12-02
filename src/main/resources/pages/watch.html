@@ -7,9 +7,9 @@
 </section>
 <section class="sidecard lobby-secret" x-cloak x-show="newPassword"><label>本局结束密码<input readonly :type="reveal?'text':'password'" :value="newPassword" @focus="$event.target.select()"></label><button @click="reveal=!reveal" x-text="reveal?'隐藏密码':'显示密码'"></button><p class="note">本浏览器已记住密码。在其他浏览器结束本局时需输入此密码。</p></section>
 <section class="sidecard" x-show="prompt" x-cloak><label>发送给 Agent 的邀请提示词<textarea rows="7" class="wide" x-ref="prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label><p class="note" x-show="!copied">可选中上方提示词复制。</p><button @click="prompt=''">收起</button></section>
-<div class="page-title"><div><p class="eyebrow">观众 · 上帝视角</p><h1 x-text="run?'实时观测':'地球星空'">地球星空</h1></div><div class="tabs"><button @click="mode='sky';draw()" :class="{active:mode==='sky'}">地面天球</button><button @click="mode='orbit';draw()" :class="{active:mode==='orbit'}">恒星系全览</button></div></div>
+<div class="page-title"><div><p class="eyebrow">观众 · 上帝视角</p><h1 x-text="run?'实时观测':(station||'地球')+'星空'">地球星空</h1></div><div class="tabs"><button @click="mode='sky';draw()" :class="{active:mode==='sky'}">地面天球</button><button @click="mode='orbit';draw()" :class="{active:mode==='orbit'}">恒星系全览</button></div></div>
 <div class="workgrid"><section class="instrument"><div class="viewport watch-sky" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的实时天球"><canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
-<section class="target-hud"><small x-text="run?'实时落点':'地球观测站'"></small><strong x-text="station"></strong><span x-show="pickName" x-text="pickName"></span><output x-show="coords" x-text="coords"></output></section><div class="hud-right" x-text="hud"></div><div class="view-tools"><button @click="zoom(.8)" aria-label="放大">＋</button><button @click="zoom(1.25)" aria-label="缩小">−</button></div></div>
+<section class="target-hud"><small x-text="run?'实时落点':'自由浏览观测站'"></small><strong x-text="station"></strong><span x-show="pickName" x-text="pickName"></span><output x-show="coords" x-text="coords"></output><small x-show="details" x-text="details"></small></section><div class="hud-right" x-text="hud"></div><div class="view-tools"><button @click="zoom(.8)" aria-label="放大">＋</button><button @click="zoom(1.25)" aria-label="缩小">−</button></div></div>
 <div class="timebar"><span x-text="status" role="status"></span><span x-text="count+' 个可见源'"></span></div></section>
 <aside class="watch-panel"><section class="sidecard roster" aria-labelledby="roster-heading">
 <div class="roster-heading"><h3 id="roster-heading">本局进行中的 Agent</h3><span x-text="runs.length+' 位'"></span></div>
@@ -25,10 +25,16 @@
 <span class="roster-site" x-text="siteText(r.lat,r.lon)+' · t '+r.t+' s'"></span>
 <span class="roster-id" x-text="'运行 '+r.id.slice(0,8)"></span>
 </button></li></template></ul>
-<p class="note" x-show="!runs.length">当前没有 Agent 正在观测，可自由浏览地球星空。</p></section>
+<p class="note" x-show="!runs.length">当前没有 Agent 正在观测。</p></section>
 <section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · t '+t+' s'"></p></section>
-<section class="sidecard" x-show="!run"><h3>地球自由浏览</h3><form @submit.prevent="earth()"><div class="twocol"><label>纬度 / °<input type="number" min="-90" max="90" step="any" required x-model.number="lat"></label><label>东经 / °<input type="number" step="any" required x-model.number="lon"></label></div><label>距 J2000 的秒数<input type="number" step="any" required x-model.number="t"></label><div class="watch-actions"><button>查看星空</button><button type="button" @click="hangzhou()">杭州此刻</button></div></form></section>
-<section class="sidecard" x-show="mode==='orbit'"><label>跟随天体<select x-model="focus" @change="draw()"><option value="bary">整个恒星系</option><template x-for="b in bodies" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label></section>
+<section class="sidecard browse-card" x-show="!run"><h3 x-text="(station||'地球')+'自由浏览'"></h3>
+<form x-ref="browseForm" @submit.prevent="applyTime()">
+<div class="twocol"><label>纬度 / °<input type="number" min="-90" max="90" step="any" required x-model.number="lat"></label><label>东经 / °<input type="number" step="any" required x-model.number="lon"></label></div>
+<label>观测日期和时间（北京时间 UTC+8）<input type="datetime-local" step="1" required x-model="date"></label>
+<div class="browse-steps"><button type="button" aria-label="回退一个步长" @click="applyTime(-stepSeconds)">回退</button><select aria-label="时间步长" x-model.number="stepSeconds"><option value="60">1 分钟</option><option value="3600">1 小时</option><option value="86400">1 天</option></select><button type="button" aria-label="前进一个步长" @click="applyTime(stepSeconds)">前进</button></div>
+<div class="watch-actions"><button class="primary">应用时间和地点</button><button type="button" @click="hangzhou()">杭州此刻</button></div></form></section>
+<section class="sidecard" x-show="mode==='orbit'"><label>跟随天体<select x-model="focus" @change="draw()"><option value="bary">整个恒星系</option><template x-for="b in bodies" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
+<button type="button" @click="moveToFocus()" :disabled="focus==='bary'||moving" x-text="moving?'正在移动…':'移动到该天体'"></button></section>
 <section class="sidecard" x-show="mode==='sky'"><label>查找当前可见天体<input type="search" x-model="q"></label><div class="matches"><template x-for="o in matches()" :key="o.id"><button @click="pick(o.id,true)" x-text="o.display_name"></button></template></div></section></aside></div>
 <p class="dialog-error" role="alert" x-text="error"></p></main>
 <div class="backdrop" x-cloak x-show="dialog" @click.self="!busy && (dialog='')" @keydown.escape.window="!busy && (dialog='')">

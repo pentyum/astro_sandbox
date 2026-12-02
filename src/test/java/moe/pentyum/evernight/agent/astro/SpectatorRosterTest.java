@@ -1,6 +1,8 @@
 package moe.pentyum.evernight.agent.astro;
 
+import java.util.Arrays;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +18,28 @@ class SpectatorRosterTest {
     @Autowired Population population;
     @Autowired RunJournal journal;
     @Autowired WorldStore store;
+    @Autowired SpectatorApi spectator;
+
+    @Test void freeBrowseChangesSurfaceWithoutMovingTheGameStation(){
+        var w=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,false,true));
+        var rule=new WorldStore.StationRule(false,30,120,true);
+        var room=store.open(w,rule);
+        UUID id=UUID.fromString(room.gameId());
+        var earth=spectator.browse(id,"earth",0d,-12.5,105d);
+        var moon=spectator.browse(id,"moon",0d,-12.5,105d);
+        assertEquals("moon",((Map<?,?>)moon.get("world")).get("stationKey"));
+        assertEquals(-12.5,moon.get("lat"));assertEquals(105d,moon.get("lon"));
+        assertNotEquals(earth.get("axes"),moon.get("axes"));
+        var stars=(RunJournal.Truth[])moon.get("stars");
+        assertTrue(Arrays.stream(stars).noneMatch(s->s.ref().equals("body:moon")));
+        assertTrue(Arrays.stream(stars).anyMatch(s->s.ref().startsWith("star:")&&s.details().spectral_type()!=null));
+        var earlier=spectator.browse(id,"primary",-3600d,-12.5,105d);
+        assertEquals(-3600d,earlier.get("t"));
+        assertFalse(Arrays.stream((RunJournal.Truth[])earlier.get("stars")).anyMatch(s->s.ref().equals("body:primary")));
+        assertEquals(w.stationKey(),store.owner(room.keys().ownerKey()).stationKey());
+        assertEquals(rule,store.ownerGame(room.keys().ownerKey()).rule());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.browse(id,"bary",0d,0d,0d));
+    }
 
     private byte[] owner;
     private Map<String,Object> row(String id){

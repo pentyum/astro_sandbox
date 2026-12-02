@@ -20,6 +20,7 @@
   <div><span>银道</span><output x-text="axisPair('ℓ',selected?.direction.l_deg,'b',selected?.direction.b_deg)"></output></div>
   <div><span>地平</span><output x-text="axisPair('Az',selected?.direction.az_deg,'Alt',selected?.direction.alt_deg)"></output></div>
   <small x-text="selected?.direction.visibility"></small>
+  <small x-text="selected?.details"></small>
 </section>
 <div class="hud-right" x-show="mode!=='orbit'"><span x-text="hud"></span></div>
 <div class="view-tools"><button title="放大" aria-label="放大" @click="zoom(.77)">＋</button><button title="缩小" aria-label="缩小" @click="zoom(1.3)">−</button><button title="复位视角" aria-label="复位视角" @click="resetView()">⌖</button></div>

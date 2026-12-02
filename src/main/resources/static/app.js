@@ -95,7 +95,11 @@ document.addEventListener('alpine:init',()=>{
   },
   async locate(ref,centre){const stamp=++selectionStamp;const params=new URLSearchParams({ref,t:this.t,lat:this.lat,lon:this.lon});
    try{const info=await this.api('/world/target?'+params);if(stamp!==selectionStamp)return;
-    this.selectedRef=ref;this.selected=info;const dir=info.direction;
+    const dir=info.direction;
+    const measurement=this.mode==='galaxy'?rawRows.find(r=>'star:'+r.id===ref):dir;
+    const stellar=ref.startsWith('star:')||rawWorld.bodies.find(b=>'body:'+b.key===ref)?.kind==='star';
+    this.selectedRef=ref;this.selected={...info,details:viewer.sourceDetails({...measurement,stellar,
+     spectral_type:measurement?.spectral_type??dir.spectral_type})};
     viewer.selectedId=this.mode==='galaxy'?ref.slice(5):dir.id;
     if(centre){
      if(this.mode==='orbit'){this.focus=ref.slice(5);this.changeFocus();}

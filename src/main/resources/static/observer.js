@@ -51,6 +51,7 @@ document.addEventListener('alpine:init',()=>{
   async postText(){this.busy=true;this.error='';try{let r=await this.submit({type:this.entryType,text:this.statement});this.finished=r.status==='finished';this.status='第 '+r.step+' 步已保存'+(this.finished?' · 运行结束':'');this.statement='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
   results(){let q=this.query.trim().replace(/^#/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
   pick(r,centre){if(!r)return;this.selected=r;this.query='';viewer.selectedId=r.id;if(centre)viewer.pointAt(r.az_deg,r.alt_deg);else viewer.draw();},
+  selectedDetails(){const row=this.selected;return row&&viewer?viewer.sourceDetails(row):'';},
   zoom(f){viewer?.zoom(f);},
  }));
 });

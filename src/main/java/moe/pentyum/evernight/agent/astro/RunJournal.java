@@ -31,7 +31,13 @@ final class RunJournal {
     record Capture(String frame,int step,double t_seconds,double station_lat_deg,double station_lon_deg,
                    double az,double alt,double radius,double mag,boolean allow_station_move,int count,List<Numbered> sources){}
     record Reply(int step,String type,String status,Capture observation){}
-    record Truth(double az,double alt,double mag,String name,String ref,Integer number){}
+    record Details(Double mag_bp,Double mag_rp,String spectral_type){}
+    record Truth(double az,double alt,double mag,String name,String ref,Integer number,Details details){
+        static Truth from(Sky.Row row,String name,String ref,Integer number){
+            return new Truth(row.az_deg(),row.alt_deg(),row.mag_g(),name,ref,number,
+                    new Details(row.mag_bp(),row.mag_rp(),row.spectral_type()));
+        }
+    }
     record Entry(String id,byte[] world,String name,String harness,String model,int steps,boolean finished){}
     private final JdbcTemplate db;private final JsonMapper json;private final TransactionTemplate tx;
     private final WorldStore store;private final Sky sky;private final TargetIndex names;
@@ -184,7 +190,7 @@ final class RunJournal {
             var numbers=new HashMap<String,Integer>();List<Numbered> publicRows=new ArrayList<>();
             for(var row:inside){int n=publicRows.size()+1;numbers.put(row.id(),n);publicRows.add(new Numbered(n,row.az_deg(),row.alt_deg(),row.mag_g(),row.mag_bp(),row.mag_rp(),row.angular_diameter_arcsec(),row.illuminated_fraction(),row.spectral_type()));}
             var all=new ArrayList<Truth>();
-            for(var row:full.sources()){String ref=ids.get(row.id());all.add(new Truth(row.az_deg(),row.alt_deg(),row.mag_g(),names.get(game.world(),ref).name(),ref,numbers.get(row.id())));}
+            for(var row:full.sources()){String ref=ids.get(row.id());all.add(Truth.from(row,names.get(game.world(),ref).name(),ref,numbers.get(row.id())));}
             privateSky=zip(all);
             capture=new Capture("horizontal",step,t,station.lat(),station.lon(),az,alt,radius,mag,rule.allowStationMove(),publicRows.size(),publicRows);
         }
@@ -299,7 +305,26 @@ final class RunJournal {
     Truth[] frame(String id,int step){
         var rows=db.queryForList("SELECT sky FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",byte[].class,id,step);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");
-        return unpack(rows.get(0),Truth[].class);
+        Truth[] frame=unpack(rows.get(0),Truth[].class);
+        if(Arrays.stream(frame).anyMatch(s->s.details()==null)){
+            // Older full-sky frames kept only G. Preserve measurements from the original Agent response.
+            var measured=new HashMap<Integer,Details>();
+            for(var s:savedReply(id,step).observation().sources())
+                measured.put(s.number(),new Details(s.mag_bp(),s.mag_rp(),s.spectral_type()));
+            for(int i=0;i<frame.length;i++){
+                var s=frame[i];if(s.details()!=null)continue;
+                var d=measured.get(s.number());
+                if(d==null){
+                    String key=s.ref().startsWith("star:")?s.ref().substring(5):null;
+                    if("body:primary".equals(s.ref()))
+                        key=db.queryForObject("SELECT w.settings->>'$.hostKey' FROM observatory_run r JOIN observatory_world w ON w.owner_hash=r.owner_hash WHERE r.id=?",String.class,id);
+                    var star=sky.stars.keys.get(key);
+                    d=new Details(null,null,star==null?null:star.spec);
+                }
+                frame[i]=new Truth(s.az(),s.alt(),s.mag(),s.name(),s.ref(),s.number(),d);
+            }
+        }
+        return frame;
     }
     void file(String id,boolean archive){
         if(db.update("UPDATE observatory_run SET archived=? WHERE id=?",archive,id)==0 && db.queryForObject("SELECT COUNT(*) FROM observatory_run WHERE id=?",Integer.class,id)==0)

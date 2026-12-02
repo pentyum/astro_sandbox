@@ -96,11 +96,20 @@ export class Viewer {
   }
   g.putImageData(data,0,0);this.discs.set(b.key,img);return img;
  }
+ sourceDetails(row){
+  if(!row)return '';
+  const bands=[['G',row.mag_g],['BP',row.mag_bp],['RP',row.mag_rp]]
+   .filter(([,value])=>Number.isFinite(value)).map(([band,value])=>band+' '+value.toFixed(3));
+  let text='视星等 '+(bands.join(' · ')||'无可用测量');
+  if(row.stellar!==false)text+='　光谱型 '+(row.spectral_type||'缺测');
+  if(row.illuminated_fraction!=null)text+=' · 亮面 '+(100*row.illuminated_fraction).toFixed(1)+'%';
+  return text;
+ }
  pick(e){if(!this.points.length)return;const rect=this.stage.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;let best,score=Infinity;
   for(const p of this.points){let dist=Math.hypot(x-p.x,y-p.y);if(dist<Math.max(11,p.size||0)&&dist<score){best=p;score=dist;}}
   if(!best)return;if(this.mode==='orbit')return this.events.focus(best.key);
-  const r=best.r;let d='G '+r.mag_g.toFixed(3)+' · '+(r.spectral_type||'光谱型缺测');if(r.illuminated_fraction!=null)d+=' · 亮面 '+(100*r.illuminated_fraction).toFixed(1)+'%';
-  this.events.pick({id:r.id,name:best.name,details:d});
+  const r=best.r;
+  this.events.pick({id:r.id,name:best.name,details:this.sourceDetails(r)});
  }
  initGl(){if(this.glTried)return;this.glTried=true;
   try{this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});this.renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));this.layer.append(this.renderer.domElement);

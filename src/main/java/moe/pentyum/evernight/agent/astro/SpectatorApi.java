@@ -58,15 +58,33 @@ class SpectatorApi {
     }
     @GetMapping("/api/watch/earth")
     Object earth(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+        return browse(null,"earth",t,lat,lon);
+    }
+    @GetMapping("/api/watch/sky")
+    @Transactional(readOnly=true)
+    public Map<String,Object> browse(@RequestParam(required=false) UUID gameId,@RequestParam String body,
+            @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
+        var world=earth.world();
+        if(gameId!=null){
+            var owners=db.queryForList("""
+                    SELECT g.owner_hash FROM observatory_game g WHERE g.id=? AND g.closed_at IS NULL
+                    AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished))
+                    """,byte[].class,gameId.toString());
+            if(owners.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"该对局已结束或未公开");
+            world=worlds.store.runWorld(owners.get(0)).world();
+        }
+        if(world.bodies().stream().noneMatch(b->b.key().equals(body)))throw WorldFactory.bad("请选择该恒星系中的天体");
+        var siteWorld=new World(world.salt(),world.hostKey(),world.title(),body,world.solar(),world.backgroundExclusions(),world.bodies());
+        var game=new WorldStore.Game(siteWorld,earth.rule());
         double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
-        var site=earth.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
-        return snapshot(earth,time,site.lat(),site.lon(),stars(earth,time,site.lat(),site.lon()));
+        var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
+        return snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
     }
     private RunJournal.Truth[] stars(WorldStore.Game game,double t,double lat,double lon){
         var ids=new HashMap<String,String>();var w=game.world();
         return worlds.sky.at(w,t,lat,lon,0,0,180,Stars.LIMIT,ids).sources().stream().map(s->{
             String ref=ids.get(s.id());
-            return new RunJournal.Truth(s.az_deg(),s.alt_deg(),s.mag_g(),worlds.targets.get(w,ref).name(),ref,null);
+            return RunJournal.Truth.from(s,worlds.targets.get(w,ref).name(),ref,null);
         }).toArray(RunJournal.Truth[]::new);
     }
     private Map<String,Object> snapshot(WorldStore.Game game,double t,double lat,double lon,RunJournal.Truth[] stars){
