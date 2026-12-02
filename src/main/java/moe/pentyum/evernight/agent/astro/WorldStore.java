@@ -64,13 +64,51 @@ class WorldStore {
         return HexFormat.of().formatHex(digest(seed+"/"+id),0,10);
     }
     record Coordinates(double lat, double lon) {}
-    record StationRule(boolean allowStationMove, double lat, double lon, boolean timeForwardOnly) {
+    enum Movement { fixed, surface, coordinates }
+    record SurfaceMove(Double bearingDeg, Double distanceKm) {
+        Coordinates destination(Coordinates from,double radiusKm){
+            if(bearingDeg==null || distanceKm==null)
+                throw WorldFactory.bad("地表移动需要同时给出方位角 bearingDeg 和距离 distanceKm");
+            GalaxyApi.finite(bearingDeg,"移动方位角");
+            GalaxyApi.range(distanceKm,0,Double.MAX_VALUE,"移动距离（km）");
+            double arc=(distanceKm % (2*Math.PI*radiusKm))/radiusKm;
+            if(arc==0)return from;
+            double lat=Math.toRadians(from.lat()),lon=Math.toRadians(from.lon()%360);
+            double bearing=Math.toRadians(bearingDeg%360);
+            Vec up=Vec.polar(lon,lat),north=Vec.polar(lon,lat+Math.PI/2),east=new Vec(-Math.sin(lon),Math.cos(lon),0);
+            Vec along=north.mul(Math.cos(bearing)).add(east.mul(Math.sin(bearing)));
+            Vec next=up.mul(Math.cos(arc)).add(along.mul(Math.sin(arc)));
+            return new Coordinates(next.lat(),Math.IEEEremainder(next.lon(),360));
+        }
+    }
+    record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly){}
+    record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates) {
+        StationRule(boolean allow,double lat,double lon,boolean timeForwardOnly){
+            this(allow?Movement.coordinates:Movement.fixed,lat,lon,timeForwardOnly,true);
+        }
+        boolean allowStationMove(){return movementMode!=Movement.fixed;}
+        AgentRule forAgent(){
+            return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,timeForwardOnly);
+        }
+        Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,double radiusKm){
+            if(move!=null){
+                if(movementMode!=Movement.surface||latitude!=null||longitude!=null)
+                    throw WorldFactory.bad("仅按地表距离移动时可使用 move，且不能同时指定 lat 或 lon");
+                return move.destination(previous,radiusKm);
+            }
+            if(latitude==null&&longitude==null)return previous;
+            if(movementMode==Movement.surface || movementMode==Movement.fixed&&hidden)
+                throw WorldFactory.bad("本局移动规则不接受经纬度");
+            if(hidden&&(latitude==null||longitude==null))
+                throw WorldFactory.bad("指定新站点时须同时给出 lat 和 lon");
+            return resolve(latitude==null?previous.lat():latitude,longitude==null?previous.lon():longitude);
+        }
         Coordinates resolve(Double requestedLat, Double requestedLon) {
             double latitude = requestedLat == null ? lat : requestedLat;
             double longitude = requestedLon == null ? lon : requestedLon;
             GalaxyApi.range(latitude, -90, 90, "站点纬度");
             GalaxyApi.finite(longitude, "站点东经");
-            if (!allowStationMove) {
+            if (!allowStationMove()) {
                 if (Math.abs(latitude-lat)>1e-9 || Math.abs(Math.IEEEremainder(longitude-lon, 360))>1e-9)
                     throw WorldFactory.bad("本局站点已固定，请使用开局的经纬度。");
                 return new Coordinates(lat, lon);
@@ -79,14 +117,17 @@ class WorldStore {
         }
     }
     record Game(World world, StationRule rule) {}
-    StationRule newRule(Boolean allow, Boolean timeForwardOnly) {
+    StationRule newRule(WorldFactory.Options opts) {
+        var mode=opts!=null&&opts.movementMode()!=null?opts.movementMode():
+                opts!=null&&Boolean.FALSE.equals(opts.allowStationMove())?Movement.fixed:Movement.coordinates;
         double lat = Math.toDegrees(Math.asin(2*rng.nextDouble()-1));
         double lon = 360*rng.nextDouble()-180;
-        return new StationRule(!Boolean.FALSE.equals(allow), Math.round(lat*1000)/1000d, Math.round(lon*1000)/1000d,Boolean.TRUE.equals(timeForwardOnly));
+        return new StationRule(mode,Math.round(lat*1000)/1000d,Math.round(lon*1000)/1000d,
+                opts!=null&&Boolean.TRUE.equals(opts.timeForwardOnly()),opts==null||!Boolean.FALSE.equals(opts.revealStartCoordinates()));
     }
     record Opening(String gameId,String gamePassword,Keys keys,StationRule stationRule){}
     @Transactional
-    public Keys save(World w){return save(w,newRule(true,false));}
+    public Keys save(World w){return save(w,newRule(null));}
     @Transactional
     public Keys save(World w,StationRule rule){return persist(w,rule,false).keys();}
     @Transactional
@@ -122,7 +163,7 @@ class WorldStore {
         var room=room(id,false);requireOpen(room.owner());
         String key=token();
         jdbc.update("INSERT INTO observatory_world_invite(invite_hash,owner_hash) VALUES(?,?)",digest(key),room.owner());
-        return Map.of("agentKey",key,"stationRule",runWorld(room.owner()).rule());
+        return Map.of("agentKey",key,"stationRule",runWorld(room.owner()).rule().forAgent());
     }
     World owner(String key){return ownerGame(key).world();}
     Game ownerGame(String key){return read(key,true);}
@@ -137,7 +178,12 @@ class WorldStore {
     private Game decode(String settings){
         ObjectNode node=(ObjectNode)json.readTree(settings);
         var saved=node.get("stationRule");
-        if(saved instanceof ObjectNode rules && !rules.has("timeForwardOnly"))rules.put("timeForwardOnly",false);
+        if(saved instanceof ObjectNode rules){
+            if(!rules.has("timeForwardOnly"))rules.put("timeForwardOnly",false);
+            if(!rules.has("movementMode"))rules.put("movementMode",rules.path("allowStationMove").asBoolean(true)?"coordinates":"fixed");
+            if(!rules.has("revealStartCoordinates"))rules.put("revealStartCoordinates",true);
+            rules.remove("allowStationMove");
+        }
         StationRule rule=saved==null?new StationRule(true,0,0,false):json.treeToValue(saved,StationRule.class);
         node.remove("stationRule");
         return new Game(json.treeToValue(node,World.class),rule);

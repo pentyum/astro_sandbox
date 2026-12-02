@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#0b1016"><title>原星观测台</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
 <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
-<script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/app.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
+<script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/app.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="observatory" @keydown.escape.window="panel=''; picked=null">
 <header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div>
 <div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button @click="openPrompt()" :disabled="!keys" class="outline">⧉ <span>Agent 提示词</span></button><button class="primary" @click="panel='new'">＋ 新开一局</button></div></header>
@@ -13,16 +13,7 @@
 <div class="workgrid"><section class="instrument">
 <div class="viewport" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的天文视图">
 <canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
-<section class="target-hud" aria-label="选中天体">
-  <small x-text="selected?.target.kind || '选中天体'"></small>
-  <strong x-text="selected?.target.name || '正在定位…'"></strong>
-  <span class="object-alias" x-show="selected?.target.designation && selected.target.designation!==selected.target.name" x-text="selected?.target.designation"></span>
-  <div><span>银道</span><output x-text="axisPair('ℓ',selected?.direction.l_deg,'b',selected?.direction.b_deg)"></output></div>
-  <div><span>地平</span><output x-text="axisPair('Az',selected?.direction.az_deg,'Alt',selected?.direction.alt_deg)"></output></div>
-  <small x-text="selected?.direction.visibility"></small>
-  <small x-text="selected?.details"></small>
-  <small class="target-astrometry" x-text="selected?.astrometryText"></small>
-</section>
+<section data-target-hud></section>
 <div class="hud-right" x-show="mode!=='orbit'"><span x-text="hud"></span></div>
 <div class="view-tools"><button title="放大" aria-label="放大" @click="zoom(.77)">＋</button><button title="缩小" aria-label="缩小" @click="zoom(1.3)">−</button><button title="复位视角" aria-label="复位视角" @click="resetView()">⌖</button></div>
 <div class="view-caption"><b x-text="mode==='orbit'?focusName:mode==='sky'?(station?.name||'观测站'):'太阳邻域'"></b><span x-text="mode==='orbit'?'拖动旋转 · 滚轮缩放':'拖动平移 · 滚轮缩放 · 点击天体'"></span></div>
@@ -63,7 +54,8 @@
 <label>恒星系范围<select x-model="filters.area"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
 <label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
 <label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
-<label class="toggle">允许修改站点纬度<input type="checkbox" x-model="filters.allowStationMove"></label><p class="note">关闭后，整局固定使用开局的经纬度。</p>
+<label>观测站移动方式<select x-model="filters.movementMode"><option value="fixed">禁止移动</option><option value="surface">按地表距离移动</option><option value="coordinates">移动至任意经纬度</option></select></label>
+<label class="toggle">告知起始经纬度<input type="checkbox" x-model="filters.revealStartCoordinates"></label>
 <label class="toggle">观测时间不可倒退<input type="checkbox" x-model="filters.timeForwardOnly"></label>
 <p class="note">每局从数据库中已有的系统抽取。可观测范围为距太阳 10 pc，极限 G 星等为 6。</p><button class="primary wide" :disabled="submitting">随机开始</button></form></template>
 <template x-if="panel==='prompt'"><div><label x-show="keys?.gamePassword">本局结束密码<input type="password" readonly :value="keys?.gamePassword" @focus="$event.target.select()"></label><label>Agent 可访问的服务地址<input x-model="agentBase"></label><p class="note">同机 Agent 可直接使用本机地址。异机 Agent 需要可达的服务地址。</p><textarea readonly rows="10" :value="promptText()"></textarea><button class="primary wide" @click="copyPrompt()" x-text="copied?'已复制':'复制提示词'"></button></div></template>

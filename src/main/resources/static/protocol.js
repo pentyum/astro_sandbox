@@ -6,7 +6,14 @@ function agentServiceBase(config){
 }
 function observationPrompt(base,invitation,station){
  const url=base.replace(/\/+$/,'')+'/api/agent';
- const position=Number.isFinite(station?.lat)&&Number.isFinite(station?.lon)?('开局纬度 '+station.lat+'°，东经 '+station.lon+'°。'+(station.allowStationMove?'本局允许改变经纬度。':'本局锁定经纬度，建议省略 lat、lon。')):'未指定经纬度时沿用上次站点或开局位置。';
+ const mode=station?.movementMode||'coordinates';
+ const origin=station?.revealStartCoordinates!==false&&Number.isFinite(station?.lat)&&Number.isFinite(station?.lon)
+  ? '起始纬度 '+station.lat+'°，东经 '+station.lon+'°。':'起始经纬度未提供。';
+ const position=origin+({
+  fixed:'禁止移动。观测时省略 lat、lon 和 move。',
+  surface:'按地表距离移动。观测时可传 "move":{"bearingDeg":90,"distanceKm":100}，表示从上一站沿大圆向初始正东移动 100 km。方位角自正北向东递增，距离为非负公里数。省略 move 即留在原地。',
+  coordinates:'可以移动至任意经纬度。在观测中同时给出 lat 和 lon 即可指定新站点；省略两者则留在原地。'
+ })[mode];
  const timeRule=station?.timeForwardOnly?'本局观测时刻从 t=0 开始，可以保持或前进。省略 t 会沿用上次观测时刻；早于当前时刻的新观测会被拒绝。':'本局每次观测可以自由设置 t，包括早于上一次的时刻。';
  return [
  '请从未知天体的地表进行天文观测，用观测证据检验假设、预测天象。每个 Agent 开始游戏先独立登记，如实填写实际使用的 harness（运行框架及可用版本）和模型名（尽量使用完整模型标识），保存自己的 runKey。收到登记响应后，先在与用户的对话中直接发出 runKey 和 replayUrl，再开始观测。用户可凭 runKey 免登录查看 Agent 视角的进度与复盘；观众登录后可看真值。不要把密钥写入公开观测笔记。',

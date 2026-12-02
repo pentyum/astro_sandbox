@@ -56,6 +56,19 @@ class SpectatorApi {
         result.put("step",event==null?null:feed.visible(event));
         return result;
     }
+    record LiveObservation(int step,RunJournal.Capture observation){}
+    @GetMapping("/api/watch/runs/{id}/observation")
+    @Transactional(readOnly=true)
+    public LiveObservation liveObservation(@PathVariable UUID id,@RequestParam(defaultValue="0") int after){
+        String run=id.toString();
+        var steps=db.queryForList("""
+                SELECT COALESCE((SELECT MAX(s.step_no) FROM observatory_step s
+                    WHERE s.run_id=r.id AND s.kind='observation'),0)
+                FROM observatory_run r WHERE r.id=? AND NOT r.finished""",Integer.class,run);
+        if(steps.isEmpty())throw ended();
+        int step=steps.get(0);
+        return new LiveObservation(step,step>after&&step>0?journal.savedReply(run,step).observation():null);
+    }
     @GetMapping("/api/watch/earth")
     Object earth(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
         return browse(null,"earth",t,lat,lon);

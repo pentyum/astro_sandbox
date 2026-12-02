@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {OrbitControls} from '/vendor/three/OrbitControls.js';
 const rad=Math.PI/180,ta=Math.PI*2;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const degrees=value=>Number.isFinite(value)?value.toFixed(3)+'°':'缺测';
+const velocityText=rv=>Number.isFinite(rv)?(rv>0?'+':'')+rv.toFixed(3)+' km/s':'缺测';
 const v3=o=>new THREE.Vector3(o.x,o.y,o.z);
 const tint=c=>!Number.isFinite(c)?'#d5e1ec':c<.2?'#adccff':c<.8?'#d4e4f9':c<1.3?'#f5e6c7':c<2?'#ffd3a5':'#ffb493';
 export class Viewer {
@@ -9,7 +11,7 @@ export class Viewer {
   Object.assign(this,{stage,canvas,layer,labels,events,az:178,alt:16,fov:84,mode:'sky',grid:true,stars:[],focus:'bary',points:[],names:{},focusOrbZoom:1});
   this.ctx=canvas.getContext('2d');this.labelCtx=labels.getContext('2d');this.resize=new ResizeObserver(()=>this.draw());this.resize.observe(stage);
   const held=new Map();let moved=0,lastPinch=0;
-  stage.addEventListener('pointerdown',e=>{if(e.target.closest('button,.picked'))return;stage.focus({preventScroll:true});held.set(e.pointerId,[e.clientX,e.clientY]);moved=0;if(this.mode!=='orbit'||!this.renderer)stage.setPointerCapture(e.pointerId);});
+  stage.addEventListener('pointerdown',e=>{if(e.target.closest('button,.picked,.measurement-card'))return;stage.focus({preventScroll:true});held.set(e.pointerId,[e.clientX,e.clientY]);moved=0;if(this.mode!=='orbit'||!this.renderer)stage.setPointerCapture(e.pointerId);});
   stage.addEventListener('pointermove',e=>{let last=held.get(e.pointerId);if(!last)return;let dx=e.clientX-last[0],dy=e.clientY-last[1];held.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
    if(this.mode==='orbit'&&this.renderer)return;
    if(held.size===2){let [a,b]=[...held.values()],dist=Math.hypot(a[0]-b[0],a[1]-b[1]);if(lastPinch)this.zoom(lastPinch/dist);lastPinch=dist;return;}
@@ -17,7 +19,7 @@ export class Viewer {
   });
   const end=e=>{if(!held.has(e.pointerId))return;held.delete(e.pointerId);lastPinch=0;if(moved<5&&e.type==='pointerup')this.pick(e);};
   stage.addEventListener('pointerup',end);stage.addEventListener('pointercancel',end);
-  stage.addEventListener('wheel',e=>{if(this.mode==='orbit'&&this.renderer)return;e.preventDefault();this.zoom(Math.exp(clamp(e.deltaY,-150,150)*.0018));},{passive:false});
+  stage.addEventListener('wheel',e=>{if(e.target.closest('.measurement-card'))return;if(this.mode==='orbit'&&this.renderer)return;e.preventDefault();this.zoom(Math.exp(clamp(e.deltaY,-150,150)*.0018));},{passive:false});
   stage.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-'].includes(e.key))return;e.preventDefault();if(e.key==='+')return this.zoom(.8);if(e.key==='-')return this.zoom(1.25);this.az=(this.az+(e.key==='ArrowLeft'?-4:e.key==='ArrowRight'?4:0)+360)%360;this.alt=clamp(this.alt+(e.key==='ArrowUp'?3:e.key==='ArrowDown'?-3:0),-89,89);this.draw();});
  }
  set(mode,rows,world,scene,grid,focus){
@@ -96,37 +98,30 @@ export class Viewer {
   }
   g.putImageData(data,0,0);this.discs.set(b.key,img);return img;
  }
- sourceDetails(row){
-  if(!row)return '';
-  const bands=[['G',row.mag_g],['BP',row.mag_bp],['RP',row.mag_rp]]
-   .filter(([,value])=>Number.isFinite(value)).map(([band,value])=>band+' '+value.toFixed(3));
-  let text='视星等 '+(bands.join(' · ')||'无可用测量');
-  if(row.stellar!==false)text+='　光谱型 '+(row.spectral_type||'缺测');
-  if('radial_velocity_kms' in row){
-   const rv=row.radial_velocity_kms;
-   text+='　视向速度 '+(Number.isFinite(rv)?(rv>0?'+':'')+rv.toFixed(3)+' km/s':'缺测');
-  }
-  if(row.illuminated_fraction!=null)text+=' · 亮面 '+(100*row.illuminated_fraction).toFixed(1)+'%';
-  return text;
+ observationReadings(row){
+  if(!row)return [];
+  const bands=[['G',row.mag_g],['BP',row.mag_bp],['RP',row.mag_rp]].filter(([,v])=>Number.isFinite(v));
+  const rows=[['方位角',degrees(row.az_deg)],['地平高度角',degrees(row.alt_deg)],
+   ['视星等',bands.map(([band,v])=>band+' '+v.toFixed(3)).join(' · ')||'缺测'],
+   ['视向速度',velocityText(row.radial_velocity_kms)],['光谱型',row.spectral_type||'缺测']];
+  if(Number.isFinite(row.angular_diameter_arcsec))rows.push(['角直径',Number(row.angular_diameter_arcsec.toPrecision(4))+'″']);
+  if(Number.isFinite(row.illuminated_fraction))rows.push(['亮面比例',(100*row.illuminated_fraction).toFixed(1)+'%']);
+  return rows;
  }
- observationDetails(row){
-  if(!row)return '';
-  const coords='方位角 '+row.az_deg.toFixed(3)+'°　地平高度角 '+row.alt_deg.toFixed(3)+'°';
-  const diameter=Number.isFinite(row.angular_diameter_arcsec)?'　角直径 '+Number(row.angular_diameter_arcsec.toPrecision(4))+'″':'';
-  return coords+'\n'+this.sourceDetails(row)+diameter;
- }
- astrometryText(a,velocityLabel='视向速度'){
-  if(!a)return '';
+ galacticReadings(l,b){return [['银经',degrees(l)],['银纬',degrees(b)]];}
+ astrometryReadings(a,velocityLabel=null){
+  if(!a)return [];
   const fmt=(n,unit,sign=false)=>Number.isFinite(n)
    ? (sign&&n>0?'+':'')+n.toLocaleString('zh-CN',{maximumSignificantDigits:5})+unit:'缺测';
   const pc=a.distance_pc,au=pc*206264.806247;
   const distance=pc==null?'缺测':pc>=.01?fmt(pc,' pc'):au>=.01?fmt(au,' AU'):fmt(au*149597870.7,' km');
   const local=pc!=null&&pc<.01,scale=local?1/(365.25*24*1000):1;
-  const pm=n=>n==null?'缺测':fmt(n*scale,'',true);
-  const kind=a.absolute_kind==='H'?'H（满相）':'M（10 pc）';
-  return '距离 '+distance+(velocityLabel?'　'+velocityLabel+' '+fmt(a.radial_velocity_kms,' km/s',true):'')
-   +'\n自行 (μℓ*, μb)　'+pm(a.pm_l_cosb_masyr)+'，'+pm(a.pm_b_masyr)+(local?' ″/h':' mas/yr')
-   +'\n绝对星等（G · AB） '+kind+' '+fmt(a.absolute_g_ab,'');
+  const pm=n=>n==null?'缺测':fmt(n*scale,local?' ″/h':' mas/yr',true);
+  const kind=a.absolute_kind==='H'?'满相':'10 pc';
+  const rows=[['距离',distance],['银经方向自行',pm(a.pm_l_cosb_masyr)],['银纬方向自行',pm(a.pm_b_masyr)],
+   ['绝对星等',fmt(a.absolute_g_ab,'')+'（G · AB，'+kind+'）']];
+  if(velocityLabel)rows.push([velocityLabel,velocityText(a.radial_velocity_kms)]);
+  return rows;
  }
  pick(e){if(!this.points.length)return;const rect=this.stage.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;let best,score=Infinity;
   for(const p of this.points){let dist=Math.hypot(x-p.x,y-p.y);if(dist<Math.max(11,p.size||0)&&dist<score){best=p;score=dist;}}

@@ -13,9 +13,26 @@ import static org.junit.jupiter.api.Assertions.*;
 @Transactional
 class GameLifecycleTest {
     @Autowired WorldStore store;@Autowired Population population;@Autowired RunJournal journal;@Autowired GameLobbyApi lobby;
+    @Autowired tools.jackson.databind.json.JsonMapper json;
+    @Test void gameCreationInviteAndEarlyCloseRespectHiddenSurfaceStart(){
+        var options=json.readValue("""
+            {"area":"solar","target":"moon","movementMode":"surface","revealStartCoordinates":false}
+            """,WorldFactory.Options.class);
+        var opened=(java.util.Map<?,?>)lobby.open(options,new org.springframework.mock.web.MockHttpServletRequest(),
+                new org.springframework.mock.web.MockHttpServletResponse());
+        String id=(String)opened.get("gameId");
+        var rule=(WorldStore.AgentRule)opened.get("stationRule");
+        assertEquals(WorldStore.Movement.surface,rule.movementMode());
+        assertNull(rule.lat());assertNull(rule.lon());
+        assertEquals(rule,store.invite(id).get("stationRule"));
+        var agent=journal.register("Bearer "+opened.get("agentKey"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
+        journal.closeGame(id,(String)opened.get("gamePassword"),"127.0.0.1");
+        var end=journal.agentTimeline((String)agent.get("runId"),0).steps().getFirst();
+        assertEquals("game_end",end.type());assertNull(end.lat());assertNull(end.lon());
+    }
     @Test void endingOneGameSealsItsInvitesAndActiveRunsOnly(){
         var options=new WorldFactory.Options("solar","moon",true,null,null,null,null,false,true);
-        var rule=store.newRule(false,true);
+        var rule=store.newRule(options);
         var first=store.open(population.draw(options),rule);var second=store.open(population.draw(options),rule);
         var reg=new RunJournal.Registration("同名","HTTP","test");String invite="Bearer "+first.keys().agentKey();
         var a=journal.register(invite,"127.0.0.1",reg);

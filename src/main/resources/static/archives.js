@@ -27,7 +27,7 @@ document.addEventListener('alpine:init',()=>{
   });
  }
  Alpine.data('journalBrowser',()=>({
-  personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',error:'',playing:false,video:{status:'none'},
+  personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
   async init(){
    try{const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>this.pick(p)});
@@ -47,8 +47,8 @@ document.addEventListener('alpine:init',()=>{
   kind(k){return kinds[k]||k;},
   async pick(p){
    if(this.playing)this.stop();
-   const id=this.selectedId,step=viewer.queryCone?.step,version=ticket,caption=p.name+'\n'+viewer.observationDetails(p.row);
-   viewer.selectedId=p.id;this.caption=caption;viewer.draw();
+   const id=this.selectedId,step=viewer.queryCone?.step,version=ticket;
+   viewer.selectedId=p.id;this.hudName=p.name;this.hudReadings=viewer.observationReadings(p.row);this.hudExtras=[];viewer.draw();
    if(this.blind||!step)return;
    try{
     const a=await request('/'+id+'/frames/'+step+'?'+new URLSearchParams({ref:p.id}));
@@ -56,7 +56,7 @@ document.addEventListener('alpine:init',()=>{
      let velocityLabel=null;
      if(!('radial_velocity_kms' in p.row))velocityLabel='视向速度';
      else if(p.row.radial_velocity_kms==null&&Number.isFinite(a.radial_velocity_kms))velocityLabel='模型视向速度';
-     this.caption=caption+'\n'+viewer.astrometryText(a,velocityLabel);
+     this.hudExtras=viewer.astrometryReadings(a,velocityLabel);
     }
    }catch(e){if(this.selectedId===id&&version===ticket)this.error=e.message;}
   },
@@ -69,7 +69,7 @@ document.addEventListener('alpine:init',()=>{
   async reload(){if(!personal)await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
-   this.stop();const v=ticket,version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.index=-1;
+   this.stop();const v=ticket,version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.hudName='';this.index=-1;
    if(this.$refs.movie){this.$refs.movie.removeAttribute('src');this.$refs.movie.load();}
    try{const a=await request('/'+encodeURIComponent(id),{},this.base);if(v!==ticket)return;
     this.data=a;if(!personal)history.replaceState(null,'','/archives?'+new URLSearchParams({run:id}));await this.$nextTick();
@@ -98,11 +98,9 @@ document.addEventListener('alpine:init',()=>{
      ?request('/'+id+'/steps/'+step+'/response',{},this.base).then(r=>r.observation.sources.map(s=>({
        ...s,id:step+'-'+s.number,display_name:'#'+s.number
       })))
-     :Promise.all([request('/'+id+'/frames/'+step),request('/'+id+'/steps/'+step+'/response')]).then(([stars,reply])=>{
-       const measured=new Map(reply.observation.sources.map(s=>[s.number,s]));
-       return stars.map(s=>({id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,
-        number:s.number,...s.details,...measured.get(s.number)}));
-      });
+     :request('/'+id+'/frames/'+step).then(stars=>stars.map(s=>({
+       id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number,...s.details
+      })));
     cache.set(step,pending.catch(e=>{cache.delete(step);throw e;}));
    }
    const rows=await cache.get(step);if(ticket!==version)return null;
@@ -115,14 +113,14 @@ document.addEventListener('alpine:init',()=>{
    const target=this.blind?rows.find(s=>s.number===ref.number):rows.find(s=>s.id===ref.ref);
    if(!target)return;
    viewer.queryCone=this.data.steps.find(s=>s.step===ref.step);viewer.selectedId=target.id;
-   this.caption=this.refLabel(ref)+'\n'+viewer.observationDetails(target);
+   this.hudName=this.refLabel(ref);this.hudReadings=viewer.observationReadings(target);this.hudExtras=[];
    await slew(viewer,target.az_deg,target.alt_deg,Math.min(48,viewer.fov),version);
   },
   async focusRef(ref){this.stop();try{await this.reference(ref,ticket);}catch(e){this.error=e.message;}},
   async jump(i){this.stop();await this.show(i);},
   async show(i){
    if(!this.data || i<0 || i>=this.data.steps.length)return;
-   const v=++ticket,event=this.data.steps[i];this.index=i;this.current=event;this.error='';
+   const v=++ticket,event=this.data.steps[i];this.index=i;this.current=event;this.hudName='';this.error='';
    try{
     for(const ref of event.references){
      await this.reference(ref,v);if(v!==ticket)return;
@@ -133,7 +131,7 @@ document.addEventListener('alpine:init',()=>{
      const scene=this.data.steps.slice(0,i+1).reverse().find(s=>s.type==='observation');
      if(scene){
       if(!await this.frame(scene.step,v))return;
-      viewer.selectedId=null;viewer.queryCone=scene;
+      viewer.selectedId=null;viewer.queryCone=scene;this.hudName='';
       this.caption='第 '+scene.step+' 步观测天区　'+scene.count+' 个源';
       await slew(viewer,scene.az,scene.alt,Math.max(8,Math.min(130,scene.radius*2.6)),v);
      }else{viewer.selectedId=null;viewer.queryCone=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}
@@ -145,7 +143,7 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(ticket===v){this.error=e.message;this.stop();}}
   },
   togglePlay(){if(this.playing){this.stop();return;}this.playing=true;this.show(this.index+1>=this.data.steps.length?0:this.index);},
-  described(){const e=this.current;return e?[['假设或目的',e.thought],['选择理由',e.reason],[this.kind(e.type)==='观测'?'观测备注':this.kind(e.type),e.text]].filter(x=>x[1]):[];},
+  described(){const e=this.current;return e?[['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['假设或目的',e.thought],['选择理由',e.reason],[this.kind(e.type)==='观测'?'观测备注':this.kind(e.type),e.text]].filter(x=>x[1]):[];},
   async manageWorld(){
    try{
     const r=await fetch('/api/admin/archives/'+this.selectedId+'/world',{method:'POST'});

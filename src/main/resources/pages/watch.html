@@ -1,5 +1,5 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>观众直播 · 原星观测台</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"><script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/sky-clock.js"></script><script defer src="/watch.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
-<body x-data="skyWatch"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div><nav class="watch-actions"><a class="view-link" href="/replay">我的复盘</a><a class="view-link" x-show="adminLogin" x-cloak href="/login">管理员登录</a><button class="primary" @click="dialog='new';error=''">随机开一局</button><form method="post" action="/spectator/logout"><button>退出登录</button></form></nav></header>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>观众直播 · 原星观测台</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"><script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/sky-clock.js"></script><script defer src="/watch.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
+<body x-data="skyWatch"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div><nav class="watch-actions"><button type="button" @click="switchToObserver()" :disabled="initializing || !profile || moving">切换到观测者视角</button><a class="view-link" href="/replay">我的复盘</a><a class="view-link" x-show="adminLogin" x-cloak href="/login">管理员登录</a><button class="primary" @click="dialog='new';error=''">随机开一局</button><form method="post" action="/spectator/logout"><button>退出登录</button></form></nav></header>
 <main>
 <section class="lobby-bar" aria-label="对局选择">
 <label>当前对局<select x-show="games.length" :value="gameId" @change="switchGame($event.target.value)" aria-label="切换对局"><template x-for="g in games" :key="g.id"><option :value="g.id" :selected="gameId===g.id" x-text="gameLabel(g)"></option></template></select><span class="note" x-show="!games.length">暂无开放对局</span></label>
@@ -10,10 +10,9 @@
 <div class="page-title watch-title"><div><p class="eyebrow">观众 · 上帝视角</p><h1 x-text="run?'实时观测':(station||'地球')+'星空'">地球星空</h1></div><div class="watch-search finder" x-show="mode==='sky'" @keydown.escape="q=''" @click.outside="q=''">
 <label for="watch-search">查找当前可见天体</label><input id="watch-search" type="search" x-model="q" autocomplete="off" @keydown.enter.prevent="if(matches().length) pick(matches()[0].id,true)">
 <div class="matches" x-show="q.trim()" x-cloak><template x-for="o in matches()" :key="o.id"><button @click="pick(o.id,true)" x-text="o.display_name"></button></template><p x-show="!matches().length">没有匹配的可见天体</p></div>
-</div><div class="tabs"><button @click="mode='sky';draw()" :class="{active:mode==='sky'}">地面天球</button><button @click="mode='orbit';draw()" :class="{active:mode==='orbit'}">恒星系全览</button></div></div>
-<div class="watch-layout">
-<aside class="watch-panel" aria-label="本局 Agent 直播">
-<section class="sidecard roster" aria-labelledby="roster-heading">
+</div><div class="tabs"><button :disabled="initializing" @click="mode='sky';draw()" :class="{active:mode==='sky'}">地面天球</button><button :disabled="initializing" @click="mode='orbit';draw()" :class="{active:mode==='orbit'}">恒星系全览</button></div></div>
+<div data-sky-layout>
+<template data-slot="sidebar"><section class="sidecard roster" aria-labelledby="roster-heading">
 <div class="roster-heading"><h3 id="roster-heading">本局进行中的 Agent</h3><span x-text="runs.length+' 位'"></span></div>
 <ul class="roster-list" x-show="runs.length" x-cloak>
 <template x-for="r in runs" :key="r.id"><li><button type="button" class="roster-entry" :aria-pressed="run===r.id" @click="run!==r.id && select(r.id)">
@@ -28,36 +27,17 @@
 <span class="roster-id" x-text="'运行 '+r.id.slice(0,8)"></span>
 </button></li></template></ul>
 <p class="note" x-show="!runs.length">当前没有 Agent 正在观测。</p></section>
-<section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · t '+t+' s'"></p></section>
-</aside>
-<div class="watch-observation">
-<section class="instrument"><div class="viewport watch-sky" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的实时天球"><canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
-<section class="target-hud" aria-label="选中天体的信息" x-cloak x-show="mode==='sky' && pickName"><strong x-text="pickName"></strong><output x-text="coords"></output><small x-text="details"></small><small class="target-astrometry" x-show="astrometry" x-text="astrometry"></small></section><div class="hud-right" x-text="hud"></div><div class="view-tools"><button @click="zoom(.8)" aria-label="放大">＋</button><button @click="zoom(1.25)" aria-label="缩小">−</button></div></div>
-<div class="timebar"><span x-text="status" role="status"></span><span x-text="count+' 个可见源'"></span></div></section>
-<div class="watch-controls">
-<section class="sidecard browse-card" x-show="!run"><h3 x-text="(station||'地球')+'自由浏览'"></h3>
-<form x-ref="browseForm" @submit.prevent="applyTime()">
-<div class="twocol"><label>纬度 / °<input type="number" min="-90" max="90" step="any" required x-model.number="lat"></label><label>东经 / °<input type="number" step="any" required x-model.number="lon"></label></div>
-<label class="toggle">同步系统时间<input type="checkbox" :checked="syncTime" :disabled="moving || !profile" @change="setClockSync($event.target.checked)"></label>
-<label>观测日期和时间（北京时间 UTC+8）<input type="datetime-local" step="1" required x-model="date" :disabled="syncTime"></label>
-<div class="browse-steps"><button type="button" aria-label="回退一个步长" :disabled="syncTime" @click="applyTime(-stepSeconds)">回退</button><select aria-label="时间步长" :disabled="syncTime" x-model.number="stepSeconds"><option value="60">1 分钟</option><option value="3600">1 小时</option><option value="86400">1 天</option><option value="604800">1 周</option></select><button type="button" aria-label="前进一个步长" :disabled="syncTime" @click="applyTime(stepSeconds)">前进</button></div>
-<div class="watch-actions"><button class="primary">应用时间和地点</button><button type="button" @click="hangzhou()">杭州此刻</button></div></form></section>
-<section class="sidecard" x-show="mode==='orbit'"><label>跟随天体<select x-model="focus" @change="draw()"><option value="bary">整个恒星系</option><template x-for="b in bodies" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
-<button type="button" @click="moveToFocus()" :disabled="focus==='bary'||moving" x-text="moving?'正在移动…':'移动到该天体'"></button></section>
-
-</div></div>
-<section class="sidecard watch-dossier" aria-labelledby="watch-dossier-heading">
-<h2 id="watch-dossier-heading">当前天体信息</h2>
-<p class="note" x-show="!profile">正在读取落点资料…</p>
-<template x-if="profile"><div>
-<header class="station-identity"><strong x-text="profile.name"></strong><span x-text="profile.system+' · '+profile.kind"></span></header>
-<div class="metrics"><template x-for="reading in profile?.readings || []" :key="reading[0]"><div><span x-text="reading[0]"></span><b><span x-text="reading[1]"></span> <small x-text="reading[2]"></small></b></div></template></div>
+<section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · t '+t+' s'"></p></section></template>
+<template data-slot="station-tools"><section class="orbit-follow" x-show="mode==='orbit'"><label>跟随天体<select x-model="focus" @change="draw()"><option value="bary">整个恒星系</option><template x-for="b in bodies" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
+<button type="button" @click="moveToFocus()" :disabled="focus==='bary'||moving" x-text="moving?'正在移动…':'移动到该天体'"></button></section></template>
+<template data-slot="station-kind"><span x-text="profile ? profile.system+' · '+profile.kind : ''"></span></template>
+<template data-slot="station-details"><template x-if="profile"><div><div class="metrics"><template x-for="reading in profile?.readings || []" :key="reading[0]"><div><span x-text="reading[0]"></span><b><span x-text="reading[1]"></span> <small x-text="reading[2]"></small></b></div></template></div>
 <p class="note" x-show="profile.temperatureNote" x-text="profile.temperatureNote"></p>
 <div class="fact-grid"><template x-for="group in profile.groups" :key="group.title"><details x-init="$el.open = group.title === '物理性质'">
 <summary x-text="group.title"></summary><dl><template x-for="item in group.rows" :key="item[0]"><div><dt x-text="item[0]"></dt><dd x-text="item[1]"></dd></div></template></dl>
 <p class="note" x-show="group.title==='自转与历法'" x-text="profile.calendarNote"></p>
 </details></template></div>
-</div></template></section>
+</div></template></template>
 </div>
 <p class="dialog-error" role="alert" x-text="error"></p></main>
 <div class="backdrop" x-cloak x-show="dialog" @click.self="!busy && (dialog='')" @keydown.escape.window="!busy && (dialog='')">
@@ -66,7 +46,8 @@
 <label>恒星系范围<select x-model="filters.area"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
 <label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
 <label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
-<label class="toggle">允许修改站点纬度<input type="checkbox" x-model="filters.allowStationMove"></label><p class="note" x-show="!filters.allowStationMove">本局将固定观测站的经纬度。</p>
+<label>观测站移动方式<select x-model="filters.movementMode"><option value="fixed">禁止移动</option><option value="surface">按地表距离移动</option><option value="coordinates">移动至任意经纬度</option></select></label>
+<label class="toggle">告知起始经纬度<input type="checkbox" x-model="filters.revealStartCoordinates"></label>
 <label class="toggle">观测时间不可倒退<input type="checkbox" x-model="filters.timeForwardOnly"></label>
 <button class="primary wide" :disabled="busy">开始对局</button></form>
 <form x-show="dialog==='end'" @submit.prevent="endGame()">

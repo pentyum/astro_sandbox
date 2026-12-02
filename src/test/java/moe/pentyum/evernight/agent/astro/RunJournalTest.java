@@ -107,6 +107,71 @@ class RunJournalTest {
         journal.submit(free,STEP_IP,null,observation("基准",4d,null));
         assertEquals(-2d,journal.submit(free,STEP_IP,null,observation("历史时刻",-2d,null)).observation().t_seconds());
     }
+    @Test void movementAndDisclosurePersistPerAgentAndPerStep(){
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var moon=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"moon",true,solar.backgroundExclusions(),solar.bodies());
+        var reg=new RunJournal.Registration("巡天","test","test");
+        var move=new WorldStore.SurfaceMove(90d,Math.PI*moon.station().radiusKm()/2);
+        var travel=new RunJournal.Action("observation","测视差","沿赤道向东",null,null,null,null,null,null,1d,2d,null,move);
+        var teleport=new RunJournal.Action("observation","测地平","另选站点",null,null,-30d,61d,null,null,1d,2d,null);
+        for(var mode:WorldStore.Movement.values()){
+            for(boolean reveal:List.of(true,false)){
+                var rule=new WorldStore.StationRule(mode,0,145,false,reveal);
+                var keys=worlds.save(moon,rule);
+                String invite="Bearer "+keys.agentKey();
+                var registered=journal.register(invite,REG_IP,reg);
+                String token="Bearer "+registered.get("runKey"),id=(String)registered.get("runId");
+                assertEquals(rule.forAgent(),registered.get("stationRule"));
+                assertEquals(reveal?145d:null,rule.forAgent().lon());
+                assertEquals(rule.forAgent(),journal.status(token).get("stationRule"));
+                var original=journal.submit(token,STEP_IP,null,observation("原地",null,null)).observation();
+                assertEquals(reveal?145d:null,original.station_lon_deg());
+                if(mode==WorldStore.Movement.surface){
+                    assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,null,teleport));
+                    var reply=journal.submit(token,STEP_IP,"move-east",travel);
+                    assertEquals(reply,journal.submit(token,STEP_IP,"move-east",travel));
+                    journal.submit(token,STEP_IP,null,statement("note","记下基线"));
+                    var next=journal.submit(token,STEP_IP,null,travel).observation();
+                    var steps=(List<?>)journal.archive(id).get("steps");
+                    assertEquals(-125d,((RunJournal.Event)steps.get(1)).lon(),1e-9);
+                    assertEquals(-35d,((RunJournal.Event)steps.get(3)).lon(),1e-9);
+                    assertEquals(next,journal.savedReply(id,4).observation());
+                    if(reveal)assertEquals(-35d,next.station_lon_deg(),1e-9);
+                    else assertNull(next.station_lon_deg());
+                    assertEquals(move,journal.agentTimeline(id,0).steps().get(1).move());
+                }else{
+                    assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,null,travel));
+                    if(mode==WorldStore.Movement.coordinates){
+                        if(!reveal)assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,null,observation("只改东经",null,7d)));
+                        assertEquals(61d,journal.submit(token,STEP_IP,null,teleport).observation().station_lon_deg());
+                        assertEquals(61d,journal.submit(token,STEP_IP,null,observation("留在原地",null,null)).observation().station_lon_deg());
+                    }else assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,null,teleport));
+                }
+                if(!reveal){
+                    assertNull(journal.agentTimeline(id,0).steps().get(0).lon());
+                    if(mode!=WorldStore.Movement.coordinates){
+                        journal.submit(token,STEP_IP,null,statement("final","结束"));
+                        assertTrue(journal.agentTimeline(id,0).steps().stream().allMatch(e->e.lat()==null&&e.lon()==null));
+                        assertNull(journal.latest(token).station_lat_deg());
+                    }
+                }
+                String second="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
+                var baseline=journal.submit(second,STEP_IP,null,observation("独立起点",null,null)).observation();
+                assertEquals(original.station_lon_deg(),baseline.station_lon_deg());
+            }
+        }
+    }
+
+    @Test void surfaceNavigationCrossesPolesAndValidatesBothInputs(){
+        var from=new WorldStore.Coordinates(80,13);
+        var dest=new WorldStore.SurfaceMove(0d,Math.toRadians(20)*1000).destination(from,1000);
+        assertEquals(80,dest.lat(),1e-9);assertEquals(-167,dest.lon(),1e-9);
+        assertEquals(from,new WorldStore.SurfaceMove(123d,0d).destination(from,1000));
+        for(var bad:List.of(new WorldStore.SurfaceMove(null,1d),new WorldStore.SurfaceMove(0d,null),
+                new WorldStore.SurfaceMove(0d,-1d),new WorldStore.SurfaceMove(Double.NaN,1d)))
+            assertThrows(ResponseStatusException.class,()->bad.destination(from,1000));
+    }
+
     @Test void capturesAreNumberedAndImmutableAndReferencesArePrivate() {
         String invite=invitation();
         var reg=new RunJournal.Registration("巡天","test harness","test model");

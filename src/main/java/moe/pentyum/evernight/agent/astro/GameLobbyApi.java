@@ -27,9 +27,6 @@ final class GameLobbyApi {
                 .secure(req.isSecure()||publicHttps).maxAge(age).build();
         res.addHeader("Set-Cookie",c.toString());
     }
-    private WorldStore.StationRule rule(WorldFactory.Options opts){
-        return store.newRule(opts==null?null:opts.allowStationMove(),opts==null?null:opts.timeForwardOnly());
-    }
     @GetMapping(BASE) Object games(){
         return db.queryForList("""
             SELECT g.id,w.settings->>'$.title' AS systemName,
@@ -46,15 +43,15 @@ final class GameLobbyApi {
     @PostMapping("/api/worlds")
     Object adminOpen(@RequestBody(required=false) WorldFactory.Options opts,@RequestParam(defaultValue="false") boolean preview,
                      HttpServletRequest req,HttpServletResponse res){
-        if(preview)return store.save(population.draw(opts),rule(opts));
+        if(preview)return store.save(population.draw(opts),store.newRule(opts));
         return open(opts,req,res,true);
     }
     private Object open(WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res,boolean admin){
-        var game=store.open(population.draw(opts),rule(opts));
+        var game=store.open(population.draw(opts),store.newRule(opts));
         remember(req,res,game.gameId(),game.gamePassword(),Duration.ofDays(180));
         var result=new LinkedHashMap<String,Object>();
         result.put("gameId",game.gameId());result.put("gamePassword",game.gamePassword());
-        result.put("agentKey",game.keys().agentKey());result.put("stationRule",game.stationRule());
+        result.put("agentKey",game.keys().agentKey());result.put("stationRule",game.stationRule().forAgent());
         if(admin)result.put("ownerKey",game.keys().ownerKey());
         return result;
     }

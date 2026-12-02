@@ -9,3 +9,44 @@ const skyClock=(()=>{
   seconds:date=>(Date.parse(date+'+08:00')-epoch)/1000
  };
 })();
+
+// Free browsing applies a time immediately. In an Agent run it is a draft until
+// an observation with a thought and reason is submitted. Live clocks are read-only.
+function skySiteControls(){
+ let timer,lastRefresh;
+ return {
+  date:'',stepSeconds:3600,syncTime:false,
+  stopClock(){clearInterval(timer);this.syncTime=false;},
+  dateSeconds(){
+   if(this.syncTime)return skyClock.now();
+   return this.date===skyClock.calendar(this.t)?this.t:skyClock.seconds(this.date);
+  },
+  setClockSync(enabled){
+   if(this.clockMode!=='browse'||!this.clockReady)return;
+   this.stopClock();this.syncTime=enabled;
+   const time=skyClock.now();this.date=skyClock.calendar(time);lastRefresh=time;
+   this.refreshSkyTime(time,true);
+   if(enabled)timer=setInterval(()=>{
+    if(document.hidden||this.clockMode!=='browse')return;
+    const t=skyClock.now();this.date=skyClock.calendar(t);
+    if(!this.clockPending()&&Math.abs(t-lastRefresh)>=5){lastRefresh=t;this.refreshSkyTime(t,true);}
+   },1000);
+  },
+  applyTime(offset=0){
+   if(this.clockMode==='live'||(this.syncTime&&offset)||!this.$refs.browseForm.reportValidity())return;
+   const t=this.dateSeconds()+offset;
+   if(!Number.isFinite(t)){this.error='请输入有效的观测日期和时间';return;}
+   if(this.clockMode==='agent'&&this.timeForwardOnly&&t<this.lastTime){
+    this.error='观测时间须大于或等于 '+this.lastTime+' 秒。';return;
+   }
+   this.date=skyClock.calendar(t);
+   if(this.clockMode==='agent'){this.t=t;this.error='';return;}
+   return this.refreshSkyTime(t,false);
+  },
+  hangzhou(){
+   if(this.clockMode!=='browse')return;
+   const t=skyClock.now();this.date=skyClock.calendar(t);this.lat=30.2741;this.lon=120.1551;
+   return this.refreshSkyTime(t,false,true);
+  }
+ };
+}

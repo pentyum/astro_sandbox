@@ -9,7 +9,7 @@ document.addEventListener('alpine:init',()=>{
   mode:'sky',panel:'',keys:null,world:null,scene:null,station:null,profile:null,focus:'bary',focusName:'整个恒星系',
   t:0,lat:28,lon:0,step:3600,grid:true,playing:false,position:{x:0,y:0,z:0},picked:null,hud:'',visibleCount:0,
   busy:false,ready:false,submitting:false,status:'正在连接观测服务',error:'',dialogError:'',copied:false,agentBase:location.origin,
-  fixedSite:false,query:'',matches:[],searchHint:'',selected:null,selectedRef:'',filters:{area:'any',target:'any',realOnly:false,allowStationMove:true,timeForwardOnly:false},rules:null,popVersion:0,systems:0,regenConfirm:false,editKey:'',stationChoice:'',edit:{},
+  fixedSite:false,query:'',matches:[],searchHint:'',selected:null,selectedRef:'',filters:{area:'any',target:'any',realOnly:false,movementMode:"coordinates",revealStartCoordinates:true,timeForwardOnly:false},rules:null,popVersion:0,systems:0,regenConfirm:false,editKey:'',stationChoice:'',edit:{},
   ruleFields:[['minPlanets','行星数下限',1],['maxPlanets','行星数上限',1],['maxMoons','每颗最多卫星',1],['spacing','轨道间距倍数',.01],['eMax','偏心率上限',.01],['giantFraction','巨行星概率',.01],['binaryFraction','模拟双星概率',.01],['albedoMin','几何反照率下限',.01],['albedoMax','几何反照率上限',.01],['tiltMax','轴倾角上限 / °',1],['spinMinDays','自转最短 / 天',.01],['spinMaxDays','自转最长 / 天',.01]],
   editFields:[['aKm','半长轴 / km'],['e','偏心率'],['inc','轨道倾角 / °'],['node','升交点 / °'],['peri','近心点幅角 / °'],['mean','初始平近点角 / °'],['spinDays','有符号自转 / 天'],['tilt','轴倾角 / °'],['spinNode','自转轴节点 / °'],['phase','本初子午线相位 / °'],['precessionYears','轴进动 / 年（0 关闭）'],['albedo','几何反照率'],['bond','Bond 反照率'],['greenhouse','温室增温 / K'],['radiusKm','半径 / km'],['massEarth','质量 / 地球质量']],
   async init(){
@@ -39,7 +39,7 @@ document.addEventListener('alpine:init',()=>{
    try{const keys=await this.api(initial?'/worlds?preview=true':'/worlds',{method:'POST',owner:false,data:initial?{area:'any',target:'any'}:this.filters});this.keys=keys;this.t=0;this.ready=false;await this.loadWorld();this.panel='';}
    catch(e){if(initial)throw e;this.dialogError=e.message;}finally{this.submitting=false;}},
   async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;this.agentBase=agentServiceBase(rawWorld);this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
-   this.fixedSite=!rawWorld.stationRule.allowStationMove;
+   this.fixedSite=rawWorld.stationRule.movementMode==='fixed';
    if(this.fixedSite||!restore){this.lat=rawWorld.stationRule.lat;this.lon=rawWorld.stationRule.lon;}
    this.scene=null;this.profile=null;this.selectedRef='';this.selected=null;this.matches=[];this.query='';visibleRefs={};selectionStamp++;searchStamp++;
    this.focus='bary';this.focusName='整个恒星系';this.picked=null;this.error='';rawScene=null;rawRows=[];this.mode='sky';viewer.reset();viewer.aimInitial=true;await this.refresh();this.persist();},
@@ -93,10 +93,12 @@ document.addEventListener('alpine:init',()=>{
    if(this.mode==='galaxy')for(const axis of ['x','y','z'])params.set(axis,this.position[axis]);
    try{const info=await this.api('/world/target?'+params);if(stamp!==selectionStamp)return;
     const dir=info.direction;
-    const measurement=this.mode==='galaxy'?rawRows.find(r=>'star:'+r.id===ref):dir;
-    const stellar=ref.startsWith('star:')||rawWorld.bodies.find(b=>'body:'+b.key===ref)?.kind==='star';
-    this.selectedRef=ref;this.selected={...info,astrometryText:viewer.astrometryText(info.astrometry),details:viewer.sourceDetails({...measurement,stellar,
-     spectral_type:measurement?.spectral_type??dir.spectral_type})};
+    const measurement=this.mode==='galaxy'?rawRows.find(r=>'star:'+r.id===ref):
+     this.mode==='sky'?(rawRows.find(r=>r.id===dir.id)??dir):dir;
+    this.selectedRef=ref;this.selected={...info,
+     extras:[...viewer.galacticReadings(measurement?.l_deg??dir.l_deg,measurement?.b_deg??dir.b_deg),...viewer.astrometryReadings(info.astrometry)],
+     readings:viewer.observationReadings({...measurement,az_deg:dir.az_deg,alt_deg:dir.alt_deg,
+      radial_velocity_kms:info.astrometry?.radial_velocity_kms,spectral_type:measurement?.spectral_type??dir.spectral_type})};
     viewer.selectedId=this.mode==='galaxy'?ref.slice(5):dir.id;
     if(centre){
      if(this.mode==='orbit'){this.focus=ref.slice(5);this.changeFocus();}
@@ -106,7 +108,10 @@ document.addEventListener('alpine:init',()=>{
     viewer.draw();
    }catch(e){if(stamp===selectionStamp)this.error=e.message;}
   },
-  axisPair(a,x,b,y){return a+' '+(x==null?'—':x.toFixed(2)+'°')+'   '+b+' '+(y==null?'—':y.toFixed(2)+'°');},
+  get hudName(){return this.selected?.target.name||'';},
+  get hudNote(){const s=this.selected;if(!s)return '';return [s.target.designation!==s.target.name?s.target.designation:'',s.target.kind,s.direction.visibility].filter(Boolean).join(' · ');},
+  get hudReadings(){return this.selected?.readings||[];},
+  get hudExtras(){return this.selected?.extras||[];},
   async copyPrompt(){try{await navigator.clipboard.writeText(this.promptText());this.copied=true;}catch{const el=document.querySelector('textarea');el.focus();el.select();if(document.execCommand('copy'))this.copied=true;else this.dialogError='已选中提示词，请使用系统复制快捷键。';}}
  }));
 });

@@ -36,6 +36,9 @@ class SpectatorRosterTest {
             assertEquals(i+1,initial.stars().get(i).number());
             var truth=realStars[i];var row=points.get(i);
             assertEquals(truth.az(),row.az_deg());assertEquals(truth.alt(),row.alt_deg());
+            assertEquals(row.radial_velocity_kms(),truth.details().radial_velocity_kms());
+            assertEquals(row.angular_diameter_arcsec(),truth.details().angular_diameter_arcsec());
+            assertEquals(row.illuminated_fraction(),truth.details().illuminated_fraction());
             assertEquals(truth.mag(),row.mag_g());assertEquals(truth.details().mag_bp(),row.mag_bp());
             assertEquals(truth.details().mag_rp(),row.mag_rp());assertEquals(truth.details().spectral_type(),row.spectral_type());
         }
@@ -90,7 +93,11 @@ class SpectatorRosterTest {
         assertEquals("runner A",initial.get("harness"));assertEquals("openai/gpt-4o",initial.get("model"));
         assertEquals(30,((Number)initial.get("lat")).doubleValue());assertNull(initial.get("lastType"));
         var observation=new RunJournal.Action("observation","记录天区","更换经纬度",null,42d,-12.5,8.125,10d,45d,5d,2d,null);
-        journal.submit(token,"127.0.0.1",null,observation);
+        var run=UUID.fromString(id);
+        assertEquals(new SpectatorApi.LiveObservation(0,null),spectator.liveObservation(run,0));
+        var reply=journal.submit(token,"127.0.0.1",null,observation);
+        assertEquals(new SpectatorApi.LiveObservation(1,reply.observation()),spectator.liveObservation(run,0));
+        assertEquals(new SpectatorApi.LiveObservation(1,null),spectator.liveObservation(run,1));
         var changed=row(id);
         assertEquals("observation",changed.get("lastType"));assertEquals(1,((Number)changed.get("steps")).intValue());
         assertEquals(42,((Number)changed.get("t")).doubleValue());
@@ -99,6 +106,7 @@ class SpectatorRosterTest {
         assertEquals(initial.get("gameTag"),unchanged.get("gameTag"));assertNull(unchanged.get("lastType"));
         assertEquals(120,((Number)unchanged.get("lon")).doubleValue());
         journal.submit(token,"127.0.0.1",null,new RunJournal.Action("final",null,null,"已完成",null,null,null,null,null,null,null,null));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.liveObservation(run,0));
         assertTrue(lobby.active(owner).stream().noneMatch(r->id.equals(r.get("id"))));assertEquals(other,row(other).get("id"));
     }
 }
