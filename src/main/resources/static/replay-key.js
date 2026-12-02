@@ -1,3 +1,19 @@
+function closeReplay(){
+ const previous=document.referrer ? new URL(document.referrer) : null;
+ const nav=window.navigation;
+ const last=nav?.entries()[nav.currentEntry?.index-1]?.url;
+ if(previous?.origin===location.origin && last===previous.href && ['/watch','/observe','/spectator/login'].includes(previous.pathname)){
+  history.back();
+ }else if(previous?.origin===location.origin && ['/watch','/observe'].includes(previous.pathname)){
+  location.replace(previous.pathname);
+ }else{
+  location.replace('/');
+ }
+}
+document.getElementById('close-replay').addEventListener('click',closeReplay);
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&!event.isComposing){event.preventDefault();closeReplay();}
+});
 const form=document.getElementById('replay-form');
 form.addEventListener('submit',async event=>{
  event.preventDefault();
