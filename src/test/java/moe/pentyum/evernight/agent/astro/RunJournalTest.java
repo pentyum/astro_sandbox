@@ -35,11 +35,13 @@ class RunJournalTest {
         var registered=journal.register(invite,REG_IP,new RunJournal.Registration("同名","框架甲","模型甲"));
         var other=journal.register(invite,REG_IP,new RunJournal.Registration("同名","框架乙","模型乙"));
         assertNotEquals(registered.get("runId"),other.get("runId"));
-        assertNotEquals(registered.get("sessionKey"),other.get("sessionKey"));
-        assertEquals(registered.get("runId"),journal.redeem((String)registered.get("sessionKey")));
-        assertEquals(registered.get("sessionKey"),journal.status("Bearer "+registered.get("runKey")).get("sessionKey"));
-        assertThrows(ResponseStatusException.class,()->journal.redeem((String)registered.get("runKey")));
-        assertThrows(ResponseStatusException.class,()->journal.status("Bearer "+registered.get("sessionKey")));
+        String runKey=(String)registered.get("runKey");
+        assertNotEquals(runKey,other.get("runKey"));
+        assertEquals(registered.get("runId"),journal.redeem(runKey));
+        assertEquals(runKey,journal.status("Bearer "+runKey).get("runKey"));
+        assertFalse(registered.containsKey("sessionKey"));
+        assertThrows(ResponseStatusException.class,()->journal.redeem("replay_"+"A".repeat(43)));
+        assertThrows(ResponseStatusException.class,()->journal.redeem(invite));
         String id=(String)registered.get("runId");
         var result=(List<?>)journal.list("all","模型甲",0).get("items");
         assertTrue(result.stream().anyMatch(obj->id.equals(((Map<?,?>)obj).get("id"))));

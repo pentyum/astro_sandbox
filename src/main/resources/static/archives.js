@@ -6,7 +6,7 @@ document.addEventListener('alpine:init',()=>{
  const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论'};
  async function request(path,options={}){
   const r=await fetch('/api/archives'+path,{credentials:'same-origin',cache:'no-store',...options});
-  if(r.status===401){location.assign(personal?'/replay-key':'/login');throw Error('需要重新验证身份');}
+  if(r.status===401){location.replace(personal?'/spectator/login?next=replay':'/login');throw Error('需要重新验证身份');}
   const result=await r.json();
   if(!r.ok)throw Error(result.error||result.message||'读取存档失败');
   return result;
@@ -32,7 +32,9 @@ document.addEventListener('alpine:init',()=>{
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>{viewer.selectedId=p.id;this.caption=p.name;viewer.draw();}});
     let id;
     if(personal){
-     const r=await fetch('/api/replay/self',{cache:'no-store'});id=(await r.json()).runId;
+     const r=await fetch('/api/replay/self',{cache:'no-store'});
+     if(r.status===401){location.replace('/spectator/login?next=replay');return;}
+     id=(await r.json()).runId;
      if(!id){location.replace('/replay-key');return;}
     }else{
      await this.list();id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;

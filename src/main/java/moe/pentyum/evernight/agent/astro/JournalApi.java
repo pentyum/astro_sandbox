@@ -19,7 +19,7 @@ final class JournalApi {
         String host=req.getLocalAddr();if(host.contains(":")&&!host.startsWith("["))host="["+host+"]";
         String replayUrl=(publicBase.isEmpty()?req.getScheme()+"://"+host+":"+webPort:publicBase)+"/replay";
         var result=new LinkedHashMap<>(run);
-        result.put("replayUrl",replayUrl);result.put("userMessage","请立即转交给用户：本次运行的复盘地址是 "+replayUrl+" ，session key 是 "+run.get("sessionKey")+" 。");
+        result.put("replayUrl",replayUrl);result.put("userMessage","请立即转交给用户：请先用观众密码登录，再输入本次运行的 runKey。复盘地址是 "+replayUrl+" ，runKey 是 "+run.get("runKey")+" 。");
         return result;
     }
     @PostMapping("/api/agent/runs") Object register(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody RunJournal.Registration r,HttpServletRequest req){return handoff(journal.register(auth,req.getRemoteAddr(),r),req);}

@@ -2,7 +2,7 @@ document.addEventListener('alpine:init',()=>{
  let viewer,raw=[];
  const saved='astro-blind-key',savedRun='astro-blind-run';
  Alpine.data('blindObservatory',()=>({
-  key:'',runKey:'',sessionKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movable:true,newMovable:true,busy:false,rows:[],query:'',selected:null,
+  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',t:0,lat:0,lon:0,az:0,alt:0,radius:180,movable:true,newMovable:true,busy:false,rows:[],query:'',selected:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'加入已有对局，或随机开一局。',copied:false,manualCopy:false,shareText:'',
   async init(){
    try{const {Viewer}=await import('/viewer.js');viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,pick:p=>this.pick(raw.find(r=>r.id===p.id),false),focus:()=>{}});
@@ -11,7 +11,7 @@ document.addEventListener('alpine:init',()=>{
     const invite=fragment||sessionStorage.getItem(saved);if(!invite)return;
     const previous=JSON.parse(sessionStorage.getItem(savedRun)||'null');
     if(previous?.invite===invite){this.key=invite;this.runKey=previous.token;
-     const st=await this.call('/run');this.sessionKey=st.sessionKey;this.replayUrl=st.replayUrl;this.finished=st.status==='finished';this.agentName=st.name;this.harness=st.harness;this.model=st.model;this.applyRule(st.stationRule);
+     const st=await this.call('/run');this.replayUrl=st.replayUrl;this.finished=st.status==='finished';this.agentName=st.name;this.harness=st.harness;this.model=st.model;this.applyRule(st.stationRule);
      this.status='已恢复 '+st.name+' · '+st.steps+' 步'+(this.finished?' · 已结束':'');
      if(st.steps){try{this.show(await this.call('/catalog'));}catch(e){if(e.status!==422)throw e;}}
     }else{this.entry=invite;this.status='填写署名、运行框架和模型后加入该局，开始独立记录。';}
@@ -29,7 +29,7 @@ document.addEventListener('alpine:init',()=>{
   enterPlayer(){const invite=this.key||this.entry.trim();if(invite){sessionStorage.setItem(saved,invite);sessionStorage.setItem('astro-adopt-observation','1');}},
   identityReady(){return !!(this.agentName.trim() && this.harness.trim() && this.model.trim());},
   async start(invite){
-   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.key=invite;this.runKey=j.runKey;this.sessionKey=j.sessionKey;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.finished=false;this.entry='';this.query='';this.t=0;this.selected=null;this.rows=[];raw=[];this.pending=null;this.copied=false;this.manualCopy=false;
+   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.key=invite;this.runKey=j.runKey;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.finished=false;this.entry='';this.query='';this.t=0;this.selected=null;this.rows=[];raw=[];this.pending=null;this.copied=false;this.manualCopy=false;
    sessionStorage.setItem(saved,invite);sessionStorage.setItem(savedRun,JSON.stringify({invite,token:j.runKey}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status='已登记 '+j.name+'，填写假设与理由后开始观测。';
   },
   async join(){this.busy=true;this.error='';try{await this.start(this.entry.trim());}catch(e){this.error=e.message;}finally{this.busy=false;}},

@@ -25,7 +25,7 @@ final class LiveFeed {
     void committed(Update update){
         for(var c:clients)if(c.run.equals(update.run)&&!c.queue.offer(update))c.emitter.complete();
     }
-    SseEmitter subscribe(String id){
+    SseEmitter subscribe(String id,java.util.function.BooleanSupplier authorized){
         if(!capacity.tryAcquire())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"直播连接已满，请稍后重试");
         var emitter=new SseEmitter(300_000L);
         var c=new Subscription(id,new ArrayBlockingQueue<>(32),emitter);clients.add(c);
@@ -33,9 +33,10 @@ final class LiveFeed {
         emitter.onTimeout(close);emitter.onCompletion(close);emitter.onError(error->close.run());
         Thread.startVirtualThread(()->{
             try{
-                emitter.send(SseEmitter.event().name("connected").data("live"));
-                while(clients.contains(c)){
+                if(authorized.getAsBoolean())emitter.send(SseEmitter.event().name("connected").data("live"));
+                while(clients.contains(c)&&authorized.getAsBoolean()){
                     Update u=c.queue.poll(15,TimeUnit.SECONDS);
+                    if(!authorized.getAsBoolean())break;
                     if(u==null)emitter.send(SseEmitter.event().comment("live"));
                     else{
                         emitter.send(SseEmitter.event().name("step").data(visible(u.event)));

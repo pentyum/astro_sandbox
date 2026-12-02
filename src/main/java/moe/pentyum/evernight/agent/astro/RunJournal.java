@@ -63,10 +63,6 @@ final class RunJournal {
             }
         }
         db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_replay_access (
-            key_hash BINARY(32) PRIMARY KEY, run_id CHAR(36) CHARACTER SET ascii NOT NULL UNIQUE,
-            FOREIGN KEY(run_id) REFERENCES observatory_run(id) ON DELETE CASCADE) ENGINE=InnoDB""");
-        db.execute("""
             CREATE TABLE IF NOT EXISTS observatory_step (
             run_id CHAR(36) CHARACTER SET ascii NOT NULL, step_no INT NOT NULL, kind VARCHAR(16) NOT NULL,
             retry_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin, input_hash BINARY(32),
@@ -89,13 +85,11 @@ final class RunJournal {
         byte[] owner=store.inviteOwner(bearer(auth));var rule=store.runWorld(owner).rule();
         String id=UUID.randomUUID().toString();byte[] bytes=new byte[32];random.nextBytes(bytes);
         String key=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        String sessionKey=replayKey(key);
         tx.executeWithoutResult(ignored->{
             db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",id,harness,model,sourceIp);
-            db.update("INSERT INTO observatory_replay_access(key_hash,run_id) VALUES(?,?)",hash(sessionKey),id);
         });
-        return Map.of("runId",id,"runKey",key,"sessionKey",sessionKey,"name",name,"harness",harness,"model",model,"stationRule",rule);
+        return Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule);
     }
     private Entry entry(String auth,boolean lock){
         String key=bearer(auth);if(!key.matches("[A-Za-z0-9_-]{43}"))throw unauthorized();
@@ -105,21 +99,16 @@ final class RunJournal {
     }
     Map<String,Object> status(String auth){
         Entry e=entry(auth,false);
-        String sessionKey=replayKey(bearer(auth));
-        db.update("INSERT IGNORE INTO observatory_replay_access(key_hash,run_id) VALUES(?,?)",hash(sessionKey),e.id);
-        return Map.of("runId",e.id,"sessionKey",sessionKey,"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule());
+        return Map.of("runId",e.id,"runKey",bearer(auth),"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule());
     }
-    private static String replayKey(String runKey){
-        return "replay_"+Base64.getUrlEncoder().withoutPadding().encodeToString(hash("user-replay/v1/"+runKey));
-    }
-    String redeem(String key){
-        if(key==null||!key.matches("replay_[A-Za-z0-9_-]{43}"))throw invalidReplayKey();
-        var rows=db.queryForList("SELECT run_id FROM observatory_replay_access WHERE key_hash=?",String.class,hash(key));
-        if(rows.isEmpty())throw invalidReplayKey();
+    String redeem(String runKey){
+        if(runKey==null||!runKey.matches("[A-Za-z0-9_-]{43}"))throw invalidRunKey();
+        var rows=db.queryForList("SELECT id FROM observatory_run WHERE token_hash=?",String.class,hash(runKey));
+        if(rows.isEmpty())throw invalidRunKey();
         return rows.get(0);
     }
-    private static ResponseStatusException invalidReplayKey(){
-        return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"session key 无效");
+    private static ResponseStatusException invalidRunKey(){
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"runKey 无效");
     }
     Capture latest(String auth){
         Entry e=entry(auth,false);

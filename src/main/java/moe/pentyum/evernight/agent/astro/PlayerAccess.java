@@ -6,32 +6,39 @@ import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.*;
 import java.util.Base64;
+import java.util.Map;
 import jakarta.servlet.http.*;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 final class PlayerAccess {
     private static final String SESSION_FLAG="observatory.player";
-    private final byte[] passwordDigest;
+    private static final String SPECTATOR_FLAG="observatory.spectator";
+    private final byte[] passwordDigest,spectatorDigest;
 
     PlayerAccess(Environment env) throws IOException {
-        String override=env.getProperty("ASTRO_PLAYER_PASSWORD_FILE");
-        Path path=override==null?Path.of(System.getProperty("user.home"),".config","astro-observatory","player-password"):Path.of(override);
+        passwordDigest=loadPassword(env,"ASTRO_PLAYER_PASSWORD_FILE","player-password");
+        spectatorDigest=loadPassword(env,"ASTRO_SPECTATOR_PASSWORD_FILE","spectator-password");
+    }
+    private static byte[] loadPassword(Environment env,String property,String filename) throws IOException {
+        String override=env.getProperty(property);
+        Path path=override==null?Path.of(System.getProperty("user.home"),".config","astro-observatory",filename):Path.of(override);
         if(override==null&&!Files.exists(path)){
             Files.createDirectories(path.getParent(),PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
             byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);
-            Path temp=Files.createTempFile(path.getParent(),"player-",".tmp",PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            Path temp=Files.createTempFile(path.getParent(),filename+"-",".tmp",PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
             try {
                 Files.writeString(temp,Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)+"\n");
                 try { Files.createLink(path,temp); } catch(FileAlreadyExistsException concurrentStartup) { /* use the established password */ }
             } finally { Files.deleteIfExists(temp); }
         }
         String password=Files.readString(path).stripTrailing();
-        if(password.isBlank())throw new IOException("Player password file is empty");
-        passwordDigest=digest(password);
+        if(password.isBlank())throw new IOException("Empty password file for "+property);
+        return digest(password);
     }
     private static byte[] digest(String value){
         try{return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));}
@@ -42,9 +49,35 @@ final class PlayerAccess {
         String next=run!=null&&run.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")?"/archives?run="+run:"/archives";
         req.getSession(true).setAttribute("afterLogin",next);
     }
-    static boolean loggedIn(HttpServletRequest req){
-        HttpSession session=req.getSession(false);
-        return session!=null&&Boolean.TRUE.equals(session.getAttribute(SESSION_FLAG));
+    private static boolean hasFlag(HttpSession session,String name){
+        try{return session!=null&&Boolean.TRUE.equals(session.getAttribute(name));}
+        catch(IllegalStateException expired){return false;}
+    }
+    static boolean loggedIn(HttpServletRequest req){return hasFlag(req.getSession(false),SESSION_FLAG);}
+    static boolean canWatch(HttpSession session,boolean allowAdmin){
+        return hasFlag(session,SPECTATOR_FLAG)||(allowAdmin&&hasFlag(session,SESSION_FLAG));
+    }
+    @GetMapping(value="/spectator/login",produces="text/html")
+    ClassPathResource spectatorForm(){return new ClassPathResource("pages/spectator-login.html");}
+    record SpectatorLogin(String password,String next){}
+    @PostMapping("/api/spectator/session")
+    Map<String,String> spectatorLogin(@RequestBody SpectatorLogin login,HttpServletRequest request){
+        if(login.password()==null||!MessageDigest.isEqual(spectatorDigest,digest(login.password())))
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"观众密码不正确");
+        HttpSession session=request.getSession(true);
+        request.changeSessionId();
+        // A replay capability from an older unauthenticated session must be redeemed again.
+        if(!hasFlag(session,SPECTATOR_FLAG))ReplayAccess.clear(session);
+        session.setAttribute(SPECTATOR_FLAG,true);
+        String target=switch(login.next()==null?"":login.next()){
+            case "replay"->"/replay";case "replay-key"->"/replay-key";default->"/watch";
+        };
+        return Map.of("next",target);
+    }
+    @PostMapping("/spectator/logout")
+    ResponseEntity<Void> spectatorLogout(HttpServletRequest req){
+        var session=req.getSession(false);if(session!=null)session.invalidate();
+        return redirect("/spectator/login");
     }
     @GetMapping(value="/login", produces="text/html")
     ResponseEntity<ClassPathResource> form(){

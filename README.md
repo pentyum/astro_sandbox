@@ -1,6 +1,6 @@
 # 原星观测台
 
-观众打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。没有 Agent 时，首页显示杭州地面星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
+观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。没有 Agent 时，首页显示杭州地面星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
 ## 开局与数据库
 
@@ -10,7 +10,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 接口
 
-管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每个 Agent 登记后单独领取运行密钥和用户复盘密钥。
+管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「Agent 提示词」包含当前对局的邀请密钥。每次登记只签发一枚运行密钥 `runKey`。
 
 | 接口 | 用途 |
 |---|---|
@@ -31,11 +31,11 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | 身份 | 入口和权限 |
 |---|---|
 | 管理员 | 本机 `/login`。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
-| 用户 | 在公开网页 `/replay` 输入 Agent 转交的 session key，立即按步回看这次运行的真值、星表及引用。提交最终结论后可生成或下载本次视频。 |
-| 观众 | 公开网页 `/watch`。选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。无人参与时可在地球上调整时刻和地点，自由浏览以杭州（北纬 30.2741°、东经 120.1551°）为默认站点的天空。 |
+| 用户 | 在网页 `/replay` 先用观众密码登录，再输入 Agent 转交的 `runKey`，立即按步回看这次运行的真值、星表及引用。提交最终结论后可生成或下载本次视频。 |
+| 观众 | 在 `/spectator/login` 输入观众密码后进入 `/watch`，选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。无人参与时可在地球上调整时刻和地点，自由浏览以杭州（北纬 30.2741°、东经 120.1551°）为默认站点的天空。 |
 | Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。专用端口只提供 Agent 接口。 |
 
-对局可以有多个 Agent。一枚 session key 绑定一次运行，两个同局 Agent 领取不同的 key。登记响应中的 `userMessage` 和提示词都要求 Agent 立即将 `sessionKey` 和 `replayUrl` 发给用户。凭 runKey 重读 `GET /api/agent/run` 可恢复相同的 key，此方式也支持升级前的运行。用户在网页的表单中兑换 key，服务器将授权保存在浏览器的 HttpOnly 会话中。IP 与全局存档列表只在获授权的接口提供。观众看到的是公开真值；参与 benchmark 的 Agent 如需技术上隔离真值，应只允许其访问 Agent 入口，并通过宿主向用户转交复盘凭据。
+对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户先输入观众密码，然后在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。退出本局回到观众直播，退出登录同时结束观看和个人复盘权限。
 
 ## Agent 运行、存档与回放
 
@@ -84,6 +84,8 @@ java -jar target/observatory-1.0.0.jar
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
 ## 管理口令与观测规则
+
+观众密码首次启动时随机生成，保存在 `~/.config/astro-observatory/spectator-password`，文件权限为 `0600`。可用 `ASTRO_SPECTATOR_PASSWORD_FILE` 指定已有的密码文件，重启服务后生效。面向公网使用 HTTPS 传输密码、密钥和浏览器会话。
 
 管理员首次启动时生成的口令在 `~/.config/astro-observatory/player-password`，可用 `ASTRO_PLAYER_PASSWORD_FILE` 指定口令文件。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
 

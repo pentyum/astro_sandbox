@@ -19,11 +19,12 @@ class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
     private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie)?");
     private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream)?");
-    private static final Set<String> PUBLIC_READ=Set.of("/watch","/watch.js","/replay","/replay-key","/replay-key.js","/archives.js",
-        "/api/watch/runs","/api/watch/earth","/api/replay/self","/observe","/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
+    private static final Set<String> PUBLIC_READ=Set.of("/spectator/login","/spectator-login.js","/observe",
+        "/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
-    private static final Set<String> PUBLIC_POST=Set.of("/api/replay/session","/replay/leave","/api/observe/games");
-
+    private static final Set<String> SPECTATOR_PAGES=Set.of("/watch","/replay","/replay-key");
+    private static final Set<String> SPECTATOR_READ=Set.of("/watch.js","/replay-key.js","/archives.js","/api/watch/runs","/api/watch/earth","/api/replay/self");
+    private static final Set<String> SPECTATOR_POST=Set.of("/api/replay/session","/replay/leave","/spectator/logout");
     @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
         return factory->{
             addConnector(factory,env,"ASTRO_AGENT",8768);
@@ -64,17 +65,26 @@ class AgentListener {
                     String same=req.getScheme()+"://"+req.getHeader("Host");
                     if(!same.equals(origin)&&!(publicPortOnly&&origin.equals(publicOrigin))){res.setStatus(403);return;}
                 }
-                if(read&&path.equals("/")&&!admin){redirect(res,"/watch");return;}
-                boolean allowed=agentRoute || admin || (read&&(PUBLIC_READ.contains(path)||LIVE.matcher(path).matches()))
-                    || (post&&PUBLIC_POST.contains(path)) || ownArchive(path,read,post,req)
-                    || (!publicPortOnly&&path.equals("/login")&&(read||post));
+                boolean spectator=PlayerAccess.canWatch(req.getSession(false),!publicPortOnly&&!agentPortOnly);
+                if(read&&path.equals("/")&&!admin){redirect(res,spectator?"/watch":"/spectator/login");return;}
+                if(read&&SPECTATOR_PAGES.contains(path)&&!spectator){
+                    redirect(res,"/spectator/login?next="+path.substring(1));return;
+                }
+                boolean spectatorRoute=(read&&(SPECTATOR_PAGES.contains(path)||SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()))
+                    ||(post&&SPECTATOR_POST.contains(path));
+                boolean allowed=agentRoute||admin||(read&&PUBLIC_READ.contains(path))
+                    ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/observe/games")))
+                    ||(spectator&&(spectatorRoute||ownArchive(path,read,post,req)))
+                    ||(!publicPortOnly&&path.equals("/login")&&(read||post));
                 if(allowed){chain.doFilter(req,res);return;}
                 if(!publicPortOnly&&read&&path.equals("/archives")&&ReplayAccess.run(req)==null){
                     PlayerAccess.rememberArchive(req);redirect(res,"/login");return;
                 }
                 if(!publicPortOnly&&read&&path.equals("/index.html")){redirect(res,"/login");return;}
-                res.setStatus(ReplayAccess.run(req)==null?401:403);res.setContentType("application/json;charset=UTF-8");
-                res.getWriter().write("{\"error\":\"当前身份无权访问此资源\"}");
+                res.setStatus(spectator?403:401);res.setContentType("application/json;charset=UTF-8");
+                if(!spectator&&(spectatorRoute||ARCHIVE.matcher(path).matches()))
+                    res.getWriter().write("{\"error\":\"请先输入观众密码\",\"spectatorLoginRequired\":true}");
+                else res.getWriter().write("{\"error\":\"当前身份无权访问此资源\"}");
             }
         };
     }

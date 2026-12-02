@@ -39,9 +39,11 @@ class SpectatorApi {
     }
     private static ResponseStatusException ended(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"这次运行当前未在直播");}
     @GetMapping(value="/api/watch/runs/{id}/stream",produces="text/event-stream;charset=UTF-8")
-    SseEmitter stream(@PathVariable UUID id){
+    SseEmitter stream(@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest request){
         if(db.queryForObject("SELECT COUNT(*) FROM observatory_run WHERE id=? AND finished=FALSE",Integer.class,id.toString())==0)throw ended();
-        return feed.subscribe(id.toString());
+        var session=request.getSession(false);
+        boolean allowAdmin=request.getLocalPort()!=worlds.webPort;
+        return feed.subscribe(id.toString(),()->PlayerAccess.canWatch(session,allowAdmin));
     }
     @GetMapping("/api/watch/runs/{id}")
     @Transactional(readOnly=true)
