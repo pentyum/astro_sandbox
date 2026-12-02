@@ -21,12 +21,23 @@ final class PlayerAccess {
     private final byte[] passwordDigest,spectatorDigest;
 
     PlayerAccess(Environment env) throws IOException {
-        passwordDigest=loadPassword(env,"ASTRO_PLAYER_PASSWORD_FILE","player-password");
-        spectatorDigest=loadPassword(env,"ASTRO_SPECTATOR_PASSWORD_FILE","spectator-password");
+        Path directory=Path.of(System.getProperty("user.home"),".config","astro-observatory");
+        String adminOverride=env.getProperty("ASTRO_ADMIN_PASSWORD_FILE",env.getProperty("ASTRO_PLAYER_PASSWORD_FILE"));
+        if(adminOverride==null)migrateAdminPassword(directory);
+        passwordDigest=loadPassword(adminOverride,directory,"admin-password");
+        spectatorDigest=loadPassword(env.getProperty("ASTRO_SPECTATOR_PASSWORD_FILE"),directory,"spectator-password");
     }
-    private static byte[] loadPassword(Environment env,String property,String filename) throws IOException {
-        String override=env.getProperty(property);
-        Path path=override==null?Path.of(System.getProperty("user.home"),".config","astro-observatory",filename):Path.of(override);
+    static void migrateAdminPassword(Path directory) throws IOException {
+        Path old=directory.resolve("player-password"),admin=directory.resolve("admin-password");
+        if(Files.exists(admin,LinkOption.NOFOLLOW_LINKS)||Files.notExists(old,LinkOption.NOFOLLOW_LINKS))return;
+        try {
+            Files.move(old,admin);
+        } catch(FileAlreadyExistsException|NoSuchFileException concurrent){
+            if(!Files.exists(admin,LinkOption.NOFOLLOW_LINKS))throw concurrent;
+        }
+    }
+    private static byte[] loadPassword(String override,Path directory,String filename) throws IOException {
+        Path path=override==null?directory.resolve(filename):Path.of(override);
         if(override==null&&!Files.exists(path)){
             Files.createDirectories(path.getParent(),PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
             byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);
@@ -37,7 +48,7 @@ final class PlayerAccess {
             } finally { Files.deleteIfExists(temp); }
         }
         String password=Files.readString(path).stripTrailing();
-        if(password.isBlank())throw new IOException("Empty password file for "+property);
+        if(password.isBlank())throw new IOException("Empty password file: "+path);
         return digest(password);
     }
     private static byte[] digest(String value){

@@ -89,7 +89,7 @@ java -jar target/observatory-1.0.0.jar
 
 观众密码首次启动时随机生成，保存在 `~/.config/astro-observatory/spectator-password`，文件权限为 `0600`。可用 `ASTRO_SPECTATOR_PASSWORD_FILE` 指定已有的密码文件，重启服务后生效。面向公网使用 HTTPS 传输密码、密钥和浏览器会话。
 
-管理员首次启动时生成的口令在 `~/.config/astro-observatory/player-password`，可用 `ASTRO_PLAYER_PASSWORD_FILE` 指定口令文件。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
+管理员口令保存在 `~/.config/astro-observatory/admin-password`，可用 `ASTRO_ADMIN_PASSWORD_FILE` 指定口令文件。升级时，服务会将旧的默认文件 `player-password` 改名并沿用原口令；已有的 `admin-password` 优先。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
 
 新局可勾选「观测时间不可倒退」，默认关闭。管理员开局 `POST /api/worlds` 和观众邀请或网页 Agent 开局 `POST /api/observe/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。既有对局默认关闭此规则。
 

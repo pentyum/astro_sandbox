@@ -9,9 +9,19 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SpectatorLoginTest {
+    @Test void existingAdminPasswordMovesOnlyWhenTheNewNameIsMissing(@TempDir Path dir)throws Exception{
+        var old=dir.resolve("player-password");var admin=dir.resolve("admin-password");
+        Files.writeString(old,"existing password");
+        PlayerAccess.migrateAdminPassword(dir);
+        assertEquals("existing password",Files.readString(admin));assertFalse(Files.exists(old));
+        PlayerAccess.migrateAdminPassword(dir);
+        Files.writeString(old,"another password");
+        PlayerAccess.migrateAdminPassword(dir);
+        assertEquals("existing password",Files.readString(admin));assertEquals("another password",Files.readString(old));
+    }
     @Test void passwordUpgradesSessionWithoutInheritingAnOldReplay(@TempDir Path dir)throws Exception{
         var env=new MockEnvironment()
-                .withProperty("ASTRO_PLAYER_PASSWORD_FILE",Files.writeString(dir.resolve("admin"),"test admin password").toString())
+                .withProperty("ASTRO_ADMIN_PASSWORD_FILE",Files.writeString(dir.resolve("admin"),"test admin password").toString())
                 .withProperty("ASTRO_SPECTATOR_PASSWORD_FILE",Files.writeString(dir.resolve("viewer"),"test spectator password").toString());
         var access=new PlayerAccess(env);var req=new MockHttpServletRequest();
         var session=req.getSession();String oldId=session.getId();
