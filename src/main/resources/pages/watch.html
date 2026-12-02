@@ -4,7 +4,21 @@
 <div class="workgrid"><section class="instrument"><div class="viewport watch-sky" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的实时天球"><canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
 <section class="target-hud"><small x-text="run?'实时落点':'地球观测站'"></small><strong x-text="station"></strong><span x-show="pickName" x-text="pickName"></span><output x-show="coords" x-text="coords"></output></section><div class="hud-right" x-text="hud"></div><div class="view-tools"><button @click="zoom(.8)" aria-label="放大">＋</button><button @click="zoom(1.25)" aria-label="缩小">−</button></div></div>
 <div class="timebar"><span x-text="status" role="status"></span><span x-text="count+' 个可见源'"></span></div></section>
-<aside class="watch-panel"><section class="sidecard"><h3>正在参与的 Agent</h3><select x-show="runs.length" :value="run" @change="select($event.target.value)" aria-label="选择直播"><template x-for="r in runs" :key="r.id"><option :value="r.id" x-text="r.agentName+' · '+r.gameTag+' · '+r.id.slice(0,8)"></option></template></select><p class="note" x-show="!runs.length">暂无 Agent 参与，当前可自由浏览地球星空。</p><p class="note" x-text="identity"></p></section>
+<aside class="watch-panel"><section class="sidecard roster" aria-labelledby="roster-heading">
+<div class="roster-heading"><h3 id="roster-heading">正在参与的 Agent</h3><span x-text="runs.length+' 位'"></span></div>
+<ul class="roster-list" x-show="runs.length" x-cloak>
+<template x-for="r in runs" :key="r.id"><li><button type="button" class="roster-entry" :aria-pressed="run===r.id" @click="run!==r.id && select(r.id)">
+<span class="roster-title"><strong x-text="r.agentName"></strong><span class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></span></span>
+<span class="roster-model"><span class="model-icon" aria-hidden="true">
+<template x-if="r.badge.icon"><img alt="" width="26" height="26" :src="'/vendor/model-icons/'+r.badge.icon+'.png'"></template>
+<template x-if="!r.badge.icon"><span x-text="r.badge.initials"></span></template>
+</span><span><small>模型</small><span x-text="r.model||'未记录'"></span></span></span>
+<span class="roster-line"><small>Harness</small><span x-text="r.harness||'未记录'"></span></span>
+<span class="roster-location" x-text="[r.systemName,r.parentName,r.stationName].filter(Boolean).join(' › ')||'未知落点'"></span>
+<span class="roster-site" x-text="siteText(r.lat,r.lon)+' · t '+r.t+' s'"></span>
+<span class="roster-id" x-text="'对局 '+r.gameTag+' · 运行 '+r.id.slice(0,8)"></span>
+</button></li></template></ul>
+<p class="note" x-show="!runs.length">暂无 Agent 参与，当前可自由浏览地球星空。</p></section>
 <section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · t '+t+' s'"></p></section>
 <section class="sidecard" x-show="!run"><h3>地球自由浏览</h3><form @submit.prevent="earth()"><div class="twocol"><label>纬度 / °<input type="number" min="-90" max="90" step="any" required x-model.number="lat"></label><label>东经 / °<input type="number" step="any" required x-model.number="lon"></label></div><label>距 J2000 的秒数<input type="number" step="any" required x-model.number="t"></label><div class="watch-actions"><button>查看星空</button><button type="button" @click="hangzhou()">杭州此刻</button></div></form></section>
 <section class="sidecard" x-show="mode==='orbit'"><label>跟随天体<select x-model="focus" @change="draw()"><option value="bary">整个恒星系</option><template x-for="b in bodies" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label></section>

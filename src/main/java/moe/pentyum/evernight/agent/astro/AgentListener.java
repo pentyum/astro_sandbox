@@ -18,6 +18,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
     private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie)?");
+    private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");
     private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream)?");
     private static final Set<String> PUBLIC_READ=Set.of("/spectator/login","/spectator-login.js","/observe",
         "/api/observe/endpoint","/protocol.js","/observer.js","/style.css","/viewer.js",
@@ -70,7 +71,7 @@ class AgentListener {
                 if(read&&SPECTATOR_PAGES.contains(path)&&!spectator){
                     redirect(res,"/spectator/login?next="+path.substring(1));return;
                 }
-                boolean spectatorRoute=(read&&(SPECTATOR_PAGES.contains(path)||SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()))
+                boolean spectatorRoute=(read&&(SPECTATOR_PAGES.contains(path)||SPECTATOR_READ.contains(path)||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()))
                     ||(post&&SPECTATOR_POST.contains(path));
                 boolean allowed=agentRoute||admin||(read&&PUBLIC_READ.contains(path))
                     ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/observe/games")))
