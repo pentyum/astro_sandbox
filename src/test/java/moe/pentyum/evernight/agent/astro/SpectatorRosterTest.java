@@ -21,24 +21,32 @@ class SpectatorRosterTest {
     @Autowired SpectatorApi spectator;
     @Autowired tools.jackson.databind.json.JsonMapper json;
 
-    @Test void guestPreviewUsesOnlyEarthStarsAndRenderingFields(){
+    @Test void guestPreviewUsesAgentMeasurementsAndSnapshotLocalNumbers(){
         var initial=spectator.preview(0d,null,null);
         assertEquals(SpectatorApi.HANGZHOU_LAT,initial.lat());
         assertEquals(SpectatorApi.HANGZHOU_LON,initial.lon());
         var world=spectator.browse(null,"earth",0d,initial.lat(),initial.lon());
-        var realStars=Arrays.stream((RunJournal.Truth[])world.get("stars"))
-                .filter(s->s.ref().startsWith("star:")||s.ref().equals("body:primary")).toList();
-        assertTrue(realStars.size()>100);
-        assertEquals(realStars.size(),initial.stars().size());
-        for(int i=0;i<realStars.size();i++){
-            assertEquals(realStars.get(i).az(),initial.stars().get(i).az_deg());
-            assertEquals(realStars.get(i).alt(),initial.stars().get(i).alt_deg());
+        var realStars=(RunJournal.Truth[])world.get("stars");
+        var points=initial.stars().stream().sorted(java.util.Comparator.comparingDouble(RunJournal.Numbered::mag_g)
+                .thenComparingDouble(RunJournal.Numbered::az_deg)).toList();
+        Arrays.sort(realStars,java.util.Comparator.comparingDouble(RunJournal.Truth::mag).thenComparingDouble(RunJournal.Truth::az));
+        assertTrue(realStars.length>100);
+        assertEquals(realStars.length,points.size());
+        for(int i=0;i<realStars.length;i++){
+            assertEquals(i+1,initial.stars().get(i).number());
+            var truth=realStars[i];var row=points.get(i);
+            assertEquals(truth.az(),row.az_deg());assertEquals(truth.alt(),row.alt_deg());
+            assertEquals(truth.mag(),row.mag_g());assertEquals(truth.details().mag_bp(),row.mag_bp());
+            assertEquals(truth.details().mag_rp(),row.mag_rp());assertEquals(truth.details().spectral_type(),row.spectral_type());
         }
+        var motion=spectator.target(null,"earth",realStars[0].ref(),0,initial.lat(),initial.lon());
+        assertEquals(motion.radial_velocity_kms(),points.get(0).radial_velocity_kms());
         var tree=json.valueToTree(initial);
         assertEquals(java.util.Set.of("t","lat","lon","stars"),tree.propertyNames());
-        assertEquals(java.util.Set.of("az_deg","alt_deg","brightness"),tree.path("stars").get(0).propertyNames());
-        assertNotEquals(initial.stars(),spectator.preview(3600d,initial.lat(),initial.lon()).stars());
-        assertNotEquals(initial.stars(),spectator.preview(0d,-42d,10d).stars());
+        assertEquals(java.util.Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","radial_velocity_kms",
+                "angular_diameter_arcsec","spectral_type","illuminated_fraction"),tree.path("stars").get(0).propertyNames());
+        for(var other:java.util.List.of(spectator.preview(3600d,initial.lat(),initial.lon()),spectator.preview(0d,-42d,10d)))
+            assertFalse(other.stars().stream().anyMatch(s->s.az_deg()==points.get(0).az_deg()&&s.alt_deg()==points.get(0).alt_deg()));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.preview(0d,91d,0d));
     }
 

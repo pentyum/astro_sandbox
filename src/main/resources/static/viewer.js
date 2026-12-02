@@ -109,7 +109,13 @@ export class Viewer {
   if(row.illuminated_fraction!=null)text+=' · 亮面 '+(100*row.illuminated_fraction).toFixed(1)+'%';
   return text;
  }
- astrometryText(a){
+ observationDetails(row){
+  if(!row)return '';
+  const coords='方位角 '+row.az_deg.toFixed(3)+'°　地平高度角 '+row.alt_deg.toFixed(3)+'°';
+  const diameter=Number.isFinite(row.angular_diameter_arcsec)?'　角直径 '+Number(row.angular_diameter_arcsec.toPrecision(4))+'″':'';
+  return coords+'\n'+this.sourceDetails(row)+diameter;
+ }
+ astrometryText(a,velocityLabel='视向速度'){
   if(!a)return '';
   const fmt=(n,unit,sign=false)=>Number.isFinite(n)
    ? (sign&&n>0?'+':'')+n.toLocaleString('zh-CN',{maximumSignificantDigits:5})+unit:'缺测';
@@ -118,7 +124,7 @@ export class Viewer {
   const local=pc!=null&&pc<.01,scale=local?1/(365.25*24*1000):1;
   const pm=n=>n==null?'缺测':fmt(n*scale,'',true);
   const kind=a.absolute_kind==='H'?'H（满相）':'M（10 pc）';
-  return '距离 '+distance+'　视向速度 '+fmt(a.radial_velocity_kms,' km/s',true)
+  return '距离 '+distance+(velocityLabel?'　'+velocityLabel+' '+fmt(a.radial_velocity_kms,' km/s',true):'')
    +'\n自行 (μℓ*, μb)　'+pm(a.pm_l_cosb_masyr)+'，'+pm(a.pm_b_masyr)+(local?' ″/h':' mas/yr')
    +'\n绝对星等（G · AB） '+kind+' '+fmt(a.absolute_g_ab,'');
  }
@@ -126,7 +132,7 @@ export class Viewer {
   for(const p of this.points){let dist=Math.hypot(x-p.x,y-p.y);if(dist<Math.max(11,p.size||0)&&dist<score){best=p;score=dist;}}
   if(!best)return;if(this.mode==='orbit')return this.events.focus(best.key);
   const r=best.r;
-  this.events.pick({id:r.id,name:best.name,details:this.sourceDetails(r)});
+  this.events.pick({id:r.id,name:best.name,row:r});
  }
  initGl(){if(this.glTried)return;this.glTried=true;
   try{this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});this.renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));this.layer.append(this.renderer.domElement);

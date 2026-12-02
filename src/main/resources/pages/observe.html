@@ -7,7 +7,7 @@
 <main><div class="page-title"><div><p class="eyebrow">观测者视图</p><h1 x-text="runKey?'地面天球':'地球星空'">地球星空</h1></div></div>
 <div class="workgrid"><section class="instrument"><div class="viewport" x-ref="stage" tabindex="0" aria-label="匿名地平天球">
 <canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
-<section class="target-hud" x-cloak x-show="runKey && selected"><small>观测目标</small><strong x-text="selected?'#'+selected.number:'尚未选择'"></strong><output x-text="selected?'Az '+selected.az_deg.toFixed(2)+'°　Alt '+selected.alt_deg.toFixed(2)+'°':''"></output><small x-text="selectedDetails()"></small></section>
+<section class="target-hud" x-cloak x-show="selected"><strong x-text="selected?'#'+selected.number:''"></strong><output class="target-astrometry" x-text="selectedDetails()"></output><small x-show="!runKey && previewSync" x-text="pickedAt"></small></section>
 <div class="hud-right" x-text="hud"></div><div class="view-tools"><button @click="zoom(.8)" aria-label="放大">＋</button><button @click="zoom(1.25)" aria-label="缩小">−</button></div>
 </div><div class="timebar"><span x-text="status" role="status"></span><span x-cloak x-show="runKey" x-text="rows.length+' 个星表源'"></span></div></section>
 <aside class="observer-panel">

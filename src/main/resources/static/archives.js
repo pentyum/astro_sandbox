@@ -46,13 +46,18 @@ document.addEventListener('alpine:init',()=>{
   destroy(){ticket++;openVersion++;clearTimeout(progressTimer);clearTimeout(videoTimer);clearTimeout(advance);viewer?.resize.disconnect();},
   kind(k){return kinds[k]||k;},
   async pick(p){
-   const id=this.selectedId,step=viewer.queryCone?.step,version=ticket,caption=p.name+' · '+p.details;
+   if(this.playing)this.stop();
+   const id=this.selectedId,step=viewer.queryCone?.step,version=ticket,caption=p.name+'\n'+viewer.observationDetails(p.row);
    viewer.selectedId=p.id;this.caption=caption;viewer.draw();
    if(this.blind||!step)return;
    try{
     const a=await request('/'+id+'/frames/'+step+'?'+new URLSearchParams({ref:p.id}));
-    if(this.selectedId===id&&viewer.queryCone?.step===step&&viewer.selectedId===p.id&&version===ticket)
-     this.caption=caption+'\n'+viewer.astrometryText(a);
+    if(this.selectedId===id&&viewer.queryCone?.step===step&&viewer.selectedId===p.id&&version===ticket){
+     let velocityLabel=null;
+     if(!('radial_velocity_kms' in p.row))velocityLabel='视向速度';
+     else if(p.row.radial_velocity_kms==null&&Number.isFinite(a.radial_velocity_kms))velocityLabel='模型视向速度';
+     this.caption=caption+'\n'+viewer.astrometryText(a,velocityLabel);
+    }
    }catch(e){if(this.selectedId===id&&version===ticket)this.error=e.message;}
   },
   async list(){
@@ -93,9 +98,11 @@ document.addEventListener('alpine:init',()=>{
      ?request('/'+id+'/steps/'+step+'/response',{},this.base).then(r=>r.observation.sources.map(s=>({
        ...s,id:step+'-'+s.number,display_name:'#'+s.number
       })))
-     :request('/'+id+'/frames/'+step).then(stars=>stars.map(s=>({
-       id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number,...s.details
-      })));
+     :Promise.all([request('/'+id+'/frames/'+step),request('/'+id+'/steps/'+step+'/response')]).then(([stars,reply])=>{
+       const measured=new Map(reply.observation.sources.map(s=>[s.number,s]));
+       return stars.map(s=>({id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,
+        number:s.number,...s.details,...measured.get(s.number)}));
+      });
     cache.set(step,pending.catch(e=>{cache.delete(step);throw e;}));
    }
    const rows=await cache.get(step);if(ticket!==version)return null;
@@ -108,7 +115,7 @@ document.addEventListener('alpine:init',()=>{
    const target=this.blind?rows.find(s=>s.number===ref.number):rows.find(s=>s.id===ref.ref);
    if(!target)return;
    viewer.queryCone=this.data.steps.find(s=>s.step===ref.step);viewer.selectedId=target.id;
-   this.caption=this.refLabel(ref)+' · '+viewer.sourceDetails(target);
+   this.caption=this.refLabel(ref)+'\n'+viewer.observationDetails(target);
    await slew(viewer,target.az_deg,target.alt_deg,Math.min(48,viewer.fov),version);
   },
   async focusRef(ref){this.stop();try{await this.reference(ref,ticket);}catch(e){this.error=e.message;}},
