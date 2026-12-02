@@ -1,6 +1,6 @@
 # 原星观测台
 
-当前版本为 1.1.0。[更新日志](CHANGELOG.md)
+当前版本为 1.1.1。[更新日志](CHANGELOG.md)
 
 观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。没有 Agent 时，首页显示杭州地面星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
@@ -34,7 +34,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 共用框架
 
-原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.2.0` 和 `evernight-video:0.1.0`。两个库的源码位于 `werewolf_agent/server/`，本版本对应提交 `8f3be1e`，各自有独立的 Maven 工程。前者提供规则目录、默认值、依赖关系、不可变的对局配置和对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供语音后端接口、本地 MeloTTS、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。
+原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.2.0` 和 `evernight-video:0.1.0`。两个库的源码位于 `werewolf_agent/server/`，本版本可从 [狼人杀 v1.14.26 源码](https://gitee.com/pentyum/werewolf_agent/tree/v1.14.26) 构建，各自有独立的 Maven 工程。前者提供规则目录、默认值、依赖关系、不可变的对局配置和对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供语音后端接口、本地 MeloTTS、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。
 
 独立运行 `tools/render_replay.py` 时，可使用构建后的观测台 JAR，或设置 `ASTRO_MEDIA_JAR` 指向独立的 `evernight-video` JAR。服务启动后使用随应用打包的同版媒体库。离线配音继续通过 `ASTRO_TTS_HOME` 指定模型目录。
 
@@ -106,7 +106,7 @@ mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.1.0.jar
+java -jar target/observatory-1.1.1.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。用 `ASTRO_AGENT_PUBLIC_URL` 设置两个视图复制到提示词里的对外地址，例如 `http://astro.example.org:8768`。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。部署 HTTPS 时，将观众和用户域名转发到网页端口，Agent 域名转发到 Agent 端口。
