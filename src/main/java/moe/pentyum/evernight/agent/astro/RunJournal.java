@@ -25,6 +25,7 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 @Service
 final class RunJournal {
     record Registration(String name,String harness,String model){}
+    record RunIdentity(String model,String harness){}
     record Citation(Integer step,int number){}
     record Action(String type,String thought,String reason,String text,Double t,Double lat,Double lon,
                   Double az,Double alt,Double radius,Double mag,List<Citation> references,
@@ -62,7 +63,7 @@ final class RunJournal {
             if(movement_mode==null)movement_mode=allow_station_move?WorldStore.Movement.coordinates:WorldStore.Movement.fixed;
         }
     }
-    record Reply(int step,String type,String status,Capture observation,BigDecimal totalExposureSeconds,Integer unmeteredObservations){}
+    record Reply(int step,String type,String status,Capture observation,BigDecimal totalExposureSeconds,Integer unmeteredObservations,Double elapsedObservationSeconds){}
     record Details(Double mag_bp,Double mag_rp,Double mag_v,String spectral_type,Double radial_velocity_kms,
                    Double angular_diameter_arcsec,Double illuminated_fraction){}
     record Truth(double az,double alt,double mag,String name,String ref,Integer number,Details details){
@@ -109,17 +110,28 @@ final class RunJournal {
             event JSON NOT NULL, response MEDIUMBLOB NOT NULL, sky MEDIUMBLOB, PRIMARY KEY(run_id,step_no),
             UNIQUE KEY retry(run_id,retry_key), INDEX obs(run_id,kind,step_no),
             FOREIGN KEY(run_id) REFERENCES observatory_run(id)) ENGINE=InnoDB""");
+        // Forward-only runs start at t=0, so their maximum accepted shutter start is their elapsed time.
         db.execute("""
             CREATE OR REPLACE SQL SECURITY INVOKER VIEW observatory_exposure_metric AS
-            SELECT run_id, SUM(JSON_VALUE(event,'$.exposureSeconds' RETURNING DECIMAL(18,3))) AS totalExposureSeconds,
-                   COUNT(*)-COUNT(JSON_VALUE(event,'$.exposureSeconds' RETURNING DECIMAL(18,3))) AS unmeteredObservations
-            FROM observatory_step WHERE kind='observation' GROUP BY run_id""");
+            SELECT r.id AS run_id,COALESCE(m.exposure,0) AS totalExposureSeconds,COALESCE(m.unmetered,0) AS unmeteredObservations,
+                   CASE WHEN w.settings->>'$.stationRule.timeForwardOnly'='true' THEN COALESCE(m.latest,0) END AS elapsedObservationSeconds
+            FROM observatory_run r JOIN observatory_world w ON w.owner_hash=r.owner_hash
+            LEFT JOIN (
+                SELECT run_id, SUM(JSON_VALUE(event,'$.exposureSeconds' RETURNING DECIMAL(18,3))) AS exposure,
+                       COUNT(*)-COUNT(JSON_VALUE(event,'$.exposureSeconds' RETURNING DECIMAL(18,3))) AS unmetered,
+                       MAX(JSON_VALUE(event,'$.t' RETURNING DOUBLE)) AS latest
+                FROM observatory_step WHERE kind='observation' GROUP BY run_id
+            ) m ON m.run_id=r.id""");
     }
-    private record Cost(BigDecimal seconds,int unmetered){}
+    private record Cost(BigDecimal seconds,int unmetered,Double elapsed){
+        void putInto(Map<String,Object> fields){
+            fields.put("totalExposureSeconds",seconds);fields.put("unmeteredObservations",unmetered);
+            fields.put("elapsedObservationSeconds",elapsed);
+        }
+    }
     private Cost cost(String run){
-        var rows=db.query("SELECT COALESCE(totalExposureSeconds,0),unmeteredObservations FROM observatory_exposure_metric WHERE run_id=?",
-                (rs,n)->new Cost(rs.getBigDecimal(1),rs.getInt(2)),run);
-        return rows.isEmpty()?new Cost(BigDecimal.ZERO,0):rows.getFirst();
+        return db.queryForObject("SELECT totalExposureSeconds,unmeteredObservations,elapsedObservationSeconds FROM observatory_exposure_metric WHERE run_id=?",
+                (rs,n)->new Cost(rs.getBigDecimal(1),rs.getInt(2),rs.getObject(3,Double.class)),run);
     }
     static String bearer(String header){
         if(header==null||!header.startsWith("Bearer "))throw unauthorized();return header.substring(7);
@@ -140,7 +152,9 @@ final class RunJournal {
             db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",id,harness,model,sourceIp);
         });
-        return Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule.forAgent(),"totalExposureSeconds",BigDecimal.ZERO,"unmeteredObservations",0);
+        var registered=new LinkedHashMap<String,Object>(Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule.forAgent()));
+        new Cost(BigDecimal.ZERO,0,rule.timeForwardOnly()?0d:null).putInto(registered);
+        return registered;
     }
     private Entry entry(String auth,boolean lock){
         String key=bearer(auth);if(!key.matches("[A-Za-z0-9_-]{43}"))throw unauthorized();
@@ -151,7 +165,8 @@ final class RunJournal {
     Map<String,Object> status(String auth){
         return tx.execute(ignored->{
             Entry e=entry(auth,false);var cost=cost(e.id);
-            return Map.of("runId",e.id,"runKey",bearer(auth),"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule().forAgent(),"totalExposureSeconds",cost.seconds,"unmeteredObservations",cost.unmetered);
+            var status=new LinkedHashMap<String,Object>(Map.of("runId",e.id,"runKey",bearer(auth),"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule().forAgent()));
+            cost.putInto(status);return status;
         });
     }
     String redeem(String runKey){
@@ -265,7 +280,9 @@ final class RunJournal {
     private Reply record(String runId,Event event,boolean finished,Capture capture,String retry,byte[] input,byte[] privateSky){
         var previous=cost(runId);
         BigDecimal total=previous.seconds.add(capture==null?BigDecimal.ZERO:capture.exposureSeconds).stripTrailingZeros();
-        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture,total,previous.unmetered);
+        Double elapsed=previous.elapsed;
+        if(elapsed!=null && capture!=null)elapsed=event.t;
+        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture,total,previous.unmetered,elapsed);
         db.update("INSERT INTO observatory_step(run_id,step_no,kind,retry_key,input_hash,event,response,sky) VALUES(?,?,?,?,?,?,?,?)",
                 runId,event.step,event.type,retry,input,json.writeValueAsString(event),zip(reply),privateSky);
         db.update("UPDATE observatory_run SET step_count=?,finished=? WHERE id=?",event.step,finished,runId);
@@ -325,7 +342,7 @@ final class RunJournal {
             case "archived"->"archived";case "all"->"TRUE";default->throw WorldFactory.bad("无效的存档状态");
         };
         condition+=" AND (LOCATE(?,agent_name)>0 OR LOCATE(?,harness)>0 OR LOCATE(?,model)>0 OR LOCATE(?,CONVERT(id USING utf8mb4))>0 OR LOCATE(?,CONVERT(LEFT(HEX(owner_hash),12) USING utf8mb4))>0)";
-        var items=db.queryForList("SELECT id,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,finished,archived,created_at AS createdAt,updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id LEFT JOIN observatory_exposure_metric m ON m.run_id=id WHERE "+condition+
+        var items=db.queryForList("SELECT id,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,m.elapsedObservationSeconds,finished,archived,created_at AS createdAt,updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id LEFT JOIN observatory_exposure_metric m ON m.run_id=id WHERE "+condition+
                 " ORDER BY updated_at DESC,id LIMIT 31 OFFSET ?",q,q,q,q,q,page*30);
         return Map.of("items",items.subList(0,Math.min(30,items.size())),"more",items.size()>30,"page",page);
     }
@@ -342,11 +359,11 @@ final class RunJournal {
             return new AgentStep(e.step,e.type,e.thought,e.reason,e.text,e.t,hidden?null:e.lat,hidden?null:e.lon,e.az,e.alt,e.radius,e.mag,e.count,refs,e.move,e.band,e.exposureSeconds);
         }
     }
-    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps,BigDecimal totalExposureSeconds,int unmeteredObservations){}
+    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps,BigDecimal totalExposureSeconds,int unmeteredObservations,Double elapsedObservationSeconds){}
     AgentTimeline agentTimeline(String id,int after){
         if(after<0)throw WorldFactory.bad("步骤编号不能为负数");
         return db.query("""
-            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event,COALESCE(m.totalExposureSeconds,0) AS seconds,COALESCE(m.unmeteredObservations,0) AS unmetered
+            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event,COALESCE(m.totalExposureSeconds,0) AS seconds,COALESCE(m.unmeteredObservations,0) AS unmetered,m.elapsedObservationSeconds
             FROM observatory_run r LEFT JOIN observatory_run_identity h ON h.run_id=r.id
             LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
             LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no>?
@@ -354,7 +371,7 @@ final class RunJournal {
             if(!rs.next())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份运行记录");
             var steps=new ArrayList<AgentStep>();
             var timeline=new AgentTimeline(id,rs.getString("agent_name"),rs.getString("harness"),rs.getString("model"),
-                    rs.getBoolean("finished"),rs.getInt("step_count"),steps,rs.getBigDecimal("seconds"),rs.getInt("unmetered"));
+                    rs.getBoolean("finished"),rs.getInt("step_count"),steps,rs.getBigDecimal("seconds"),rs.getInt("unmetered"),rs.getObject("elapsedObservationSeconds",Double.class));
             do{
                 String event=rs.getString("event");
                 if(event!=null)steps.add(AgentStep.from(json.readValue(event,Event.class)));
@@ -379,8 +396,7 @@ final class RunJournal {
         var details=new LinkedHashMap<String,Object>(Map.of("id",id,"agentName",row.get("agent_name"),"harness",row.get("harness"),"model",row.get("model"),"worldTitle",world.title(),"stationName",world.station().name(),"finished",row.get("finished"),"archived",row.get("archived")));
         details.put("gameVersion",game.gameVersion());
         details.put("registrationIp",row.get("registration_ip"));
-        var cost=cost(id);
-        details.put("totalExposureSeconds",cost.seconds);details.put("unmeteredObservations",cost.unmetered);
+        cost(id).putInto(details);
         return new GodView.Snapshot<>(Collections.unmodifiableMap(details),events);
     }
     TargetAstrometry frameTarget(String id,int step,String ref){
@@ -418,6 +434,21 @@ final class RunJournal {
             }
         }
         return frame;
+    }
+    RunIdentity editIdentity(String id,RunIdentity changes){
+        if(changes.model()==null && changes.harness()==null)throw WorldFactory.bad("请填写要修改的模型名或 Harness 名");
+        String model=changes.model()==null?null:identity(changes.model(),"模型名",160);
+        String harness=changes.harness()==null?null:identity(changes.harness(),"Harness 名",160);
+        return tx.execute(ignored->{
+            db.update("""
+                INSERT INTO observatory_run_identity(run_id,model,harness)
+                SELECT id,COALESCE(?,'未记录'),COALESCE(?,'未记录') FROM observatory_run WHERE id=?
+                ON DUPLICATE KEY UPDATE model=COALESCE(?,model),harness=COALESCE(?,harness)
+                """,model,harness,id,model,harness);
+            return db.query("SELECT model,harness FROM observatory_run_identity WHERE run_id=?",
+                    (rs,n)->new RunIdentity(rs.getString("model"),rs.getString("harness")),id).stream().findFirst()
+                    .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录"));
+        });
     }
     void file(String id,boolean archive){
         if(db.update("UPDATE observatory_run SET archived=? WHERE id=?",archive,id)==0 && db.queryForObject("SELECT COUNT(*) FROM observatory_run WHERE id=?",Integer.class,id)==0)

@@ -8,11 +8,69 @@ function observationPrompt(invitation){
  return '请通过以下 HTTP 请求获取 AGENT.md，并按手册参与本局。\nGET '+url+'\nAuthorization: Bearer '+invitation;
 }
 
+function matchInvitation(){
+ let revision=0;
+ return {
+  prompt:'',copied:false,inviting:false,
+  inviteDetails:`<template x-if="prompt"><section class="sidecard">
+   <label><span x-text="'对局 '+gameId.slice(0,8)+' 的 Agent 邀请提示词'"></span>
+    <textarea rows="4" class="wide" id="game-invite-prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label>
+   <p class="note" x-show="!copied">可选中上方提示词复制。</p>
+   <button @click="clearInvitation()">收起</button>
+  </section></template>`,
+  clearInvitation(){revision++;this.prompt='';this.copied=false;this.inviting=false;},
+  async copyInvite(){
+   const id=this.gameId;
+   if(!id || this.inviting)return;
+   this.clearInvitation();const request=revision;
+   const current=()=>request===revision && this.gameId===id;
+   this.inviting=true;this.error='';
+   try{
+    const response=await fetch('/api/watch/games/'+id+'/invite',{method:'POST',cache:'no-store'});
+    if(!current())return;
+    if(response.status===409)throw Error('本局已结束，无法复制邀请。');
+    const invitation=await response.json();
+    if(!current())return;
+    if(!response.ok)throw Error(invitation.error || '无法获取本局邀请');
+    this.prompt=observationPrompt(invitation.agentKey);
+    try{
+     await navigator.clipboard.writeText(this.prompt);
+     if(current())this.copied=true;
+    }catch{
+     Alpine.nextTick(()=>{
+      if(!current())return;
+      const field=document.getElementById('game-invite-prompt');
+      field?.focus();field?.select();
+     });
+    }
+   }catch(e){if(current())this.error=e.message;}
+   finally{if(current())this.inviting=false;}
+  }
+ };
+}
+
+function formatLandingScope(scope){
+ if(!scope)return '';
+ const kind={planet:'行星',moon:'卫星',any:'行星或卫星'}[scope.target];
+ const labels=[{solar:'仅限太阳系内',extra:'仅限太阳系外',any:'所有恒星系'}[scope.area],
+  kind,scope.realOnly?'仅限真实落点':'可含随机生成的'+kind];
+ if(scope.catalogueStarsOnly)labels.push('恒星均有观测记录');
+ return labels.join(' · ');
+}
+
 // Shared by the spectator and administrator game-creation forms. All rule values and labels come from the server.
 function matchRuleForm(){
  return {
   filters:{area:'any',target:'any',realOnly:false,landing:null},matchRules:[],ruleLoadError:'',
   landingText:'',landingItems:[],landingMinimum:2,landingTotal:null,landingMatches:0,landingRequest:0,landingOpen:false,landingError:'',
+  gameSetupInputs:`<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
+<label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
+<label class="toggle">仅限真实落点<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
+<p class="note">未勾选时，落点可包含随机生成的行星或卫星。恒星和伴星均有真实观测记录。</p>
+<div x-html="landingInput"></div>
+<div x-html="matchRuleInputs"></div>
+<p class="note">每局从数据库中已有的系统抽取。站点位于距太阳 10 pc 以内，探测深度由测光误差决定。</p>`,
+  prepareGameForm(){this.landingRangeChanged();this.loadMatchRules();},
   landingLabel(l){return [l.systemName,l.parentName,l.name].filter(Boolean).join(' · ');},
   landingKey(l){return JSON.stringify([l.id.generation,l.id.hostKey,l.id.bodyKey]);},
   landingRangeChanged(){

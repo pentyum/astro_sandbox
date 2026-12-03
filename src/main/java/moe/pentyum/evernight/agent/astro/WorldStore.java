@@ -111,10 +111,13 @@ class WorldStore {
                     revealLandingScope && landingScope!=null,revealLandingScope?landingScope:null);
         }
         StationRule forRevisedWorld(World revised){
-            if(landingScope==null||landingScope.includes(revised.solar(),revised.station().kind(),revised.station().real()))return this;
-            // A manually revised landing outside the original filters was selected without those constraints.
+            if(landingScope==null)return this;
+            boolean applies=landingScope.includes(revised.solar(),revised.station().kind(),revised.station().real());
+            if(applies&&Boolean.TRUE.equals(landingScope.catalogueStarsOnly()))return this;
+            var scope=applies?new Population.LandingScope(landingScope.area(),landingScope.target(),landingScope.realOnly()):
+                    new Population.LandingScope(null,null,false);
             return new StationRule(movementMode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,
-                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,new Population.LandingScope(null,null,false));
+                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,scope);
         }
         Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,double radiusKm){
             if(move!=null){
@@ -158,7 +161,7 @@ class WorldStore {
     @Transactional
     public Opening open(World w,StationRule rule){return persist(w,rule,true);}
     private Opening persist(World w,StationRule rule,boolean listed){
-        ObjectNode snapshot=json.valueToTree(w);
+        ObjectNode snapshot=json.valueToTree(factory.forNewGame(w));
         snapshot.put("gameVersion",version);
         snapshot.set("stationRule",json.valueToTree(rule));
         String owner=token(),invite=token(),password=listed?token():owner;
@@ -193,6 +196,14 @@ class WorldStore {
     }
     World owner(String key){return ownerGame(key).world();}
     Game ownerGame(String key){return read(key,true);}
+    record AdminMatch(String id,boolean open,boolean listedOrPlayed){}
+    AdminMatch adminMatch(String ownerKey){
+        byte[] hash=digest(ownerKey);
+        return jdbc.queryForObject("""
+            SELECT g.id,g.closed_at IS NULL,g.listed OR EXISTS(SELECT 1 FROM observatory_run r WHERE r.owner_hash=g.owner_hash)
+            FROM observatory_game g WHERE g.owner_hash=COALESCE((SELECT owner_hash FROM observatory_player_grant WHERE grant_hash=?),?)
+            """,(r,n)->new AdminMatch(r.getString(1),r.getBoolean(2),r.getBoolean(3)),hash,hash);
+    }
     Game agentGame(String auth){return read(auth!=null&&auth.startsWith("Bearer ")?auth.substring(7):null,false);}
     private Game read(String key,boolean owner){
         if(key==null||!key.matches("[A-Za-z0-9_-]{32}"))throw denied();

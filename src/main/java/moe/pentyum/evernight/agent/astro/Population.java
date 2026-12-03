@@ -13,14 +13,15 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 @Service
 final class Population {
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties("binaryFraction") // Obsolete field in stored and older client settings.
     record Rules(String seed,int minPlanets,int maxPlanets,int maxMoons,double spacing,double eMax,double giantFraction,
-                 double binaryFraction,double albedoMin,double albedoMax,double tiltMax,double spinMinDays,double spinMaxDays){
-        static Rules defaults(){return new Rules("nearby-sky-01",3,6,3,1.85,.09,.32,.18,.08,.72,48,.32,2.8);}
+                 double albedoMin,double albedoMax,double tiltMax,double spinMinDays,double spinMaxDays){
+        static Rules defaults(){return new Rules("nearby-sky-01",3,6,3,1.85,.09,.32,.08,.72,48,.32,2.8);}
         void validate(){
             if(seed==null||seed.isBlank()||seed.length()>120)throw WorldFactory.bad("种子长度须为 1–120 个字符");
             WorldFactory.count(minPlanets,3,1,8);WorldFactory.count(maxPlanets,6,minPlanets,8);WorldFactory.count(maxMoons,3,0,4);
             GalaxyApi.range(spacing,1.45,3,"轨道间距倍数");GalaxyApi.range(eMax,0,.18,"最大偏心率");
-            GalaxyApi.range(giantFraction,0,1,"巨行星比例");GalaxyApi.range(binaryFraction,0,1,"模拟双星比例");
+            GalaxyApi.range(giantFraction,0,1,"巨行星比例");
             GalaxyApi.range(albedoMin,0,1,"最低反射率");GalaxyApi.range(albedoMax,albedoMin,1,"最高反射率");
             GalaxyApi.range(tiltMax,0,175,"最大轴倾角");GalaxyApi.range(spinMinDays,.05,30,"最短自转周期");
             GalaxyApi.range(spinMaxDays,spinMinDays,300,"最长自转周期");
@@ -38,18 +39,22 @@ final class Population {
         db.execute("CREATE TABLE IF NOT EXISTS observatory_reference_revision (revision VARCHAR(80) PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
         transactions.executeWithoutResult(s->{
             Long id=active(true);
-            String rev="DR3-NASA-20261202-companions-J2000";
-            boolean installed=db.queryForObject("SELECT COUNT(*) FROM observatory_reference_revision WHERE revision=?",Integer.class,rev)>0;
+            String revision="catalogue-stars-only-v1",companionRevision="DR3-NASA-20261202-companions-J2000";
+            if(id!=null && installed(revision))return;
             if(id==null)publish(Rules.defaults(),Map.of());
-            else if(!installed){
-                // Apply revised real catalogue entries once. Carry over existing generated systems with their stored elements unchanged.
+            else{
                 Map<String,String> stored=new HashMap<>();
                 db.query("SELECT host_key,model FROM observatory_system WHERE generation=?",rs->{while(rs.next())stored.put(rs.getString(1),rs.getString(2));return null;},id);
-                stored.keySet().removeIf(k->k.equals("SUN")||factory.realHosts().contains(k));
-                publish(json.readValue(db.queryForObject("SELECT rules FROM observatory_population WHERE id=?",String.class,id),Rules.class),stored);
+                if(!installed(companionRevision))
+                    stored.keySet().removeIf(k->k.equals("SUN")||factory.realHosts().contains(k));
+                var rules=json.readValue(db.queryForObject("SELECT rules FROM observatory_population WHERE id=?",String.class,id),Rules.class);
+                publish(rules,stored);
             }
-            if(!installed)db.update("INSERT INTO observatory_reference_revision(revision) VALUES (?)",rev);
+            db.update("INSERT IGNORE INTO observatory_reference_revision(revision) VALUES (?),(?)",companionRevision,revision);
         });
+    }
+    private boolean installed(String revision){
+        return db.queryForObject("SELECT COUNT(*) FROM observatory_reference_revision WHERE revision=?",Integer.class,revision)>0;
     }
     private Long active(boolean lock){return db.queryForObject("SELECT generation FROM observatory_active WHERE id=1"+(lock?" FOR UPDATE":""),Long.class);}
     private long seed(String key,String host){
@@ -65,6 +70,19 @@ final class Population {
             var kept=allHosts.stream().filter(h->previous.containsKey(h.key)).toList();
             db.batchUpdate("INSERT INTO observatory_system SELECT ?,host_key,solar,real_planets,real_moons,planets,moons,model FROM observatory_system WHERE generation=? AND host_key=?",
                 kept,128,(ps,h)->{ps.setLong(1,id);ps.setLong(2,old);ps.setString(3,h.key);});
+            // Patch only the stellar fields of legacy pairs. MySQL's binary JSON copy preserves
+            // the original planetary elements, including doubles that cannot round-trip via its text output.
+            for(var h:kept){
+                var saved=json.readValue(previous.get(h.key),World.class);
+                var revised=factory.forNewGame(saved);
+                if(revised==saved)continue;
+                int primary=saved.bodies().indexOf(saved.body("primary")),secondary=saved.bodies().indexOf(saved.body("secondary"));
+                db.update("""
+                        UPDATE observatory_system SET model=JSON_REMOVE(JSON_SET(model,'$.title',?,
+                            ?,CAST(? AS JSON)),?) WHERE generation=? AND host_key=?""",
+                        revised.title(),"$.bodies["+primary+"]",json.writeValueAsString(revised.body("primary")),
+                        "$.bodies["+secondary+"]",id,h.key);
+            }
         }
         var hosts=allHosts.stream().filter(h->!previous.containsKey(h.key)).toList();
         db.batchUpdate("INSERT INTO observatory_system VALUES (?,?,?,?,?,?,?,?)",new BatchPreparedStatementSetter(){
@@ -94,7 +112,9 @@ final class Population {
         }
     }
     record LandingPage(int total,int matches,int minimumCharacters,List<Landing> items){}
-    record LandingScope(String area,String target,boolean realOnly){
+    record LandingScope(String area,String target,boolean realOnly,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean catalogueStarsOnly){
+        LandingScope(String area,String target,boolean realOnly){this(area,target,realOnly,true);}
         LandingScope {
             area=WorldFactory.valid(area,"any","any","solar","extra");
             target=WorldFactory.valid(target,"any","any","moon","planet");
@@ -102,6 +122,11 @@ final class Population {
         static LandingScope from(WorldFactory.Options options){
             return options==null?new LandingScope(null,null,false):
                     new LandingScope(options.area(),options.target(),Boolean.TRUE.equals(options.realOnly()));
+        }
+        @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+        public List<String> allowedGeneratedLandingTypes(){
+            if(realOnly)return List.of();
+            return target.equals("any")?List.of("planet","moon"):List.of(target);
         }
         boolean includes(boolean solar,String kind,boolean real){
             return (!realOnly||real) && (target.equals("any")||target.equals(kind))

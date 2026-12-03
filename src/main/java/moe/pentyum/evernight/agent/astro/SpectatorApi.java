@@ -32,8 +32,7 @@ class SpectatorApi {
     SseEmitter stream(@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest request){
         if(db.queryForObject("SELECT COUNT(*) FROM observatory_run WHERE id=? AND finished=FALSE",Integer.class,id.toString())==0)throw ended();
         var session=request.getSession(false);
-        boolean allowAdmin=request.getLocalPort()!=worlds.webPort;
-        return feed.subscribe(id.toString(),()->PlayerAccess.canWatch(session,allowAdmin));
+        return feed.subscribe(id.toString(),()->PlayerAccess.canWatch(session));
     }
     @GetMapping("/api/watch/runs/{id}")
     @Transactional(readOnly=true)
@@ -50,6 +49,7 @@ class SpectatorApi {
         var observations=db.queryForList("SELECT step_no FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",Integer.class,run);
         var stars=observations.isEmpty()?stars(game,t,lat,lon):journal.frame(run,observations.get(0));
         var result=snapshot(game,t,lat,lon,stars);
+        result.put("gameRule",game.rule());
         result.put("step",event==null?null:feed.visible(event));
         return result;
     }
@@ -81,7 +81,7 @@ class SpectatorApi {
     public Preview spectatorPreview(@RequestParam(required=false) UUID gameId,@RequestParam(required=false) String body,
             @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
             @RequestParam(required=false) Double lon,@RequestParam(defaultValue="G") CatalogDetector.Band band){
-        var game=browseSite(gameId,body);
+        var game=browseSite(browseGame(gameId),body);
         if(!game.rule().revealStartCoordinates() && (lat==null)!=(lon==null))throw WorldFactory.bad("请同时指定经纬度");
         return preview(game,browseTime(t,gameId,body),lat,lon,band);
     }
@@ -111,28 +111,31 @@ class SpectatorApi {
     @Transactional(readOnly=true)
     public Map<String,Object> browse(@RequestParam(required=false) UUID gameId,@RequestParam(required=false) String body,
             @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
-        var game=browseSite(gameId,body);
+        var base=browseGame(gameId);
+        var game=browseSite(base,body);
         double time=browseTime(t,gameId,body);
         var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
-        return snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
+        var result=snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
+        if(gameId!=null)result.put("gameRule",base.rule());
+        return result;
     }
     @GetMapping("/api/watch/target")
     @Transactional(readOnly=true)
     public TargetAstrometry target(@RequestParam(required=false) UUID gameId,@RequestParam String body,
             @RequestParam String ref,@RequestParam double t,@RequestParam double lat,@RequestParam double lon){
-        var game=browseSite(gameId,body);
+        var game=browseSite(browseGame(gameId),body);
         return worlds.sky.astrometry(worlds.sky.context(game.world(),t,lat,lon),ref);
     }
-    private WorldStore.Game browseSite(UUID gameId,String body){
-        var base=earth;
-        if(gameId!=null){
-            var owners=db.queryForList("""
-                    SELECT g.owner_hash FROM observatory_game g WHERE g.id=? AND g.closed_at IS NULL
-                    AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished))
-                    """,byte[].class,gameId.toString());
-            if(owners.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"该对局已结束或未公开");
-            base=worlds.store.runWorld(owners.get(0));
-        }
+    private WorldStore.Game browseGame(UUID gameId){
+        if(gameId==null)return earth;
+        var owners=db.queryForList("""
+                SELECT g.owner_hash FROM observatory_game g WHERE g.id=? AND g.closed_at IS NULL
+                AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished))
+                """,byte[].class,gameId.toString());
+        if(owners.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"该对局已结束或未公开");
+        return worlds.store.runWorld(owners.get(0));
+    }
+    private WorldStore.Game browseSite(WorldStore.Game base,String body){
         var world=base.world();
         String station=body==null?world.stationKey():body;
         if(world.bodies().stream().noneMatch(b->b.key().equals(station)))throw WorldFactory.bad("请选择该恒星系中的天体");

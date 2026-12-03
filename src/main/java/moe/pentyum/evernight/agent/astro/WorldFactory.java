@@ -73,15 +73,13 @@ final class WorldFactory {
         int np=rules.minPlanets()+r.nextInt(rules.maxPlanets()-rules.minPlanets()+1);
         int nm=rules.maxMoons();
         List<Body> bodies=new ArrayList<>();List<String> excludes=new ArrayList<>(List.of(s.key));
-        String hostName=s.sun?"太阳系":s.hip>0?"HIP "+s.hip:"Gaia DR3 "+s.key;
-        if(confirmed.containsKey(s.key))hostName=confirmed.get(s.key).get(0).get("hostname");
-        Body primary=star("primary",s.sun?"太阳":hostName,s,s.mass,s.radius,s.lum,s.temp,null);
+        String hostName=systemName(s);
+        Body primary=primaryStar(s,hostName);
         bodies.add(primary);
         if(s.sun) addSolar(bodies);
         else{
             Binary binary=binary(s);
-            if(binary!=null||(!confirmed.containsKey(s.key)&&r.nextDouble()<rules.binaryFraction())){
-                if(binary==null)binary=Binary.synthetic(s,r);
+            if(binary!=null){
                 primary=addBinary(binary,s,bodies,excludes);
                 hostName=binary.name;
             }
@@ -95,6 +93,25 @@ final class WorldFactory {
         }
         String first=bodies.stream().filter(b->!b.star()).findFirst().orElseThrow().key();
         return withJohnsonV(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies)));
+    }
+    private String systemName(Stars.Star s){
+        if(s.sun)return "太阳系";
+        if(confirmed.containsKey(s.key))return confirmed.get(s.key).get(0).get("hostname");
+        return s.hip>0?"HIP "+s.hip:"Gaia DR3 "+s.key;
+    }
+    private Body primaryStar(Stars.Star s,String name){
+        return star("primary",s.sun?"太阳":name,s,s.mass,s.radius,s.lum,s.temp,null);
+    }
+    // Restore the catalogue primary at the barycentre when importing an old simulated binary into a new game.
+    World forNewGame(World world){
+        if(world.bodies().stream().noneMatch(b->b.key().equals("secondary")&&b.star()&&b.origin().equals("generated")))return world;
+        var host=Objects.requireNonNull(stars.keys.get(world.hostKey()));
+        if(binary(host)!=null)return world; // A measured binary can lack a separate photometry row.
+        String name=systemName(host);
+        var bodies=new ArrayList<Body>();
+        bodies.add(primaryStar(host,name));
+        for(var body:world.bodies())if(!body.key().equals("primary")&&!body.key().equals("secondary"))bodies.add(body);
+        return new World(world.salt(),host.key,name,world.stationKey(),world.solar(),world.backgroundExclusions(),List.copyOf(bodies));
     }
     // Enrich frozen generations and older world snapshots without regenerating their orbits or bodies.
     World withJohnsonV(World w){
@@ -131,7 +148,7 @@ final class WorldFactory {
         double g=s==null?4.67+Bands.mag(radius*radius*model[0]):s.sun?4.67:s.g-5*log10(s.d/10)-Stars.or(s.ag,0);
         double bp=s!=null&&Double.isFinite(s.bp)?(s.sun?s.bp:s.bp-5*log10(s.d/10)-Stars.or(s.abp,0)):5.03+Bands.mag(radius*radius*model[1]);
         double rp=s!=null&&Double.isFinite(s.rp)?(s.sun?s.rp:s.rp-5*log10(s.d/10)-Stars.or(s.arp,0)):4.21+Bands.mag(radius*radius*model[2]);
-        return new Body(key,name,"star","bary",s==null?"generated":"catalogue","恒星光度与半径模型",mass*SOLAR_MASS,radius*RS,t,g,bp,rp,lum,0,0,0,"#ffe8bb",orbit,new Spin(24,0,0,0,0,null,null));
+        return new Body(key,name,"star","bary","catalogue","恒星光度与半径模型",mass*SOLAR_MASS,radius*RS,t,g,bp,rp,lum,0,0,0,"#ffe8bb",orbit,new Spin(24,0,0,0,0,null,null));
     }
     String canonical(String key){return aliases.getOrDefault(key,key);}
     boolean canonicalHost(String key){return !aliases.containsKey(key);}
@@ -210,12 +227,7 @@ final class WorldFactory {
             bodies.add(solid("p"+bodies.size(),p.get("pl_name"),"planet",cb?"bary":primary.key(),"catalogue",note+p.getOrDefault("element_note",""),mass,radius*RE,.3,.3,o,new Spin(a<.1*AU_KM?P:1,10,0,0,0,null,null)));
         }
     }
-    record Binary(String name,String aKey,String bKey,double mA,double mB,double rA,double rB,double lA,double lB,double a,double P,double e,double i,double node,double w,double tp){
-        static Binary synthetic(Stars.Star s,Random r){
-            double m=s.mass*(.3+.5*r.nextDouble()),a=8+24*r.nextDouble();
-            return new Binary("双星 · "+s.key,s.key,null,s.mass,m,s.radius,pow(m,.8),s.lum,pow(m,3.8),a,period(a*AU_KM,(s.mass+m)*SOLAR_MASS)/365.25,r.nextDouble()*.3,8+r.nextDouble()*60,r.nextDouble()*360,r.nextDouble()*360,2000+r.nextDouble());
-        }
-    }
+    record Binary(String name,String aKey,String bKey,double mA,double mB,double rA,double rB,double lA,double lB,double a,double P,double e,double i,double node,double w,double tp){}
     private static Binary binary(Stars.Star s){
         if(s.hip==71683||s.hip==71681)return new Binary("南门二 AB","CNS5:3627","5877748442128924544",1.0788,.9092,1.2175,.8591,1.5059,.4981,23.298837,79.762,.51947,79.243,205.073,231.519,1955.564);
         if(s.hip==32349||s.key.equals("2947050466531873024"))return new Binary("天狼星 AB","CNS5:1676","2947050466531873024",2.063,1.018,1.7144,.008098,24.74,.02448,19.782792,50.1284,.59142,136.336,45.400,149.161,1994.5715);
@@ -226,7 +238,7 @@ final class WorldFactory {
         boolean swap=host.key.equals(bin.bKey);double sum=bin.mA+bin.mB,M=360*(2000-bin.tp)/bin.P;out.clear();
         for(int j=0;j<2;j++){
             boolean a=(j==0)!=swap;double m=a?bin.mA:bin.mB,rr=a?bin.rA:bin.rB,ll=a?bin.lA:bin.lB;String sk=a?bin.aKey:bin.bKey;
-            Stars.Star src=sk==null?null:stars.keys.get(sk);if(sk!=null&&!excludes.contains(sk))excludes.add(sk);
+            Stars.Star src=stars.keys.get(sk);if(!excludes.contains(sk))excludes.add(sk);
             Orbit orb=new Orbit(bin.a*AU_KM*(sum-m)/sum,bin.e,bin.i,bin.node,bin.w+(a?180:0),M,bin.P*365.25,"sky");
             out.add(star(j==0?"primary":"secondary",bin.name+(a?" · A":" · B"),src,m,rr,ll,5772*pow(ll/(rr*rr),.25),orb));
         }return out.get(0);

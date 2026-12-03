@@ -10,10 +10,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class AgentGuideTest {
-    @Test void invitationCanFetchThePackagedGuideAndManifestOnTheAgentPort() throws Exception {
+    @Test void invitationCanFetchThePackagedGuideAndManifestOnTheSharedPort() throws Exception {
         var mvc=MockMvcBuilders.standaloneSetup(new AgentGuideApi())
                 .addFilters(new AgentListener().isolateAgent(new MockEnvironment()))
-                .defaultRequest(get("/").with(req->{req.setLocalPort(8768);return req;})).build();
+                .defaultRequest(get("/").with(req->{req.setLocalPort(8766);return req;})).build();
         var bytes=Files.readAllBytes(Path.of("AGENT.md"));
         mvc.perform(get("/api/agent/AGENT.md").header("Authorization","Bearer example-invite"))
                 .andExpect(status().isOk()).andExpect(content().contentType("text/markdown;charset=UTF-8"))

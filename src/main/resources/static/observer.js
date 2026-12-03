@@ -4,7 +4,7 @@ function observerSky(){
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
  return {
   ...skySiteControls(),
-  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,unmeteredObservations:0,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,unmeteredObservations:0,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'正在读取星空',
   ready:false,joinDialog:false,joinError:'',following:'',previewBody:'earth',previewGame:'',previewError:'',pickedAt:'',
   async enter(renderer,view){
@@ -120,13 +120,10 @@ function observerSky(){
    try{const r=await this.call('/steps',action,this.runKey,this.pending.id);this.pending=null;this.showCost(r);return r;}
    catch(e){if(e.status===409&&(await this.call('/run')).status==='finished'){this.finished=true;this.status='本次运行已结束，可凭 runKey 复盘。';}throw e;}
   },
-  showCost(result){this.totalExposureSeconds=result.totalExposureSeconds??0;this.unmeteredObservations=result.unmeteredObservations??0;},
+  showCost(result){this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;this.unmeteredObservations=result.unmeteredObservations??0;},
   applyRule(rule){this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode||(rule.allowStationMove===false?'fixed':'coordinates');this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
   get landingScopeLabel(){
-   const scope=this.landingScope;if(!scope)return '';
-   return [{solar:'仅限太阳系内',extra:'仅限太阳系外',any:'所有恒星系'}[scope.area],
-    {planet:'仅限行星',moon:'仅限卫星',any:'行星或卫星'}[scope.target],
-    scope.realOnly?'仅限真实天体':'可含模拟天体'].join(' · ');
+   return formatLandingScope(this.landingScope);
   },
   pause(){alive=false;visit++;this.stopPreview();clearTimeout(followTimer);clearTimeout(statusTimer);this.joinDialog=false;},
   scheduleStatus(){

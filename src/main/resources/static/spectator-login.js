@@ -13,6 +13,3 @@ form.addEventListener('submit',async event=>{
   form.reset();location.replace(result.next);
  }catch(e){error.textContent=e.message;}finally{button.disabled=false;}
 });
-fetch('/api/observe/endpoint',{cache:'no-store'}).then(r=>r.ok?r.json():{}).then(config=>{
- if(config.adminLoginAvailable)document.getElementById('admin-entry').hidden=false;
-}).catch(()=>{});

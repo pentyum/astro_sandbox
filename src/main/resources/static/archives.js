@@ -27,6 +27,7 @@ document.addEventListener('alpine:init',()=>{
   });
  }
  Alpine.data('journalBrowser',()=>({
+  identityDraft:null,
   personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
   async init(){
    try{const {Viewer}=await import('/viewer.js');
@@ -69,6 +70,7 @@ document.addEventListener('alpine:init',()=>{
   async reload(){if(!personal)await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
+   this.identityDraft=null;
    this.stop();const v=ticket,version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.hudName='';this.index=-1;
    if(this.$refs.movie){this.$refs.movie.removeAttribute('src');this.$refs.movie.load();}
    try{const a=await request('/'+encodeURIComponent(id),{},this.base);if(v!==ticket)return;
@@ -86,7 +88,8 @@ document.addEventListener('alpine:init',()=>{
     const update=await request('/'+id+'?after='+after,{},this.base);
     if(version!==openVersion)return;
     if(update.steps.length)this.data.steps=this.data.steps.concat(update.steps);
-    this.data.finished=update.finished;this.data.totalExposureSeconds=update.totalExposureSeconds;this.data.unmeteredObservations=update.unmeteredObservations;
+    this.data.harness=update.harness;this.data.model=update.model;
+    this.data.finished=update.finished;this.data.elapsedObservationSeconds=update.elapsedObservationSeconds;this.data.totalExposureSeconds=update.totalExposureSeconds;this.data.unmeteredObservations=update.unmeteredObservations;
     if(this.index<0 && this.data.steps.length)await this.show(0);
    }catch(e){if(version===openVersion)this.error=e.message;}
    if(version===openVersion&&!this.data.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
@@ -153,6 +156,29 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){this.error=e.message;}
   },
   async toggleArchive(){const id=this.selectedId;try{const r=await request('/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({archived:!this.data.archived})});if(id===this.selectedId)this.data.archived=r.archived;await this.list();}catch(e){this.error=e.message;}},
+  editIdentity(){
+   if(personal || !this.data)return;
+   this.identityDraft={model:this.data.model,harness:this.data.harness,saving:false,error:''};
+   this.$nextTick(()=>this.$refs.modelInput?.focus());
+  },
+  async saveIdentity(){
+   const draft=this.identityDraft,id=this.selectedId;
+   if(personal || !draft || draft.saving || !this.data)return;
+   const changes={};
+   for(const key of ['model','harness']){
+    const value=draft[key].trim();
+    if(!value){draft.error='模型名和 Harness 名不能为空';return;}
+    if(value!==this.data[key])changes[key]=value;
+   }
+   if(!Object.keys(changes).length){this.identityDraft=null;return;}
+   draft.saving=true;draft.error='';
+   try{
+    const saved=await request('/'+id+'/identity',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes)});
+    if(this.selectedId===id && this.data)Object.assign(this.data,saved);
+    if(this.identityDraft===draft)this.identityDraft=null;
+    await this.list();
+   }catch(e){draft.error=e.message;}finally{draft.saving=false;}
+  },
   async pollVideo(id){
    clearTimeout(videoTimer);
    try{const job=await request('/'+id+'/video');if(id!==this.selectedId)return;

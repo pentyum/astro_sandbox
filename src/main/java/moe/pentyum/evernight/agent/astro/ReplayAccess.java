@@ -34,7 +34,8 @@ final class ReplayAccess {
         return Map.of("runId",id);
     }
     @GetMapping("/api/replay/self") Object self(HttpServletRequest request){
-        String id=run(request);return Map.of("runId",id==null?"":id,"view",Boolean.TRUE.equals(request.getAttribute(TRUTH_VIEW))?"spectator":"agent");
+        String id=run(request);return Map.of("runId",id==null?"":id,"view",Boolean.TRUE.equals(request.getAttribute(TRUTH_VIEW))?"spectator":"agent",
+            "admin",PlayerAccess.loggedIn(request));
     }
     @GetMapping("/api/replay/runs/{id}")
     Object progress(@PathVariable UUID id,@RequestParam(defaultValue="0") int after){

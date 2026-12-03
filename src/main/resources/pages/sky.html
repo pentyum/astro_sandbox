@@ -1,15 +1,16 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>长夜月 · 原星观测台 v@@project.version@@</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"><script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/sky-clock.js"></script><script defer src="/watch.js"></script><script defer src="/observer.js"></script><script defer src="/sky-page.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
 <body x-data="skyPage" @popstate.window="applyRoute()" @pagehide.window="rememberView()" @pageshow.window="if($event.persisted) location.reload()"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div><nav class="watch-actions">
 <button type="button" x-cloak x-show="canWatch" :disabled="switching || sky.busy || (god && (!watch.profile || watch.moving))" @click="togglePerspective()" x-text="god?'切换到观测者视角':'返回上帝视角'"></button>
-<template x-if="god"><div class="role-controls" x-sky-controls="watch"><a class="view-link" href="/replay">我的复盘</a><a class="view-link" x-show="adminLogin" x-cloak href="/login">管理员登录</a><button class="primary" @click="dialog='new';error='';landingRangeChanged();loadMatchRules()">随机开一局</button><form method="post" action="/spectator/logout"><button>退出登录</button></form></div></template>
-<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><button class="primary" type="button" x-show="!following" @click="joinError='';joinDialog=true" :disabled="!ready || busy">加入对局</button><a class="view-link" href="/replay" referrerpolicy="same-origin">用 runKey 查看进度与复盘</a><a class="view-link" x-show="!canWatch" href="/spectator/login?next=watch">观众登录</a></div></template></nav></header>
+<template x-if="god"><div class="role-controls" x-sky-controls="watch"><a class="view-link" href="/replay">我的复盘</a><button class="primary" @click="dialog='new';error='';prepareGameForm()">＋ 新开一局</button><form method="post" action="/spectator/logout"><button>退出登录</button></form></div></template>
+<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><button class="primary" type="button" x-show="!following" @click="joinError='';joinDialog=true" :disabled="!ready || busy">加入对局</button><a class="view-link" href="/replay" referrerpolicy="same-origin">用 runKey 查看进度与复盘</a><a class="view-link" x-show="!canWatch" href="/spectator/login?next=watch">观众登录</a></div></template>
+<a class="view-link" href="/login" :href="admin ? '/' : '/login'" x-text="admin ? '管理台' : '管理员登录'">管理员登录</a></nav></header>
 <main :inert="switching" :aria-busy="switching">
 <template x-if="god"><div class="role-controls" x-sky-controls="watch"><section class="lobby-bar" aria-label="对局选择">
 <label>当前对局<select x-show="games.length" :value="gameId" @change="switchGame($event.target.value)" aria-label="切换对局"><template x-for="g in games" :key="g.id"><option :value="g.id" :selected="gameId===g.id" x-text="gameLabel(g)"></option></template></select><span class="note" x-show="!games.length">暂无开放对局</span></label>
 <div class="watch-actions" x-show="gameId" x-cloak><button @click="copyInvite()" :disabled="inviting" x-text="copied?'已复制提示词':'复制提示词'"></button><button @click="dialog='end';endPassword='';error=''">结束本局</button></div>
 </section>
 <section class="sidecard lobby-secret" x-cloak x-show="newPassword"><label>本局结束密码<input readonly :type="reveal?'text':'password'" :value="newPassword" @focus="$event.target.select()"></label><button @click="reveal=!reveal" x-text="reveal?'隐藏密码':'显示密码'"></button><p class="note">本浏览器已记住密码。在其他浏览器结束本局时需输入此密码。</p></section>
-<section class="sidecard" x-show="prompt" x-cloak><label>发送给 Agent 的邀请提示词<textarea rows="4" class="wide" id="watch-invite-prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label><p class="note" x-show="!copied">可选中上方提示词复制。</p><button @click="prompt=''">收起</button></section></div></template>
+<div x-html="inviteDetails"></div></div></template>
 <div class="page-title watch-title"><div><p class="eyebrow" x-text="god?'观众 · 上帝视角':'观测者视图'"></p><h1 x-text="heading">正在载入星空</h1></div>
 <template x-if="god"><div class="role-controls" x-sky-controls="watch"><div class="watch-search finder" x-show="mode==='sky'" @keydown.escape="q=''" @click.outside="q=''">
 <label for="watch-search">查找当前可见天体</label><input id="watch-search" type="search" x-model="q" autocomplete="off" @keydown.enter.prevent="if(matches().length) pick(matches()[0].id,true)">
@@ -21,19 +22,27 @@
 <div class="roster-heading"><h3 id="roster-heading">本局进行中的 Agent</h3><span x-text="runs.length+' 位'"></span></div>
 <ul class="roster-list" x-show="runs.length" x-cloak>
 <template x-for="r in runs" :key="r.id"><li><button type="button" class="roster-entry" :aria-pressed="run===r.id" @click="run!==r.id && select(r.id)">
-<span class="roster-title"><strong x-text="r.agentName"></strong><small x-text="'累计曝光 '+r.totalExposureSeconds+' 秒'+(r.unmeteredObservations?'（部分未计时）':'')"></small><span class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></span></span>
-<span class="roster-model"><span class="model-icon" aria-hidden="true">
+<span class="roster-identity"><span class="model-icon" aria-hidden="true">
 <template x-if="r.badge.icon"><img alt="" width="26" height="26" :src="'/vendor/model-icons/'+r.badge.icon+'.png'"></template>
 <template x-if="!r.badge.icon"><span x-text="r.badge.initials"></span></template>
-</span><span><small>模型</small><span x-text="r.model||'未记录'"></span></span></span>
-<span class="roster-line"><small>Harness</small><span x-text="r.harness||'未记录'"></span></span>
+</span><span class="roster-name"><strong x-text="r.agentName"></strong><small class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></small></span></span>
+<span class="roster-fields"><small>模型</small><span x-text="r.model||'未记录'"></span>
+<small>Harness</small><span x-text="r.harness||'未记录'"></span>
+<small title="最近一次提交的来源 IP，首次提交前显示登记 IP">来源 IP</small><span class="roster-address" x-text="r.sourceIp||'未记录'"></span></span>
+<span class="roster-metrics"><span><small>累计曝光</small><b x-text="formatDuration(r.totalExposureSeconds)" :title="r.totalExposureSeconds+' 秒'"></b><small x-show="r.unmeteredObservations" x-text="r.unmeteredObservations+' 次未计时'"></small></span>
+<span x-show="r.elapsedObservationSeconds!=null"><small>观测跨度</small><b x-text="formatDuration(r.elapsedObservationSeconds)" :title="r.elapsedObservationSeconds+' 秒'"></b></span></span>
 <span class="roster-location" x-text="[r.systemName,r.parentName,r.stationName].filter(Boolean).join(' › ')||'未知落点'"></span>
-<span class="roster-site" x-text="siteText(r.lat,r.lon)+' · t '+r.t+' s'"></span>
-<span class="roster-id" x-text="'运行 '+r.id.slice(0,8)"></span>
+<span class="roster-site" x-text="siteText(r.lat,r.lon)"></span>
+<span class="roster-id"><span x-text="'运行 '+r.id.slice(0,8)"></span><span x-show="r.elapsedObservationSeconds==null" x-text="'t '+r.t+' s'"></span></span>
 </button></li></template></ul>
 <p class="note" x-show="!runs.length">当前没有 Agent 正在观测。</p></section>
+<section class="sidecard game-rules" x-show="gameId" x-cloak aria-labelledby="game-rules-heading">
+<h3 id="game-rules-heading">本局规则</h3>
+<dl x-show="gameRule"><template x-for="[label,value] in gameRuleRows" :key="label"><div><dt x-text="label"></dt><dd x-text="value"></dd></div></template></dl>
+<p class="note" x-show="!gameRule" x-text="error?'暂未取得本局规则':'正在读取规则…'"></p></section>
 <section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · t '+t+' s'"></p></section></div></template>
-<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><section class="sidecard" x-show="runKey" x-cloak><h3>交给用户的 runKey</h3><input readonly :value="runKey" @focus="$event.target.select()" aria-label="本次运行的 runKey"><a class="view-link" :href="replayUrl" referrerpolicy="same-origin">打开用户复盘</a><p x-text="'累计曝光 '+totalExposureSeconds+' 秒'+(unmeteredObservations?'（另有 '+unmeteredObservations+' 次旧观测未计时）':'')"></p></section><section class="sidecard" x-show="runKey" x-cloak><h3>提交结论</h3><label>记录类型<select x-model="entryType"><option value="note">操作笔记</option><option value="conclusion">阶段结论</option><option value="final">最终结论 · 结束运行</option></select></label><label>内容<textarea x-model="statement" rows="3" maxlength="5000"></textarea></label><button class="wide" :disabled="!runKey || finished || busy || !statement.trim()" @click="postText()">提交记录</button></section></div></template></aside>
+<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><section class="sidecard" x-show="runKey" x-cloak><h3>交给用户的 runKey</h3><input readonly :value="runKey" @focus="$event.target.select()" aria-label="本次运行的 runKey"><a class="view-link" :href="replayUrl" referrerpolicy="same-origin">打开用户复盘</a><p x-show="elapsedObservationSeconds!=null">观测跨度 <span x-text="formatDuration(elapsedObservationSeconds)" :title="elapsedObservationSeconds+' 秒'"></span></p>
+<p>累计曝光 <span x-text="formatDuration(totalExposureSeconds)" :title="totalExposureSeconds+' 秒'"></span><span x-show="unmeteredObservations" x-text="'（另有 '+unmeteredObservations+' 次旧观测未计时）'"></span></p></section><section class="sidecard" x-show="runKey" x-cloak><h3>提交结论</h3><label>记录类型<select x-model="entryType"><option value="note">操作笔记</option><option value="conclusion">阶段结论</option><option value="final">最终结论 · 结束运行</option></select></label><label>内容<textarea x-model="statement" rows="3" maxlength="5000"></textarea></label><button class="wide" :disabled="!runKey || finished || busy || !statement.trim()" @click="postText()">提交记录</button></section></div></template></aside>
 <div class="watch-observation">
  <section class="instrument"><div class="viewport watch-sky" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的天球">
  <canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
@@ -73,13 +82,9 @@
 </section></div>
 <p class="dialog-error" role="alert" x-text="error || sky.error || (!god && observer.previewError) || ''"></p></main>
 <template x-if="god"><div class="role-controls" x-sky-controls="watch"><div class="backdrop" x-cloak x-show="dialog" @click.self="!busy && (dialog='')" @keydown.escape.window="!busy && (dialog='')">
-<section class="dialog" role="dialog" aria-modal="true" aria-labelledby="lobby-dialog-title"><div class="dialog-head"><h2 id="lobby-dialog-title" x-text="dialog==='new'?'随机开一局':'结束本局'"></h2><button aria-label="关闭" @click="dialog=''" :disabled="busy">×</button></div>
+<section class="dialog" role="dialog" aria-modal="true" aria-labelledby="lobby-dialog-title"><div class="dialog-head"><h2 id="lobby-dialog-title" x-text="dialog==='new'?'新开一局':'结束本局'"></h2><button aria-label="关闭" @click="dialog=''" :disabled="busy">×</button></div>
 <form x-show="dialog==='new'" @submit.prevent="openGame()">
-<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
-<label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
-<label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
-<div x-html="landingInput"></div>
-<div x-html="matchRuleInputs"></div>
+<div x-html="gameSetupInputs"></div>
 <button class="primary wide" :disabled="busy || !matchRules.length || !landingValid()">开始对局</button></form>
 <form x-show="dialog==='end'" @submit.prevent="endGame()">
 <p x-text="'结束对局 '+gameId.slice(0,8)+' 后，将停止本局所有正在进行的 Agent，并关闭邀请。已有记录可继续复盘。'"></p>

@@ -7,8 +7,14 @@
 <script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/app.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="observatory" @keydown.escape.window="panel=''; picked=null">
 <header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div>
-<div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button @click="openPrompt()" :disabled="!keys" class="outline">⧉ <span>Agent 提示词</span></button><button class="primary" @click="panel='new'">＋ 新开一局</button></div></header>
-<main><div class="page-title"><div><p class="eyebrow">管理工作台</p><h1 x-text="mode==='sky'?'地面天球':mode==='orbit'?'恒星系全览':'银道巡览'"></h1></div>
+<div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button class="primary" :disabled="initializing || submitting" @click="panel='new';prepareGameForm()">＋ 新开一局</button><form method="post" action="/logout"><button>退出登录</button></form></div></header>
+<main><section class="lobby-bar" x-show="currentMatch" x-cloak aria-label="当前对局">
+<div>当前对局 <strong x-text="world?.title"></strong> · <span :title="currentMatch?.id" x-text="currentMatch?.id.slice(0,8)"></span></div>
+<span class="note" x-show="currentMatch && !currentMatch.open">已结束</span>
+<div x-show="gameId"><button @click="copyInvite()" :disabled="inviting" x-text="copied?'已复制提示词':'复制提示词'"></button></div></section>
+<section class="sidecard lobby-secret" x-cloak x-show="gameId && keys?.gamePassword"><label>本局结束密码<input type="password" readonly :value="keys?.gamePassword" @focus="$event.target.select()"></label><p class="note">本浏览器已记住密码。</p></section>
+<div x-html="inviteDetails"></div>
+<div class="page-title"><div><p class="eyebrow">管理工作台</p><h1 x-text="mode==='sky'?'地面天球':mode==='orbit'?'恒星系全览':'银道巡览'"></h1></div>
 <div class="tabs" role="tablist" aria-label="视图"><template x-for="tab in tabs" :key="tab.id"><button role="tab" :aria-selected="mode===tab.id" :class="{active:mode===tab.id}" @click="switchMode(tab.id)"><span x-text="tab.glyph"></span> <span x-text="tab.label"></span></button></template></div></div>
 <div class="workgrid"><section class="instrument">
 <div class="viewport" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的天文视图">
@@ -51,13 +57,8 @@
 <div class="backdrop" x-cloak x-show="panel" @click.self="panel=''"><section class="dialog" role="dialog" aria-modal="true" :aria-label="dialogTitle()">
 <div class="dialog-head"><h2 x-text="dialogTitle()"></h2><button aria-label="关闭" @click="panel=''">×</button></div>
 <template x-if="panel==='new'"><form @submit.prevent="newWorld()">
-<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
-<label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
-<label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
-<div x-init="landingRangeChanged()" x-html="landingInput"></div>
-<div x-init="loadMatchRules()" x-html="matchRuleInputs"></div>
-<p class="note">每局从数据库中已有的系统抽取。站点位于距太阳 10 pc 以内，探测深度由测光误差决定。</p><button class="primary wide" :disabled="submitting || !matchRules.length || !landingValid()">开始对局</button></form></template>
-<template x-if="panel==='prompt'"><div><label x-show="keys?.gamePassword">本局结束密码<input type="password" readonly :value="keys?.gamePassword" @focus="$event.target.select()"></label><label>发送给 Agent 的邀请提示词<textarea readonly rows="4" :value="promptText()"></textarea></label><button class="primary wide" @click="copyPrompt()" x-text="copied?'已复制':'复制提示词'"></button></div></template>
+<div x-html="gameSetupInputs"></div>
+<button class="primary wide" :disabled="submitting || !matchRules.length || !landingValid()">开始对局</button></form></template>
 <template x-if="panel==='edit'"><form @submit.prevent="saveEdit()">
 <label>观测站所在天体<select x-model="stationChoice" :disabled="fixedSite"><template x-for="b in solids()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
 <p class="note" x-text="world?.bodies.find(b=>b.key===stationChoice)?.note"></p><details><summary>调整天体参数</summary><label>编辑天体<select x-model="editKey" @change="loadEdit()"><template x-for="b in solids()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>

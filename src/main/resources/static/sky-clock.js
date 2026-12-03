@@ -10,6 +10,20 @@ const skyClock=(()=>{
  };
 })();
 
+// Benchmark durations use SI seconds, independent of the landing body's rotation.
+function formatDuration(seconds){
+ if(!Number.isFinite(seconds)||seconds<0)return '—';
+ if(seconds===0)return '0 秒';
+ if(seconds<0.001)return '不足 1 毫秒';
+ let days=Math.floor(seconds/86400);
+ let ms=Math.round((seconds%86400)*1000);
+ if(ms===86400000){days++;ms=0;}
+ if(!days && ms<1000)return ms+' 毫秒';
+ const hours=Math.floor(ms/3600000),minutes=Math.floor(ms/60000)%60;
+ const parts=[[days,'天'],[hours,'小时'],[minutes,'分钟'],[(ms%60000)/1000,'秒']];
+ return parts.filter(([amount])=>amount>0).map(([amount,unit])=>amount+' '+unit).join(' ');
+}
+
 // Free browsing applies a time immediately. In an Agent run it is a draft until
 // an observation with a thought and reason is submitted. Live clocks are read-only.
 function skySiteControls(){

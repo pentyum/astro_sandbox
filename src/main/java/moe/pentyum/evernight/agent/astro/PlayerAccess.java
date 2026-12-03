@@ -65,8 +65,8 @@ final class PlayerAccess {
         catch(IllegalStateException expired){return false;}
     }
     static boolean loggedIn(HttpServletRequest req){return hasFlag(req.getSession(false),SESSION_FLAG);}
-    static boolean canWatch(HttpSession session,boolean allowAdmin){
-        return hasFlag(session,SPECTATOR_FLAG)||(allowAdmin&&hasFlag(session,SESSION_FLAG));
+    static boolean canWatch(HttpSession session){
+        return hasFlag(session,SPECTATOR_FLAG)||hasFlag(session,SESSION_FLAG);
     }
     @GetMapping(value="/spectator/login",produces="text/html")
     ClassPathResource spectatorForm(){return new ClassPathResource("pages/spectator-login.html");}
@@ -89,7 +89,8 @@ final class PlayerAccess {
         return redirect("/spectator/login");
     }
     @GetMapping(value="/login", produces="text/html")
-    ResponseEntity<ClassPathResource> form(){
+    ResponseEntity<?> form(HttpServletRequest request){
+        if(loggedIn(request))return redirect("/");
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ClassPathResource("pages/login.html"));
     }
     @PostMapping(value="/login",consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)

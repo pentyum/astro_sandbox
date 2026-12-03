@@ -1,6 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.util.*;
+import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
@@ -11,27 +12,34 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 @RestController
 @RequestMapping("/api")
 final class WorldApi {
-    final WorldFactory factory;final WorldStore store;final Sky sky;final Population population;final int agentPort,webPort;final String agentPublicUrl;final TargetIndex targets;
-    WorldApi(WorldFactory factory,WorldStore store,Sky sky,Population population,TargetIndex targets,org.springframework.core.env.Environment env){this.targets=targets;this.webPort=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);this.agentPublicUrl=env.getProperty("ASTRO_AGENT_PUBLIC_URL","").strip();this.agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);this.factory=factory;this.store=store;this.sky=sky;this.population=population;}
+    final WorldFactory factory;final WorldStore store;final Sky sky;final Population population;final TargetIndex targets;
+    private final Environment env;private final String publicUrl;
+    WorldApi(WorldFactory factory,WorldStore store,Sky sky,Population population,TargetIndex targets,Environment env){
+        this.factory=factory;this.store=store;this.sky=sky;this.population=population;this.targets=targets;
+        this.env=env;this.publicUrl=env.getProperty("ASTRO_WEB_PUBLIC_URL","").strip();
+    }
     @PostMapping("/admin/archives/{id}/world") WorldStore.Keys manageRun(@PathVariable UUID id){return store.manageRun(id.toString());}
     record Adoption(String agentKey){}
     @PostMapping("/world/adopt") WorldStore.Keys adopt(@RequestBody Adoption request){return store.adopt(request.agentKey());}
     @GetMapping("/observe/endpoint") Map<String,Object> endpoint(jakarta.servlet.http.HttpServletRequest req){
-        return Map.of("agentPort",agentPort,"agentPublicUrl",agentPublicUrl,"adminLoginAvailable",req.getLocalPort()!=webPort);
+        return Map.of("agentPort",req.getLocalPort(),"agentPublicUrl",publicUrl,"adminLoginAvailable",true);
     }
     @GetMapping("/population") Population.Info population(@RequestHeader("X-Owner-Key") String token){store.owner(token);return population.info();}
     @PostMapping("/population/regenerate") Population.Info regenerate(@RequestHeader("X-Owner-Key") String token,@RequestBody Population.Rules rules){store.owner(token);return population.regenerate(rules);}
     @GetMapping("/world") Object info(@RequestHeader("X-Owner-Key") String key){
-        return describe(store.ownerGame(key));
+        var result=new LinkedHashMap<>(describe(store.ownerGame(key)));
+        result.put("match",store.adminMatch(key));
+        return result;
     }
-    Object describe(WorldStore.Game game){
+    Map<String,Object> describe(WorldStore.Game game){
         World w=game.world();Stars.Star h=sky.stars.keys.get(w.hostKey());
         Map<String,List<Vec>> tracks=new LinkedHashMap<>();
         for(Body b:w.bodies())if(b.orbit()!=null){
             List<Vec> path=new ArrayList<>();for(int i=0;i<=180;i++)path.add(orbit(b.orbit(),b.orbit().periodDays()*DAY*i/180,frame(b.orbit(),h)).p());tracks.put(b.key(),path);
         }
         Map<String,String> skyKeys=new HashMap<>();for(Body b:w.bodies())skyKeys.put(WorldStore.opaque(w.salt(),"local/"+b.key()),b.key());
-        return Map.ofEntries(Map.entry("stationRule",game.rule()),Map.entry("disputed",factory.disputed(w)),Map.entry("agentPort",agentPort),Map.entry("agentPublicUrl",agentPublicUrl),Map.entry("skyKeys",skyKeys),Map.entry("title",w.title()),Map.entry("solar",w.solar()),Map.entry("stationKey",w.stationKey()),Map.entry("hostPc",h.p),Map.entry("bodies",w.bodies()),Map.entry("tracksKm",tracks),
+        int port=env.getProperty("local.server.port",Integer.class,env.getRequiredProperty("server.port",Integer.class));
+        return Map.ofEntries(Map.entry("stationRule",game.rule()),Map.entry("disputed",factory.disputed(w)),Map.entry("agentPort",port),Map.entry("agentPublicUrl",publicUrl),Map.entry("skyKeys",skyKeys),Map.entry("title",w.title()),Map.entry("solar",w.solar()),Map.entry("stationKey",w.stationKey()),Map.entry("hostPc",h.p),Map.entry("bodies",w.bodies()),Map.entry("tracksKm",tracks),
                 Map.entry("rangePc",Stars.RANGE),Map.entry("limitingG",Stars.LIMIT),Map.entry("confirmedHosts",factory.confirmedHosts()));
     }
     @GetMapping("/world/scene") Object state(@RequestHeader("X-Owner-Key") String key,@RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){

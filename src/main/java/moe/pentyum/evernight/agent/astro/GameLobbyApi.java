@@ -4,7 +4,6 @@ import moe.pentyum.evernight.agent.interaction.AgentModels;
 import java.time.Duration;
 import java.util.*;
 import jakarta.servlet.http.*;
-import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseCookie;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -13,10 +12,10 @@ import org.springframework.web.bind.annotation.*;
 final class GameLobbyApi {
     private static final String BASE="/api/watch/games";
     private final WorldStore store;private final Population population;private final RunJournal journal;
-    private final JdbcTemplate db;private final boolean publicHttps;
-    GameLobbyApi(WorldStore store,Population population,RunJournal journal,JdbcTemplate db,Environment env){
+    private final JdbcTemplate db;private final ProxySource source;
+    GameLobbyApi(WorldStore store,Population population,RunJournal journal,JdbcTemplate db,ProxySource source){
         this.store=store;this.population=population;this.journal=journal;this.db=db;
-        publicHttps=env.getProperty("ASTRO_WEB_PUBLIC_URL","").startsWith("https://");
+        this.source=source;
     }
     private static String cookieName(String id){return "ASTRO_GAME_"+id;}
     private static String cookie(HttpServletRequest req,String id){
@@ -25,7 +24,7 @@ final class GameLobbyApi {
     }
     private void remember(HttpServletRequest req,HttpServletResponse res,String id,String password,Duration age){
         var c=ResponseCookie.from(cookieName(id),password).path(BASE+"/"+id).httpOnly(true).sameSite("Strict")
-                .secure(req.isSecure()||publicHttps).maxAge(age).build();
+                .secure(source.secureCookie(req)).maxAge(age).build();
         res.addHeader("Set-Cookie",c.toString());
     }
     @GetMapping("/api/watch/rule-definitions") List<ObservationRules.Control> ruleDefinitions(){return ObservationRules.CONTROLS;}
@@ -65,6 +64,7 @@ final class GameLobbyApi {
     List<Map<String,Object>> active(byte[] owner){
         var agents=db.queryForList("""
             SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
+                   COALESCE(CAST(JSON_VALUE(s.event,'$.sourceIp') AS CHAR CHARACTER SET ascii),h.registration_ip) AS sourceIp,m.elapsedObservationSeconds,
                    COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,
                    LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
                    station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
@@ -105,7 +105,7 @@ final class GameLobbyApi {
     Object close(@PathVariable UUID id,@RequestBody(required=false) Close input,HttpServletRequest req,HttpServletResponse res){
         String game=id.toString(),password=input==null||input.gamePassword()==null||input.gamePassword().isEmpty()
                 ?cookie(req,game):input.gamePassword();
-        journal.closeGame(game,password,req.getRemoteAddr());
+        journal.closeGame(game,password,source.address(req));
         remember(req,res,game,"",Duration.ZERO);
         return Map.of("gameId",game,"closed",true);
     }

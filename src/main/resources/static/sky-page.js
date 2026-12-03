@@ -13,7 +13,7 @@ document.addEventListener('alpine:init',()=>{
    try{return JSON.parse(sessionStorage.getItem(saved)||'null');}catch{return null;}
   }
   return {
-   watch:spectatorSky(),observer:observerSky(),god:watchPath(),canWatch:false,switching:true,error:'',
+   watch:spectatorSky(),observer:observerSky(),god:watchPath(),canWatch:false,admin:false,switching:true,error:'',
    get sky(){return this.god?this.watch:this.observer;},
    get heading(){
     if(this.god)return this.watch.run?'实时观测':this.watch.station?this.watch.station+'星空':'正在载入星空';
@@ -55,7 +55,8 @@ document.addEventListener('alpine:init',()=>{
       if(shown===god)continue;
       const response=await fetch('/api/replay/self',{cache:'no-store'});
       if(!response.ok)throw Error('无法确认当前视角权限');
-      this.canWatch=(await response.json()).view==='spectator';
+      const identity=await response.json();
+      this.canWatch=identity.view==='spectator';this.admin=identity.admin===true;
       if(closed)return;
       const handoff=this.rememberView();
       // Keep the last frame visible while loading, but stop its stream and clock.

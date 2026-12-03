@@ -3,7 +3,6 @@ package moe.pentyum.evernight.agent.astro;
 import java.math.BigDecimal;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -16,9 +15,8 @@ class AgentReplayLinkTest {
         when(journal.register(anyString(),anyString(),any())).thenReturn(run);
         when(journal.status(anyString())).thenReturn(run);
         when(journal.submit(anyString(),anyString(),anyString(),any())).thenReturn(
-                new RunJournal.Reply(4,"final","finished",null,BigDecimal.TEN,0));
-        var env=new MockEnvironment().withProperty("ASTRO_WEB_PUBLIC_URL","http://old.example:8766");
-        var api=MockMvcBuilders.standaloneSetup(new JournalApi(journal,null,env)).build();
+                new RunJournal.Reply(4,"final","finished",null,BigDecimal.TEN,0,null));
+        var api=MockMvcBuilders.standaloneSetup(new JournalApi(journal,null,new ProxySource(new org.springframework.mock.env.MockEnvironment()))).build();
         String guide="https://sky.example:9443/astro/api/agent/AGENT.md";
         api.perform(post("/api/agent/runs").header("Authorization","Bearer invite").header("X-Astro-Guide-URL",guide)
                 .contentType("application/json").content("{\"name\":\"A\",\"harness\":\"test\",\"model\":\"test\"}"))
@@ -27,9 +25,9 @@ class AgentReplayLinkTest {
         api.perform(get("/api/agent/run").header("Authorization","Bearer demo").header("X-Forwarded-Proto","https")
                 .header("X-Forwarded-Host","observatory.example").header("X-Forwarded-Prefix","/demo"))
                 .andExpect(jsonPath("$.replayUrl").value("https://observatory.example/demo/replay"));
-        api.perform(get("http://[::1]:8768/api/agent/run").header("Authorization","Bearer demo")
-                .with(r->{r.setLocalPort(8768);return r;}))
-                .andExpect(jsonPath("$.replayUrl").value("http://[::1]:8766/replay"));
+        api.perform(get("http://[::1]:9444/api/agent/run").header("Authorization","Bearer demo")
+                .with(r->{r.setLocalPort(8766);return r;}))
+                .andExpect(jsonPath("$.replayUrl").value("http://[::1]:9444/replay"));
         for(String host:new String[]{"first.example","another.example"}){
             api.perform(post("http://"+host+":8000/api/agent/steps").header("Authorization","Bearer demo")
                     .header("Idempotency-Key","one-final").contentType("application/json").content("{\"type\":\"final\",\"text\":\"报告\"}"))

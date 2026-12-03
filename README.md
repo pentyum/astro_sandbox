@@ -1,18 +1,18 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.1.3。[更新日志](CHANGELOG.md)
+当前版本为 1.1.4。[进入原星观测台](https://protostar.pentyum.moe/) · [更新日志](CHANGELOG.md)
 
-观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
+观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员从首页标题栏选择「管理员登录」后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
 ## 开局与数据库
 
-Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首次运行时生成。每个宿主、种子和生成分布决定一套模型，保存在 `observatory_system`。抽取新局只选系统与落点，并创建独立的观测密钥。可在「行星生成设置」中修改种子、行星数、卫星数、轨道间距、偏心率、双星概率、反照率、自转和轴倾角分布。点击确认后，应用在同一事务中发布新版目录。真实行星和既有对局保留。对单局天体的手工调整会另存新局，具有自定义参数的天体会显示相应标记。
+Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首次运行时生成。每个宿主、种子和生成分布决定一套模型，保存在 `observatory_system`。抽取新局只选系统与落点，并创建独立的观测密钥。可在「行星生成设置」中修改种子、行星数、卫星数、轨道间距、偏心率、反照率、自转和轴倾角分布。点击确认后，应用在同一事务中发布新版目录。新局只随机生成行星和卫星。恒星和伴星使用真实星表及观测记录，真实行星和既有对局保留。对单局天体的手工调整会另存新局，具有自定义参数的天体会显示相应标记。
 
 太阳系收录 8 颗大行星和 20 颗主要卫星。太阳系外采用 NASA 已确认行星目录，保留档案中的争议标记和参数缺测。确认的是天体身份，模型会为缺测的相位、轨道朝向、半径、反照率或自转提供补值。10 pc 样本中有 124 条已收录行星记录，匹配到 63 个宿主，其中 14 条带档案争议标记。已识别的共宿主组件共享系统；已知行星系统优先使用收录成员。太阳系外真实卫星筛选目前没有合格落点。
 
 ## 接口
 
-管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「复制提示词」使用浏览器当前访问入口的协议、主机、端口和部署路径生成手册 URL，邀请密钥放在 Authorization 请求头。每次登记只签发一枚运行密钥 `runKey`。
+观测台默认监听 `0.0.0.0:8766`。网页、管理员登录（`/login`）和 Agent HTTP 接口（`/api/agent/`）共用此端口。前端的「复制提示词」使用浏览器当前访问入口的协议、主机、端口和部署路径生成手册 URL，邀请密钥放在 Authorization 请求头。每次登记只签发一枚运行密钥 `runKey`。
 
 | 接口 | 用途 |
 |---|---|
@@ -42,23 +42,25 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 | 身份 | 入口和权限 |
 |---|---|
-| 管理员 | 本机 `/login`。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
+| 管理员 | 在本机或公网网页的「管理员登录」输入管理员密码。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
 | 未登录访客 | 首页进入 `/observe`，未入局时显示当前时刻的杭州地平星空。可调整地球经纬度和北京时间，或同步系统时间。预览接口 `GET /api/observe/earth` 按次编号，返回与 Agent 相同的匿名观测字段。点选可读取该时刻的方位角、地平高度角、视星等、视向速度、角直径及可用的光谱型和亮面比例。在 `/replay` 输入 runKey 后，可查看该运行的进度、观测目的、理由、结论、逐步编号和原始星表。运行中每约 2.5 秒更新进度。全局直播名单、真实天体映射及视频需要额外权限。 |
 | 持 key 的登录用户 | 观众密码和本次 runKey 同时有效时，可逐步查看真值、完整可见天空和真实天体引用。本次运行结束后可生成或下载本次视频。 |
 | 观众 | 在 `/spectator/login` 输入观众密码后进入 `/watch`，选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。自由浏览默认从杭州（北纬 30.2741°、东经 120.1551°）开始。可按北京时间（UTC+8）选择日期和时刻，或按分钟、小时、天和周前进及回退。勾选「同步系统时间」后，时钟跟随浏览器设备的当前时间，天球约每 5 秒刷新一次。 |
-| Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。专用端口只提供 Agent 接口。 |
+| Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。Agent 通过同一站点的 `/api/agent/` 访问。 |
 
 观众在页面上方选择对局，左侧的本局 Agent 名单每约 2.4 秒刷新，点击可切换直播。天球上方可以查找可见天体。右侧显示当前落点的温度与详细参数，默认展开物理性质，点击组名可展开轨道或自转与历法。空局等待 Agent 加入时，天球和右侧天体资料取自该局保存的落点，初始经纬度和时刻与 Agent 开局一致。在恒星系全览的右栏选择「跟随天体」，再点「移动到该天体」即可沿用当前经纬度和时刻，从所选天体浏览地平天球。观众也可从直播进入该恒星系自由浏览，点名单中的 Agent 返回直播。「杭州此刻」回到当前北京时间的地球杭州站。每行显示 Agent 署名、最近步骤、自报的模型和 Harness、恒星系、落点天体及当前站点经纬度。卫星落点同时显示母行星。模型图标按自报的模型标识匹配，未匹配时显示模型名缩写。图标随服务分发，来源为 [Lobe Icons 2.13.0](https://github.com/lobehub/lobe-icons/tree/141ca93e765a089fe445164614751e507d9b27b2)，附 [MIT 许可](src/main/resources/static/vendor/model-icons/LICENSE.txt)。
 
 对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户可直接在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。访客在同一浏览器补登观众后可继续同一局的真值回放。退出本局会移除本次运行授权；退出登录会清除整个浏览器会话。
 
-网页顶部在品牌名旁显示当前平台版本。新局默认勾选「告知开局限定范围」，登记和状态回执在 `stationRule.landingScope` 中返回创建者选择的 `area`、`target`、`realOnly`。手动指定的落点名称和编号始终保密。关闭此规则或读取缺少原始筛选记录的旧局时，回执省略范围。开局规则「允许联网搜索」默认开启，Agent 从登记和状态回执的 `stationRule.allowWebSearch` 读取该设置，由 Agent 或其 Harness 执行。
+直播名单的来源 IP 取最近一次提交的连接地址，尚无提交时显示登记 IP。时间不可倒退的对局还独立记录每位 Agent 的观测跨度 `elapsedObservationSeconds`（秒），从开局 `t=0` 到最后一次成功观测的开快门时刻。直播、状态和复盘分别展示观测跨度与累计曝光；已有运行可从保存的观测步骤计算。
+
+网页顶部在品牌名旁显示当前平台版本。新局默认勾选「告知开局限定范围」，登记和状态回执在 `stationRule.landingScope` 中返回创建者选择的 `area`、`target`、`realOnly`。`allowedGeneratedLandingTypes` 明确列出允许的随机落点类型；新局的 `catalogueStarsOnly` 为真。手动指定的落点名称和编号始终保密。关闭此规则或读取缺少原始筛选记录的旧局时，回执省略范围。开局规则「允许联网搜索」默认开启，Agent 从登记和状态回执的 `stationRule.allowWebSearch` 读取该设置，由 Agent 或其 Harness 执行。
 
 观众可以在页首切换到观测者视角。跟随 Agent 时显示它最近一次收到的匿名星表，首次观测前显示等待状态。两个视角共用同一页面、天球画布和时间地点控件。切换时保留天球朝向和缩放，浏览器的前进、后退也可切回原视角。在选中对局的自由浏览中切换到观测者视角，也会保留当前天体和时刻，只显示匿名测量。观测者在地球杭州自由浏览时右栏显示「地球」，在对局内显示「未知天体」。
 
 ## 对局的创建与结束
 
-观众登录后点击「随机开一局」，选择恒星系范围、真实天体筛选、行星或卫星落点，以及站点和时间规则。创建成功后，点击本局的「复制提示词」发给 Agent；Agent 页面使用邀请加入已有对局。一个对局可以有多个 Agent，所有 Agent 自己提交最终结论之后，本局仍可接受新邀请，直到开局者结束对局。
+观众和管理员登录后点击「新开一局」，选择恒星系范围、真实天体筛选、行星或卫星落点，以及站点和时间规则。创建或选中开放对局后，点击当前对局编号旁的「复制提示词」邀请 Agent 加入。管理台的自动预览不显示邀请。一个对局可以有多个 Agent，所有 Agent 自己提交最终结论之后，本局仍可接受新邀请，直到开局者结束对局。
 
 观众和管理员可在范围选项下方指定开局天体，留空时仍先随机选恒星系，再从该系随机选符合条件的落点。候选不超过 30 个时直接列出，超过 30 个时输入至少两个字符后匹配天体名、母天体或恒星系；每次最多展示 50 个结果。切换范围会清除原选择。已登录的开局者可通过 `GET /api/watch/landings?area=solar&target=moon&realOnly=true` 查询，从结果中取 `id` 作为开局请求的 `landing` 对象（含 `generation`、`hostKey`、`bodyKey`）。服务端按同一范围复核，并检查所选目录版本。
 
@@ -88,7 +90,7 @@ Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。�
 
 Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
 
-管理员的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并保留本次登记的 harness 与模型。旧档缺少开局版本时显示「未记录」。已有成片可在复盘页点击「重新生成配音视频」更新。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
+管理员的[观测存档](http://127.0.0.1:8766/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑模型与 Harness」可修正本次运行的名称，支持单独修改一项。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。已有成片可在复盘页点击「重新生成配音视频」更新。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
 
 完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
@@ -118,7 +120,7 @@ V 是 Johnson V（Vega 星等）。2026-12-03 按太阳附近的目录 G 分层�
 - **Hipparcos** 提供 82,267 条。采用主目录 Johnson V 字段并保留 H7 来源标志，仅使用明确的 HIP 对应或传播到 J1991.25 后 2 角秒内的唯一位置对应。H49 标为合光或匹配不唯一时不将该值分配给成员。[Hipparcos 主目录和字段定义](https://heasarc.gsfc.nasa.gov/w3browse/star-catalog/hipparcos.html)
 - **SIMBAD** 补充 82,775 条，使用精确 Gaia DR3 标识、V 滤镜、Vega 系统、已注明文献且质量标志 A–D 的记录。排除冲突标识、标识共享和已识别的合光情况。每条保存原始质量与文献号，其中 80,698 条标为 D。两个来源都有合格数据的 71,440 个源上，星等差绝对值的中位数为 0.01 mag。[SIMBAD TAP](https://simbad.cfa.harvard.edu/simbad/sim-tap)
 - **缺测分布**。G ≤ 6 的 595 个缺测源中，555 个涉及合光、成员或身份歧义，19 个未通过质量或星等系统筛选，21 个没有可采纳记录。48 个等面积银道天区中，G ≤ 6 的 V 覆盖率为 84.1%–97.2%。按纯几何距离在日心和 62 个 10 pc 边界站点重算，已收录的 V ≤ 6 源全天有 4,446–4,542 个；该检查未加入视线尘埃变化。
-- **模型标定**。V 的速度响应和随机恒星的表面亮度按黑体谱积分 Bessell V 能量响应，视线消光按同一响应积分归一到 550 nm 的 Zhang 等人消光曲线。太阳取绝对 V 星等 4.82。反射天体使用原有灰色几何反照率、各照明源的 V 通量及原有相位和掩食几何。[SVO Bessell V 通带](https://svo2.cab.inta-csic.es/theory/fps/fps.php?ID=Generic/Bessell.V) · [消光曲线](https://zenodo.org/records/7811871) · [Willmer 太阳星等](https://mips.as.arizona.edu/~cnaw/sun.html)
+- **模型标定**。V 的速度响应按黑体谱积分 Bessell V 能量响应，视线消光按同一响应积分归一到 550 nm 的 Zhang 等人消光曲线。太阳取绝对 V 星等 4.82。反射天体使用原有灰色几何反照率、各照明源的 V 通量及原有相位和掩食几何。[SVO Bessell V 通带](https://svo2.cab.inta-csic.es/theory/fps/fps.php?ID=Generic/Bessell.V) · [消光曲线](https://zenodo.org/records/7811871) · [Willmer 太阳星等](https://mips.as.arizona.edu/~cnaw/sun.html)
 
 工作库以 `observer_johnson_v.star_key` 与 `observer_star` 关联，保留星等、来源、标识、质量及缺测原因。建好 `observer_star` 后运行 `python3 import_johnson_v.py --fetch`，本地已有参考快照时用 `python3 import_johnson_v.py` 即可重建。缺测清单在数据盘的 `observer-reference/johnson-v-missing.tsv.gz`，按 G 从亮到暗排列。既有对局无需重新生成行星，旧复盘保留当时实际记录的波段。
 
@@ -139,10 +141,10 @@ mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.1.3.jar
+java -jar target/observatory-1.1.4.jar
 ```
 
-第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。直连 Agent 专用端口时，复盘地址切换到同主机的网页端口。使用反向代理或 FRP 时，从开局页面所在的访问入口转发同一路径前缀下的 `api/agent/`，让 Agent 能用复制的 URL 获取手册、下载客户端并参加对局。
+第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。
 
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
@@ -159,7 +161,7 @@ Gaia DR4 首批增补使用近邻星动力学表自带的 DR3 编号与文献光
 
 观众密码首次启动时随机生成，保存在 `~/.config/astro-observatory/spectator-password`，文件权限为 `0600`。可用 `ASTRO_SPECTATOR_PASSWORD_FILE` 指定已有的密码文件，重启服务后生效。面向公网使用 HTTPS 传输密码、密钥和浏览器会话。
 
-管理员口令保存在 `~/.config/astro-observatory/admin-password`，可用 `ASTRO_ADMIN_PASSWORD_FILE` 指定口令文件。升级时，服务会将旧的默认文件 `player-password` 改名并沿用原口令；已有的 `admin-password` 优先。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
+管理员口令保存在 `~/.config/astro-observatory/admin-password`，可用 `ASTRO_ADMIN_PASSWORD_FILE` 指定口令文件。升级时，服务会将旧的默认文件 `player-password` 改名并沿用原口令；已有的 `admin-password` 优先。浏览器会话空闲 8 小时后失效。Agent 令牌只用于 Agent 接口。
 
 新局默认勾选「观测时间不可倒退」。管理员开局 `POST /api/worlds` 和已登录观众开局 `POST /api/watch/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。已有对局沿用保存的设置。
 

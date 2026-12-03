@@ -47,6 +47,9 @@ class GameLifecycleTest {
         assertNull(rule.lat());assertNull(rule.lon());
         assertFalse(rule.allowWebSearch());
         assertEquals(new Population.LandingScope("solar","moon",false),rule.landingScope());
+        assertEquals(java.util.List.of("moon"),rule.landingScope().allowedGeneratedLandingTypes());
+        assertTrue(new Population.LandingScope("any","planet",true).allowedGeneratedLandingTypes().isEmpty());
+        assertNull(json.readValue("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false}",Population.LandingScope.class).catalogueStarsOnly());
         assertEquals(rule,store.invite(id).get("stationRule"));
         var agent=journal.register("Bearer "+opened.get("agentKey"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
         assertEquals(rule,agent.get("stationRule"));
@@ -71,7 +74,7 @@ class GameLifecycleTest {
             assertEquals(disclose,rule.revealLandingScope());
             var fields=json.valueToTree(rule);
             if(disclose){
-                assertEquals(json.readTree("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false}"),fields.get("landingScope"));
+                assertEquals(json.readTree("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false,\"allowedGeneratedLandingTypes\":[\"planet\",\"moon\"],\"catalogueStarsOnly\":true}"),fields.get("landingScope"));
             }else assertFalse(fields.has("landingScope"));
             assertFalse(fields.toString().contains("ganymede"));
             if(disclose){assertNull(rule.lat());assertNull(rule.lon());}
@@ -83,6 +86,10 @@ class GameLifecycleTest {
         var options=new WorldFactory.Options("solar","moon",true,null,null,null,null,false,true);
         var rule=store.newRule(options);
         var first=store.open(population.draw(options),rule);var second=store.open(population.draw(options),rule);
+        var preview=store.save(population.draw(options),rule);
+        assertFalse(store.adminMatch(preview.ownerKey()).listedOrPlayed());
+        var context=store.adminMatch(first.keys().ownerKey());
+        assertEquals(new WorldStore.AdminMatch(first.gameId(),true,true),context);
         var reg=new RunJournal.Registration("同名","HTTP","test");String invite="Bearer "+first.keys().agentKey();
         var a=journal.register(invite,"127.0.0.1",reg);
         String alias="Bearer "+store.invite(first.gameId()).get("agentKey");
@@ -97,6 +104,8 @@ class GameLifecycleTest {
         assertFalse(store.room(first.gameId(),false).closed());
         journal.closeGame(first.gameId(),first.gamePassword(),"127.0.0.1");
         journal.closeGame(first.gameId(),first.gamePassword(),"127.0.0.1");
+        assertFalse(store.adminMatch(store.manageRun((String)a.get("runId")).ownerKey()).open());
+        assertEquals(second.gameId(),store.adminMatch(store.adopt(second.keys().agentKey()).ownerKey()).id());
         assertEquals("final",journal.savedReply((String)a.get("runId"),1).type());
         assertEquals("game_end",journal.savedReply((String)b.get("runId"),1).type());
         assertEquals(1,journal.status("Bearer "+b.get("runKey")).get("steps"));

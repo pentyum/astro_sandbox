@@ -5,9 +5,6 @@ import java.util.*;
 import java.util.regex.*;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
-import org.apache.catalina.connector.Connector;
-import org.springframework.boot.web.server.WebServerFactoryCustomizer;
-import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.context.annotation.*;
 import org.springframework.core.env.Environment;
 import org.springframework.core.Ordered;
@@ -27,18 +24,6 @@ class AgentListener {
         "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
     private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/preview","/api/watch/sky","/api/watch/target");
-    @Bean WebServerFactoryCustomizer<TomcatServletWebServerFactory> agentConnector(Environment env){
-        return factory->{
-            addConnector(factory,env,"ASTRO_AGENT",8768);
-            addConnector(factory,env,"ASTRO_WEB",8766);
-        };
-    }
-    private static void addConnector(TomcatServletWebServerFactory factory,Environment env,String config,int defaultPort){
-        int port=env.getProperty(config+"_PORT",Integer.class,defaultPort);
-        if(port<=0)return;
-        var c=new Connector("org.apache.coyote.http11.Http11NioProtocol");c.setPort(port);
-        c.setProperty("address",env.getProperty(config+"_BIND","0.0.0.0"));factory.addAdditionalConnectors(c);
-    }
     private static boolean ownArchive(String path,boolean read,boolean post,HttpServletRequest req){
         Matcher m=ARCHIVE.matcher(path);
         if(!m.matches()||!m.group(1).equals(ReplayAccess.run(req)))return false;
@@ -48,8 +33,6 @@ class AgentListener {
         res.setStatus(303);res.setHeader("Location",to);
     }
     @Bean @Order(Ordered.HIGHEST_PRECEDENCE) OncePerRequestFilter isolateAgent(Environment env){
-        int agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);
-        int publicPort=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);
         String publicOrigin=env.getProperty("ASTRO_WEB_PUBLIC_URL","").replaceFirst("/+$","");
         return new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)throws ServletException,IOException{
@@ -58,21 +41,22 @@ class AgentListener {
                 boolean agentRoute=(read&&Set.of("/api/agent/AGENT.md","/api/agent/astro.py","/api/agent/manifest").contains(path))
                     ||(get&&Set.of("/api/agent/catalog","/api/agent/run").contains(path))
                     ||(post&&Set.of("/api/agent/runs","/api/agent/steps").contains(path));
-                boolean agentPortOnly=req.getLocalPort()==agentPort,publicPortOnly=req.getLocalPort()==publicPort;
                 res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","same-origin");res.setHeader("X-Content-Type-Options","nosniff");
-                if(agentPortOnly&&!agentRoute){res.setStatus(404);return;}
+                if(path.startsWith("/api/agent/")&&!agentRoute){res.setStatus(404);return;}
                 if(!agentRoute&&req.getHeader("Authorization")!=null){res.setStatus(403);return;}
-                boolean admin=!publicPortOnly&&!agentPortOnly&&PlayerAccess.loggedIn(req);
+                boolean admin=!agentRoute&&PlayerAccess.loggedIn(req);
+                boolean adminLogin=path.equals("/login")&&(read||post);
                 boolean sessionExit=post&&(path.equals("/spectator/logout")||path.equals("/replay/leave")
-                    ||(!publicPortOnly&&path.equals("/logout")));
+                    ||path.equals("/logout"));
                 String origin=req.getHeader("Origin");
                 if(!read&&!agentRoute&&origin!=null){
                     String same=req.getScheme()+"://"+req.getHeader("Host");
                     // Native forms can redact Origin; a reverse proxy can also change the backend origin.
-                    boolean sameOriginExit=sessionExit&&"same-origin".equals(req.getHeader("Sec-Fetch-Site"));
-                    if(!same.equals(origin)&&!(publicPortOnly&&origin.equals(publicOrigin))&&!sameOriginExit){res.setStatus(403);return;}
+                    boolean sameOriginBrowser="same-origin".equals(req.getHeader("Sec-Fetch-Site"))
+                        &&(sessionExit||adminLogin||admin);
+                    if(!same.equals(origin)&&!origin.equals(publicOrigin)&&!sameOriginBrowser){res.setStatus(403);return;}
                 }
-                boolean spectator=PlayerAccess.canWatch(req.getSession(false),!publicPortOnly&&!agentPortOnly);
+                boolean spectator=!agentRoute&&PlayerAccess.canWatch(req.getSession(false));
                 req.setAttribute(ReplayAccess.TRUTH_VIEW,spectator);
                 if(read&&path.equals("/")&&!admin){redirect(res,spectator?"/watch":"/observe");return;}
                 if(read&&path.equals("/watch")&&!spectator){redirect(res,"/observe");return;}
@@ -81,15 +65,14 @@ class AgentListener {
                 Matcher blind=AGENT_REPLAY.matcher(path);
                 boolean agentReplayPath=blind.matches();
                 boolean ownAgentReplay=read&&agentReplayPath&&blind.group(1).equals(ReplayAccess.run(req));
-                boolean allowed=agentRoute||admin||sessionExit||ownAgentReplay||(read&&PUBLIC_READ.contains(path))
+                boolean allowed=agentRoute||admin||adminLogin||sessionExit||ownAgentReplay||(read&&PUBLIC_READ.contains(path))
                     ||(post&&(path.equals("/api/spectator/session")||path.equals("/api/replay/session")))
-                    ||(spectator&&(spectatorRoute||ownArchive(path,read,post,req)))
-                    ||(!publicPortOnly&&path.equals("/login")&&(read||post));
+                    ||(spectator&&(spectatorRoute||ownArchive(path,read,post,req)));
                 if(allowed){chain.doFilter(req,res);return;}
-                if(!publicPortOnly&&read&&path.equals("/archives")&&ReplayAccess.run(req)==null){
+                if(read&&path.equals("/archives")&&ReplayAccess.run(req)==null){
                     PlayerAccess.rememberArchive(req);redirect(res,"/login");return;
                 }
-                if(!publicPortOnly&&read&&path.equals("/index.html")){redirect(res,"/login");return;}
+                if(read&&path.equals("/index.html")){redirect(res,"/login");return;}
                 res.setStatus(spectator||(agentReplayPath&&ReplayAccess.run(req)!=null)?403:401);res.setContentType("application/json;charset=UTF-8");
                 if(agentReplayPath)res.getWriter().write("{\"error\":\"需要本次运行的 runKey\"}");
                 else if(!spectator&&(spectatorRoute||ARCHIVE.matcher(path).matches()))

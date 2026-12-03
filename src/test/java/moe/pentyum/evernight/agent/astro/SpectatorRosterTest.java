@@ -26,6 +26,7 @@ class SpectatorRosterTest {
         assertEquals(SpectatorApi.HANGZHOU_LAT,initial.lat());
         assertEquals(SpectatorApi.HANGZHOU_LON,initial.lon());
         var world=spectator.browse(null,"earth",0d,initial.lat(),initial.lon());
+        assertFalse(world.containsKey("gameRule"));
         var realStars=(RunJournal.Truth[])world.get("stars");
         var points=initial.stars().stream().sorted(java.util.Comparator.comparingDouble(RunJournal.Numbered::mag_g)
                 .thenComparingDouble(RunJournal.Numbered::az_deg)).toList();
@@ -63,6 +64,7 @@ class SpectatorRosterTest {
         var id=UUID.fromString(room.gameId());
         assertTrue(lobby.active(store.room(room.gameId(),false).owner()).isEmpty());
         var initial=spectator.browse(id,null,null,null,null);
+        assertEquals(locked,initial.get("gameRule"));
         assertEquals(0d,initial.get("t"));
         assertEquals("ganymede",((Map<?,?>)initial.get("world")).get("stationKey"));
         assertEquals(locked.lat(),initial.get("lat"));assertEquals(locked.lon(),initial.get("lon"));
@@ -96,6 +98,7 @@ class SpectatorRosterTest {
         assertTrue(Arrays.stream(stars).noneMatch(s->s.ref().equals("body:moon")));
         assertTrue(Arrays.stream(stars).anyMatch(s->s.ref().startsWith("star:")&&s.details().spectral_type()!=null));
         var earlier=spectator.browse(id,"primary",-3600d,-12.5,105d);
+        assertEquals(rule,earlier.get("gameRule"));
         assertEquals(-3600d,earlier.get("t"));
         assertFalse(Arrays.stream((RunJournal.Truth[])earlier.get("stars")).anyMatch(s->s.ref().equals("body:primary")));
         assertEquals(w.stationKey(),store.owner(room.keys().ownerKey()).stationKey());
@@ -114,9 +117,12 @@ class SpectatorRosterTest {
         owner=store.inviteOwner(game.agentKey());
         String invite="Bearer "+game.agentKey();
         var a=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner A","openai/gpt-4o"));
+        assertEquals(store.ownerGame(game.ownerKey()).rule(),
+                ((Map<?,?>)spectator.live(UUID.fromString((String)a.get("runId")))).get("gameRule"));
         var b=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner B","自定义模型"));
         String id=(String)a.get("runId"),other=(String)b.get("runId"),token="Bearer "+a.get("runKey");
         var initial=row(id);
+        assertEquals("127.0.0.1",initial.get("sourceIp"));
         assertEquals("太阳系",initial.get("systemName"));
         assertEquals("月球",initial.get("stationName"));assertEquals("地球",initial.get("parentName"));
         assertEquals("openai",initial.get("modelFamily"));assertNull(row(other).get("modelFamily"));
@@ -125,10 +131,11 @@ class SpectatorRosterTest {
         var observation=new RunJournal.Action("observation","记录天区","更换经纬度",null,42d,-12.5,8.125,10d,45d,5d,2d,null);
         var run=UUID.fromString(id);
         assertEquals(new SpectatorApi.LiveObservation(0,null),spectator.liveObservation(run,0));
-        var reply=journal.submit(token,"127.0.0.1",null,observation);
+        var reply=journal.submit(token,"2001:db8::5",null,observation);
         assertEquals(new SpectatorApi.LiveObservation(1,reply.observation()),spectator.liveObservation(run,0));
         assertEquals(new SpectatorApi.LiveObservation(1,null),spectator.liveObservation(run,1));
         var changed=row(id);
+        assertEquals("2001:db8::5",changed.get("sourceIp"));assertNull(changed.get("elapsedObservationSeconds"));
         assertEquals("observation",changed.get("lastType"));assertEquals(1,((Number)changed.get("steps")).intValue());
         assertEquals(42,((Number)changed.get("t")).doubleValue());
         assertEquals(-12.5,((Number)changed.get("lat")).doubleValue());assertEquals(8.125,((Number)changed.get("lon")).doubleValue());

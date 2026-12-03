@@ -1,5 +1,5 @@
 function spectatorSky(){
- let viewer,snapshot,rows=[],stream,poll,active=false,ticket=0,listVersion=0,rosterVersion=0,invitation=null,fallback=false;
+ let viewer,snapshot,rows=[],stream,poll,active=false,ticket=0,listVersion=0,rosterVersion=0,fallback=false;
  async function get(path,options={}){
   const r=await fetch(path,{cache:'no-store',...options});
   if(r.status===401)location.replace('/spectator/login?next=watch');
@@ -20,14 +20,12 @@ function spectatorSky(){
  return {
   ...skySiteControls(),
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'',count:0,event:null,
-  q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
-  games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
-  ...matchRuleForm(),
+  q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',
+  games:[],gameId:'',gameRule:null,dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
+  ...matchRuleForm(),...matchInvitation(),
   async enter(renderer,view){
    viewer=renderer;active=true;this.initializing=true;
    try{
-    this.adminLogin=(await get('/api/observe/endpoint')).adminLoginAvailable;
-    if(!active)return;
     const cached=snapshot && view && view.gameId===this.gameId;
     if(cached){
      if(this.run)this.listen(this.run);
@@ -38,7 +36,7 @@ function spectatorSky(){
    }catch(e){if(active)this.error=e.message;}finally{this.initializing=false;}
   },
   pause(){
-   active=false;listVersion++;rosterVersion++;ticket++;clearTimeout(poll);
+   this.clearInvitation();active=false;listVersion++;rosterVersion++;ticket++;clearTimeout(poll);
    this.stopBrowsing();stream?.close();stream=null;this.dialog='';
   },
   gameLabel(g){return g.systemName+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
@@ -55,8 +53,8 @@ function spectatorSky(){
   },
   async switchGame(id){
    this.stopBrowsing();
-   this.gameId=id;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
-   this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.prompt='';this.copied=false;invitation=null;
+   this.gameId=id;this.gameRule=null;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
+   this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.clearInvitation();
    this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.profile=null;this.count=0;this.pickName='';
    browseGame='';pinned=false;this.moving=false;
    viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',rows,null,null,true,'bary');
@@ -191,6 +189,7 @@ function spectatorSky(){
    finally{if(browseRequest?.controller===controller)browseRequest=null;if(stamp===ticket)this.moving=false;}
   },
   receive(data){
+   if(data.gameRule)this.gameRule=data.gameRule;
    const query=snapshot?.world===data.world?this.q:'';
    const previous=!this.run&&snapshot?.world.stationKey===data.world.stationKey?viewer.selectedId:null;
    snapshot=data;this.error='';this.t=data.t;this.bodies=data.world.bodies;
@@ -233,6 +232,20 @@ function spectatorSky(){
    const east=Math.abs(lon)<=180?lon:((lon%360+540)%360)-180;
    return (lat<0?'南纬 ':'北纬 ')+degrees.format(Math.abs(lat))+'° · '+(east<0?'西经 ':'东经 ')+degrees.format(Math.abs(east))+'°';
   },
+  get gameRuleRows(){
+   const r=this.gameRule;if(!r)return [];
+   return [
+    ['开局限定范围',formatLandingScope(r.landingScope)||'未记录'],
+    ['向 Agent 告知范围',r.revealLandingScope?'是':'否'],
+    ['起始经纬度',r.revealStartCoordinates?'公开':'隐藏'],
+    ['观测站移动',{fixed:'禁止移动',surface:'按地表距离移动',coordinates:'任意经纬度'}[r.movementMode]],
+    ['联网搜索',r.allowWebSearch?'允许':'禁止'],
+    ['观测时间',r.timeForwardOnly?'只可持平或前进':'可前进或回退'],
+    ['白天观测',r.allowDaylightObservation?'允许':'仅限母恒星亮面完全被遮住时'],
+    ['随机测光误差',r.photometricNoise?'开启':'关闭'],
+    ['参考通量标准差',r.fluxNoisePercent+'%（2 等源，60 秒）']
+   ];
+  },
   lines(){const e=this.event;return e?[['观测波段',e.band],['曝光时间',e.exposureSeconds!=null && e.exposureSeconds+' 秒'],['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
   kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'})[k]||k;},
   async openGame(){
@@ -243,19 +256,9 @@ function spectatorSky(){
     this.dialog='';
     clearTimeout(poll);listVersion++;
     const switched=this.switchGame(game.gameId);
-    this.newPassword=game.gamePassword;invitation=game.agentKey;
+    this.newPassword=game.gamePassword;
     await switched;await this.refreshList();
    }catch(e){if(e.message.includes('行星目录已更新'))this.landingRangeChanged();this.error=e.message;}finally{this.busy=false;}
-  },
-  async copyInvite(){
-   const id=this.gameId;if(!id)return;this.inviting=true;this.error='';
-   try{
-    const key=invitation||(await get('/api/watch/games/'+id+'/invite',{method:'POST'})).agentKey;
-    if(id!==this.gameId)return;
-    invitation=key;this.prompt=observationPrompt(key);
-    try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}
-    catch{this.copied=false;Alpine.nextTick(()=>{const field=document.getElementById('watch-invite-prompt');field?.focus();field?.select();});}
-   }catch(e){if(id===this.gameId)this.error=e.message;}finally{this.inviting=false;}
   },
   async endGame(){
    const id=this.gameId;if(!id)return;this.busy=true;this.error='';

@@ -5,7 +5,6 @@ import java.util.*;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.web.util.ForwardedHeaderUtils;
-import org.springframework.web.util.UriComponentsBuilder;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.*;
 import org.springframework.http.*;
@@ -13,12 +12,9 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 final class JournalApi {
-    private final RunJournal journal;private final ReplayVideo video;private final int agentPort,webPort;
-    JournalApi(RunJournal journal,ReplayVideo video,org.springframework.core.env.Environment env){
-        this.journal=journal;this.video=video;
-        agentPort=env.getProperty("ASTRO_AGENT_PORT",Integer.class,8768);
-        int port=env.getProperty("ASTRO_WEB_PORT",Integer.class,8766);
-        webPort=port>0?port:env.getProperty("server.port",Integer.class,8765);
+    private final RunJournal journal;private final ReplayVideo video;private final ProxySource source;
+    JournalApi(RunJournal journal,ReplayVideo video,ProxySource source){
+        this.journal=journal;this.video=video;this.source=source;
     }
     private String replayUrl(HttpServletRequest req){
         String guide=req.getHeader("X-Astro-Guide-URL");
@@ -45,10 +41,7 @@ final class JournalApi {
             }
             if(!Set.of("https","http").contains(Objects.toString(entry.getScheme(),""))||entry.getHost()==null||entry.getRawUserInfo()!=null)
                 throw new IllegalArgumentException();
-            URI replay=entry.resolve("../../replay");
-            if(req.getLocalPort()==agentPort && entry.getPort()==agentPort)
-                replay=UriComponentsBuilder.fromUri(replay).port(webPort).build(true).toUri();
-            return replay.toASCIIString();
+            return entry.resolve("../../replay").toASCIIString();
         }catch(IllegalArgumentException e){throw WorldFactory.bad("请提供实际访问的 HTTP(S) 手册地址");}
     }
     private Object handoff(Map<String,Object> run,String replayUrl){
@@ -56,13 +49,13 @@ final class JournalApi {
         result.put("replayUrl",replayUrl);result.put("userMessage","请立即转交给用户：输入 runKey 即可查看 Agent 视角的运行进度和复盘。登录观众后可查看真值。复盘地址是 "+replayUrl+" ，runKey 是 "+run.get("runKey")+" 。");
         return result;
     }
-    @PostMapping("/api/agent/runs") Object register(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody RunJournal.Registration r,HttpServletRequest req){String url=replayUrl(req);return handoff(journal.register(auth,req.getRemoteAddr(),r),url);}
+    @PostMapping("/api/agent/runs") Object register(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody RunJournal.Registration r,HttpServletRequest req){String url=replayUrl(req);return handoff(journal.register(auth,source.address(req),r),url);}
     @GetMapping("/api/agent/run") Object run(@RequestHeader(value="Authorization",required=false) String auth,HttpServletRequest req){return handoff(journal.status(auth),replayUrl(req));}
     record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl){}
     @PostMapping("/api/agent/steps") Object record(@RequestHeader(value="Authorization",required=false) String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,@RequestBody RunJournal.Action action,HttpServletRequest req){
         String url="final".equals(Objects.toString(action.type(),"").strip())?replayUrl(req):null;
-        var reply=journal.submit(auth,req.getRemoteAddr(),retry,action);
+        var reply=journal.submit(auth,source.address(req),retry,action);
         return url==null?reply:new FinalReceipt(reply,url);
     }
     @GetMapping("/api/agent/catalog") Object read(@RequestHeader(value="Authorization",required=false) String auth,HttpServletRequest req){
@@ -79,6 +72,10 @@ final class JournalApi {
     @GetMapping("/api/archives/{id}/steps/{step}/response") Object reply(@PathVariable UUID id,@PathVariable int step){return journal.savedReply(id.toString(),step);}
     record Filing(boolean archived){}
     @PatchMapping("/api/archives/{id}") Filing file(@PathVariable UUID id,@RequestBody Filing value){journal.file(id.toString(),value.archived);return value;}
+    @PatchMapping("/api/archives/{id}/identity")
+    RunJournal.RunIdentity editIdentity(@PathVariable UUID id,@RequestBody RunJournal.RunIdentity changes){
+        return journal.editIdentity(id.toString(),changes);
+    }
     @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id){return video.status(id.toString());}
     @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean regenerate){return video.queue(id.toString(),regenerate);}
     @GetMapping(value="/api/archives/{id}/movie",produces="video/mp4")

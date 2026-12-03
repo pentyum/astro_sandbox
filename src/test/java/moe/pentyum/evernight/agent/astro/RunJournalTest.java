@@ -96,6 +96,29 @@ class RunJournalTest {
         assertEquals(.25,journal.agentTimeline(id,0).totalExposureSeconds().doubleValue());
     }
 
+    @Test void forwardOnlyBenchmarkUsesEachRunsLastAcceptedShutterStart(){
+        String invite=invitation(true);
+        var registration=new RunJournal.Registration("跨度测试","test","test");
+        var a=journal.register(invite,REG_IP,registration);
+        var b=journal.register(invite,REG_IP,registration);
+        String token="Bearer "+a.get("runKey"),id=(String)a.get("runId");
+        assertEquals(0d,a.get("elapsedObservationSeconds"));
+        var first=observation("首次观测",900.25,null);
+        var later=observation("复测",2400.5,null);
+        assertEquals(900.25,journal.submit(token,STEP_IP,"first",first).elapsedObservationSeconds());
+        assertEquals(900.25,journal.submit(token,STEP_IP,"same",first).elapsedObservationSeconds());
+        assertEquals(2400.5,journal.submit(token,STEP_IP,"later",later).elapsedObservationSeconds());
+        assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,"past",first));
+        assertEquals(900.25,journal.submit(token,STEP_IP,"first",first).elapsedObservationSeconds());
+        assertEquals(2400.5,journal.submit(token,STEP_IP,"note",statement("note","记录")).elapsedObservationSeconds());
+        assertEquals(2400.5,journal.submit(token,STEP_IP,"final",statement("final","完成")).elapsedObservationSeconds());
+        assertEquals(2400.5,journal.status(token).get("elapsedObservationSeconds"));
+        assertEquals(2400.5,journal.archive(id).get("elapsedObservationSeconds"));
+        assertEquals(2400.5,journal.agentTimeline(id,3).elapsedObservationSeconds());
+        assertEquals(0d,journal.status("Bearer "+b.get("runKey")).get("elapsedObservationSeconds"));
+        assertNull(journal.register(invitation(false),REG_IP,registration).get("elapsedObservationSeconds"));
+    }
+
     @Test void johnsonVIsTheOnlyReportedBandAndMissingPhotometryDoesNotBecomeAReading(){
         var landing=population.search("solar","planet",true,"earth").items().getFirst().id();
         var opt=json.createObjectNode().put("area","solar").put("target","planet").put("allowDaylightObservation",true);
@@ -347,6 +370,36 @@ class RunJournalTest {
         assertFalse(registered.containsKey("registrationIp"));
         assertEquals("模型乙",journal.status("Bearer "+other.get("runKey")).get("model"));
         assertThrows(ResponseStatusException.class,()->journal.status(invite));
+    }
+    @Test void adminCanCorrectIdentityAfterFilingAndFillMissingLegacyNames(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)throws Exception {
+        var run=journal.register(invitation(),REG_IP,new RunJournal.Registration("巡天","旧框架","旧模型"));
+        String id=(String)run.get("runId"),auth="Bearer "+run.get("runKey");
+        journal.submit(auth,STEP_IP,null,statement("final","完成"));
+        journal.file(id,true);
+        var uuid=UUID.fromString(id);
+        var modelOnly=new RunJournal.RunIdentity("  修正模型  ",null);
+        assertEquals(new RunJournal.RunIdentity("修正模型","旧框架"),journalApi.editIdentity(uuid,modelOnly));
+        assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity("改动","a\nb")));
+        assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null," ")));
+        var names=new RunJournal.RunIdentity("修正模型","修正框架");
+        assertEquals(names,journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null,"修正框架")));
+        assertEquals(names,journalApi.editIdentity(uuid,names));
+        assertEquals(REG_IP,journal.archive(id).get("registrationIp"));
+        assertEquals("修正模型",journal.agentTimeline(id,0).model());
+        assertEquals("修正框架",journal.status(auth).get("harness"));
+        var hits=(List<?>)journal.list("archived","修正框架",0).get("items");
+        assertTrue(hits.stream().anyMatch(hit->id.equals(((Map<?,?>)hit).get("id"))));
+        var file=temp.resolve("manifest.json");
+        videos.writeManifest(id,file);
+        var manifest=json.readTree(file.toFile());
+        assertEquals("修正模型",manifest.get("model").asString());
+        assertEquals("修正框架",manifest.get("harness").asString());
+
+        db.update("DELETE FROM observatory_run_identity WHERE run_id=?",id);
+        assertEquals(new RunJournal.RunIdentity("修正模型","未记录"),journalApi.editIdentity(uuid,modelOnly));
+        assertNull(journal.archive(id).get("registrationIp"));
+        var missing=assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(UUID.randomUUID(),names));
+        assertEquals(404,missing.getStatusCode().value());
     }
     @Test void forwardOnlyObservationsUseEachRunsLastAcceptedTime() {
         var reg=new RunJournal.Registration("巡天","test harness","test model");
