@@ -1,8 +1,8 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>长夜月 · 原星观测台 v@@project.version@@ · 观测存档</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,">
-<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/sky-clock.js"></script><script defer src="/archives.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/sky-clock.js"></script><script defer src="/search-picker.js"></script><script defer src="/archives.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
 <body x-data="journalBrowser"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div><a class="view-link" :href="blind?'/observe':'/watch'" x-text="blind?'匿名观测':'观众直播'"></a><a class="view-link" href="/spectator/login?next=replay" x-show="blind" x-cloak>观众登录</a><a class="view-link" href="/" x-show="!personal" x-cloak>管理台</a><form x-show="personal" x-cloak method="post" action="/replay/leave"><button>退出本局</button></form><form x-show="personal && !blind" x-cloak method="post" action="/spectator/logout"><button>退出登录</button></form></header>
 <main><div class="page-title"><div><p class="eyebrow" x-text="blind?'Agent 视角':personal?'用户视角':'管理视角'"></p><h1 x-text="personal?'我的复盘':'观测存档'">观测存档</h1></div>
-<div class="archive-buttons"><button @click="reload()">刷新记录</button></div></div>
+<div class="archive-buttons"><template x-if="!personal"><nav class="archive-buttons" aria-label="配音管理"><a class="view-link" href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a></nav></template><button @click="reload()">刷新记录</button></div></div>
 <div class="archive-layout" :class="{personal:personal}"><aside class="sidecard" x-show="!personal" x-cloak><h3>Agent 运行记录</h3><input aria-label="搜索存档" type="search" placeholder="名称、harness、模型或编号" x-model="q" @input.debounce.250ms="page=0;list()"><select aria-label="存档状态" x-model="filter" @change="page=0;list()"><option value="all">全部记录</option><option value="active">进行中</option><option value="finished">已完成</option><option value="archived">已归档</option></select>
 <div class="run-list"><template x-for="r in runs" :key="r.id"><button :class="{active:selectedId===r.id}" @click="open(r.id)"><b x-text="r.agentName"></b><span x-text="(r.archived?'已归档':r.finished?'已完成':'进行中')+' · '+r.steps+' 步'"></span><small x-text="r.harness+' · '+r.model"></small><small x-text="'对局 '+r.gameTag+' · 运行 '+r.id.slice(0,8)"></small></button></template><p class="note" x-show="!runs.length">没有匹配的记录。</p></div><div class="archive-buttons"><button @click="page--;list()" :disabled="page===0">上一页</button><button @click="page++;list()" :disabled="!more">下一页</button></div></aside>
 <section class="archive-main" x-cloak x-show="data">
@@ -33,35 +33,40 @@
 <ol class="step-list"><template x-for="(e,i) in data?.steps||[]" :key="e.step"><li><button :class="{active:index===i}" @click="jump(i)"><b x-text="e.step+' · '+kind(e.type)"></b> <span x-text="e.thought||e.text"></span></button></li></template></ol></section>
 <template x-if="!blind"><section id="panel-video" role="tabpanel" aria-labelledby="tab-video" x-cloak x-show="tab==='video'">
 <template x-if="videoDraft"><form class="video-settings" @submit.prevent="videoStart()">
-<fieldset :disabled="videoPending"><legend>配音设置</legend>
-<label>配音引擎<select x-model="videoDraft.provider" @change="loadVoices(true)"><option value="melo">MeloTTS（离线）</option><option value="index-tts">IndexTTS</option><option value="qwen3-tts">Qwen3-TTS</option><option value="cosyvoice">CosyVoice</option><option value="breeze-tts">Breeze-TTS</option><option value="volcengine">火山引擎 · 豆包语音 3.0 API</option></select></label>
-<label>旁白音色<select x-model="videoDraft.preset" :disabled="!voices?.available"><template x-for="v in voices?.presets||[]" :key="v"><option :value="v" :selected="v===videoDraft.preset" x-text="voices.labels[v]||v"></option></template></select></label>
-<div class="archive-buttons"><button type="button" @click="loadVoices(false)" :disabled="voiceLoading">刷新音色</button><span role="status" class="note" x-text="voiceLoading?'正在检测…':voices?.message"></span></div>
-<label>普通话旁白语速（倍）<input type="number" min="0.5" max="2" step="any" required x-model.number="videoDraft.speechSpeed"></label></fieldset>
+<fieldset><legend>配音设置</legend>
+<div class="voice-roles"><template x-for="role in voiceRoles" :key="role"><div class="voice-role" :data-role="role">
+<h3 x-text="roleLabel(role)"></h3>
+<label>配音引擎<select :aria-label="roleLabel(role)+'配音引擎'" :disabled="videoPending" x-model="voiceSettings(role).provider" @change="loadVoices(role)"><option value="melo">MeloTTS（离线）</option><option value="index-tts">IndexTTS</option><option value="qwen3-tts">Qwen3-TTS</option><option value="cosyvoice">CosyVoice</option><option value="breeze-tts">Breeze-TTS</option><option value="volcengine">火山引擎 · 豆包语音 3.0 API</option></select></label>
+<label>音色</label><div class="preset-picker" x-data="searchPicker({label:roleLabel(role)+'音色', placeholder:'搜索名称或音色 ID', groups:()=>voiceGroups(role), value:()=>voiceSettings(role)?.preset, display:id=>voiceChoices[role]?.labels?.[id]||id, disabled:()=>videoPending||!voiceChoices[role]?.available})" @picker-select="voiceSettings(role).preset=$event.detail" x-html="markup"></div>
+<p class="note" role="status" x-text="voiceChoices[role]?.message"></p>
+</div></template></div>
+<div class="archive-buttons"><button type="button" @click="loadVoices()" :disabled="videoPending || voiceLoading">刷新音色</button><template x-if="!personal"><button type="button" aria-haspopup="dialog" @click="openSpeechSettings()" :disabled="serviceSaving">管理配音服务</button></template></div>
+<label>普通话配音语速（倍）<input type="number" min="0.5" max="2" step="any" required :disabled="videoPending" x-model.number="videoDraft.speechSpeed"></label></fieldset>
 <fieldset :disabled="videoPending"><legend>视频设置</legend><div class="video-fields">
 <label>帧率<select x-model.number="videoDraft.fps"><option value="15">15 fps</option><option value="20">20 fps</option><option value="30">30 fps</option></select></label>
 <label>天球转场时长（秒）<input type="number" min="0.25" max="2" step="any" required x-model.number="videoDraft.transitionSeconds"></label>
 </div></fieldset>
-<div class="archive-buttons video-submit"><button type="submit" class="primary" :disabled="!data?.finished || videoPending || !voices?.available || !videoDraft.preset || voiceLoading" x-text="video.bytes>0?'重新生成配音视频':video.status==='failed'?'重试生成':'生成中文配音视频'"></button>
+<div class="archive-buttons video-submit"><button type="submit" class="primary" :disabled="!data?.finished || videoPending || !voicesReady" x-text="video.bytes>0?'重新生成配音视频':video.status==='failed'?'重试生成':'生成中文配音视频'"></button>
 <span class="note" role="status" x-text="videoMessage()"></span></div>
 </form></template>
-<template x-if="!personal && videoDraft && videoDraft.provider!=='melo'"><details class="tts-admin" @toggle="if($el.open)loadTtsConfig()">
-<summary>管理配音服务</summary>
-<template x-if="videoDraft.provider==='volcengine'"><form @submit.prevent="saveTts('key')">
-<label>火山引擎 API Key<input type="password" x-model="ttsKey" required autocomplete="new-password"></label>
-<p class="note" x-text="ttsConfig?.cloudKeySource==='none'?'尚未配置密钥':ttsConfig?'服务端已配置密钥':''"></p>
-<button :disabled="ttsBusy">验证并保存密钥</button></form></template>
-<template x-if="videoDraft.provider!=='volcengine'"><div><form @submit.prevent="saveTts('server')">
-<label>Gradio 服务地址<input type="url" x-model="ttsAddress" placeholder="http://服务器:端口" autocomplete="off"></label>
-<button :disabled="ttsBusy || !ttsConfig">保存服务地址</button></form>
-<form @submit.prevent="saveTts('voice',$event.target)"><label>音色名称<input name="name" required maxlength="80"></label>
-<label x-text="videoDraft.provider==='qwen3-tts'?'Qwen3 音色（PT 或参考音频）':'参考音频'"></label><input type="file" name="file" aria-label="音色文件" :accept="videoDraft.provider==='qwen3-tts'?'.pt,audio/*':'audio/*'" required>
-<label>参考音频原文（导入 PT 时可留空）<textarea name="referenceText" :required="videoDraft.provider==='breeze-tts' || videoDraft.provider==='cosyvoice'" rows="2"></textarea></label>
-<button :disabled="ttsBusy">导入音色</button></form></div></template>
-<p role="status" class="note" x-text="ttsNotice"></p></details></template>
 <p x-show="!videoDraft && !videoError" role="status">正在读取视频设置…</p>
 <div class="archive-buttons" x-show="videoError"><p class="dialog-error" role="alert" x-text="videoError"></p><button type="button" @click="pollVideo(selectedId)">刷新视频状态</button></div>
 <figure x-show="movieUrl" class="video-preview"><figcaption><b>成片预览</b><a class="view-link" :href="movieUrl" download>下载 MP4</a></figcaption>
 <video x-ref="movie" controls playsinline preload="none" aria-label="配音视频预览"></video></figure>
 </section></template></section></div>
+
+<template x-if="!personal && serviceDraft">
+<dialog class="dialog speech-settings-dialog" aria-labelledby="speech-settings-title" x-init="$el.showModal()" @close="serviceDraft=null">
+<div class="dialog-head"><h2 id="speech-settings-title">管理配音服务</h2><button type="button" autofocus aria-label="关闭" @click="$el.closest('dialog').close()">×</button></div>
+<form @submit.prevent="saveSpeechSetting('server')">
+<label>Gradio 服务地址<input type="url" x-model="serviceDraft.address" placeholder="http://127.0.0.1:7860" autocomplete="off" :disabled="!serviceDraft.loaded || serviceSaving"></label>
+<p class="note">所有 Gradio 配音引擎共用这个地址。留空保存可停用 Gradio 配音。</p>
+<p class="dialog-error" x-show="serviceDraft.choose">旧配置中有多个服务地址，请指定要使用的地址。</p>
+<button type="submit" :disabled="!serviceDraft.loaded || serviceSaving">保存地址</button></form>
+<form @submit.prevent="saveSpeechSetting('cloud-key')">
+<label>火山引擎 API Key<input type="password" x-model="serviceDraft.key" required autocomplete="new-password" spellcheck="false" :disabled="!serviceDraft.loaded || serviceSaving"></label>
+<p class="note" x-show="serviceDraft.loaded" x-text="serviceDraft.source==='saved'?'已保存密钥':serviceDraft.source==='server'?'正在使用服务器环境变量中的密钥':'尚未配置密钥'"></p>
+<button type="submit" :disabled="!serviceDraft.loaded || serviceSaving || !serviceDraft.key.trim()">验证并保存密钥</button></form>
+<p role="status" x-text="serviceDraft.notice"></p><p class="dialog-error" role="alert" x-text="serviceDraft.error"></p>
+</dialog></template>
 <p role="alert" class="dialog-error" x-text="error"></p></main></body></html>

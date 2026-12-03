@@ -249,6 +249,28 @@ class Page:
     focus: Focus | None
     page_no: int = 1
     pages: int = 1
+    speaker: str = "observer"
+
+
+def opening_pages(job, sky):
+    harness = " ".join(field(job, "harness").split())
+    model = " ".join(field(job, "model").split())
+    if harness and harness != "未记录" and model and model != "未记录":
+        introduction = f"本局观测者为运行在{harness}中的{model}。"
+    elif model and model != "未记录":
+        introduction = f"本局观测者为{model}。"
+    elif harness and harness != "未记录":
+        introduction = f"本局观测者运行在{harness}中，模型名未记录。"
+    else:
+        introduction = "本局未记录观测者的运行框架和模型名。"
+    lines = wrap("欢迎收看长夜月原星观测台，" + introduction, 346, font(23))
+    count = math.ceil(len(lines) / 8)
+    pages = []
+    for number in range(count):
+        block = lines[8 * number : 8 * (number + 1)]
+        pages.append(Page(0, 0, "opening", "观测者介绍", block, "".join(block), sky,
+                          sky_camera(sky), None, number + 1, count, speaker="narrator"))
+    return pages
 
 
 def storyboard(job):
@@ -266,11 +288,11 @@ def storyboard(job):
         if kind == "observation":
             last_sky = read_sky(row, step)
             skies[step] = last_sky
-        result.extend(step_pages(row, step, index, kind, last_sky, skies, job))
-    return result, len(entries)
+        result.extend(step_pages(row, step, index, kind, last_sky, skies))
+    return opening_pages(job, result[0].sky if result else None) + result, len(entries)
 
 
-def step_pages(row, step, index, kind, last_sky, skies, job):
+def step_pages(row, step, index, kind, last_sky, skies):
     pages = []
     title = TYPES.get(kind, "记录")
 
@@ -288,17 +310,6 @@ def step_pages(row, step, index, kind, last_sky, skies, job):
                 Page(step, index, kind, heading, block, spoken, sky, camera, focus)
             )
 
-    if index == 1:
-        identity = [("Harness", field(job, "harness")), ("模型", field(job, "model"))]
-        if any(
-            font(15).getlength(value.replace("\n", " ")) > 370 or "\n" in value
-            for _, value in identity
-        ):
-            # Extremely long identifiers stay available, in full, in the opening captions.
-            full_identity = "\n".join(
-                label + "  " + value for label, value in identity if value
-            )
-            add_pages("运行登记", full_identity, last_sky, sky_camera(last_sky))
     fields = (("thought", "思路"), ("reason", "理由"), ("text", title + "内容"))
     for key, heading in fields:
         content = field(row, key)
@@ -412,7 +423,7 @@ def overlaps(box, occupied):
     return any(l < x2 and r > x1 and t < y2 and b > y1 for x1, y1, x2, y2 in occupied)
 
 
-def sky_image(sky, camera, focus, labels=True):
+def sky_image(sky, camera, focus, labels=True, opening=False):
     im = background().copy()
     draw = ImageDraw.Draw(im)
     proj = Projection(camera)
@@ -421,7 +432,7 @@ def sky_image(sky, camera, focus, labels=True):
             draw, curve, "#577779" if horizon else "#1d3542", 2 if horizon else 1
         )
     if sky is None and focus is None:
-        draw.text(CENTER, "尚无观测星表", font=font(23), fill=MUTED, anchor="mm")
+        draw.text(CENTER, "长夜月 · 原星观测台" if opening else "尚无观测星表", font=font(23), fill=MUTED, anchor="mm")
         return im
     for a, text in ((0, "北"), (90, "东"), (180, "南"), (270, "西")):
         p = proj.point(direction(a, 0))
@@ -619,20 +630,21 @@ def overlay(page, job, steps, serial, total, sky_canvas):
             fill="#c2e0dc",
             anchor="lt",
         )
+    opening = page.speaker == "narrator"
     sx, sy, sw, sh = 844, 100, 402, 546
     draw.rounded_rectangle(
         (sx, sy, sx + sw, sy + sh), radius=9, fill=CARD, outline="#29404a"
     )
     draw.text(
         (sx + 28, sy + 27),
-        f"第 {page.step} 步",
+        "开场" if opening else f"第 {page.step} 步",
         font=font(17, "bold"),
         fill=TEAL,
         anchor="lt",
     )
     draw.text(
         (sx + sw - 26, sy + 29),
-        TYPES.get(page.kind, "记录"),
+        "旁白" if opening else TYPES.get(page.kind, "记录"),
         font=font(17),
         fill=MUTED,
         anchor="rt",
@@ -651,14 +663,14 @@ def overlay(page, job, steps, serial, total, sky_canvas):
         draw.text((sx + 28, sy + sh - 69), loc, font=font(15), fill=MUTED, anchor="lt")
     draw.text(
         (sx + 28, sy + sh - 35),
-        f"本步 {page.page_no} / {page.pages} 页",
+        f"{page.page_no} / {page.pages} 页",
         font=font(14),
         fill=MUTED,
         anchor="lt",
     )
     draw.text(
         (34, 672),
-        f"回放进度   {page.index} / {steps} 步",
+        f"回放共 {steps} 步" if opening else f"回放进度   {page.index} / {steps} 步",
         font=font(16),
         fill=MUTED,
         anchor="lt",
@@ -670,27 +682,30 @@ def overlay(page, job, steps, serial, total, sky_canvas):
 
 
 def audio_segments(pages, work, settings):
-    manifest = [
-        {
-            "text": p.speech.replace("°", "度")
-            if any(ch.isalnum() for ch in p.speech)
-            else "本页记录为符号，请参阅画面。",
-            "output": str(work / f"voice-{i:05}.wav"),
-        }
-        for i, p in enumerate(pages)
-    ]
-    out = work / "speech.json"
-    out.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    batches = {}
+    outputs = []
+    narrator = settings.get("narrator") or settings
+    for i, page in enumerate(pages):
+        voice = narrator if page.speaker == "narrator" else settings
+        provider = voice.get("provider", "melo")
+        key = (provider, voice.get("preset", "melo:default"), voice.get("endpoint", ""))
+        path = work / f"voice-{i:05}.wav"
+        outputs.append(path)
+        text = page.speech.replace("°", "度") if any(ch.isalnum() for ch in page.speech) else "本页记录为符号，请参阅画面。"
+        batches.setdefault(key, []).append({"text": text, "output": str(path)})
+
     speed = str(settings.get("speechSpeed", 1.0))
-    provider = settings.get("provider", "melo")
-    if provider == "melo":
-        script = Path(__file__).with_name("narrate.py")
-        args = ["--manifest", str(out), "--speed", speed]
-    else:
-        script = Path(__file__).with_name("replay_media.py")
-        args = ["tts-manifest", provider, settings["preset"], settings.get("endpoint", ""), speed, str(out)]
-    subprocess.run([sys.executable, str(script), *args], check=True)
-    return [Path(x["output"]) for x in manifest]
+    for i, ((provider, preset, endpoint), manifest) in enumerate(batches.items()):
+        out = work / f"speech-{i}.json"
+        out.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        if provider == "melo":
+            script = Path(__file__).with_name("narrate.py")
+            args = ["--manifest", str(out), "--speed", speed]
+        else:
+            script = Path(__file__).with_name("replay_media.py")
+            args = ["tts-manifest", provider, preset, endpoint, speed, str(out)]
+        subprocess.run([sys.executable, str(script), *args], check=True)
+    return outputs
 
 
 def append_audio(voice, destination, page, fps):
@@ -776,14 +791,14 @@ def video_clip(work, page, previous, job, steps, serial, total, frames, fps, tra
                     previous.camera.blend(page.camera, smooth) if shift else page.camera
                 )
                 cur = sky_image(
-                    page.sky, camera, page.focus, labels=(not shift or k == shift)
+                    page.sky, camera, page.focus, labels=(not shift or k == shift), opening=page.speaker == "narrator"
                 )
                 if (
                     shift
                     and (previous.sky is not page.sky or previous.focus != page.focus)
                     and k < shift
                 ):
-                    old = sky_image(previous.sky, camera, previous.focus, labels=False)
+                    old = sky_image(previous.sky, camera, previous.focus, labels=False, opening=previous.speaker == "narrator")
                     cur = Image.blend(old, cur, smooth)
                 frame = overlay(page, job, steps, serial, total, cur)
                 proc.stdin.write(frame.tobytes())
@@ -805,7 +820,7 @@ def video_clip(work, page, previous, job, steps, serial, total, frames, fps, tra
 def render(input_file, output_file, fps):
     job = json.loads(input_file.read_text(encoding="utf-8-sig"))
     settings = job.get("settings") or {}
-    fps = settings.get("fps", 20) if fps is None else fps
+    fps = settings.get("fps", 30) if fps is None else fps
     if not isinstance(fps, int) or fps <= 0 or HZ % fps:
         raise ValueError("帧速率须为能整除 44100 的正整数")
     speech_speed = settings.get("speechSpeed", 1.0)
@@ -835,7 +850,8 @@ def render(input_file, output_file, fps):
                 )
                 clips.append("file '" + path.name + "'")
                 previous = page
-                print(f"片段 {i + 1}/{len(pages)}：第 {page.step} 步", flush=True)
+                label = "开场旁白" if page.speaker == "narrator" else f"第 {page.step} 步"
+                print(f"片段 {i + 1}/{len(pages)}：{label}", flush=True)
         playlist = work / "scenes.ffconcat"
         playlist.write_text(
             "ffconcat version 1.0\n" + "\n".join(clips) + "\n", encoding="utf-8"

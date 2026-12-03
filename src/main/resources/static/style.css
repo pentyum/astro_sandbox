@@ -17,7 +17,7 @@
 .archive-tabs{display:flex;gap:1rem;padding:0 17px;border-bottom:1px solid var(--line)}
 .archive-tabs [role=tab]{padding:.7rem .25rem;background:transparent;border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted)}
 .archive-tabs [aria-selected=true]{color:var(--aqua);border-bottom-color:var(--aqua);font-weight:600}
-#panel-video{padding:20px 17px}.video-settings{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px}
+#panel-video{padding:20px 17px}.video-settings{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
 .video-settings fieldset{min-width:0;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:8px}
 .video-settings legend{padding:0 .35rem;font-weight:600}.video-settings label{margin:0}
 .video-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -92,4 +92,34 @@
 
 .app-version{display:inline-block;color:var(--muted);font:500 .78rem ui-monospace,monospace;letter-spacing:normal;white-space:nowrap;vertical-align:middle}
 
-.video-settings fieldset>label+label,.video-settings fieldset>.archive-buttons{margin-top:10px}.tts-admin{margin:16px 0}.tts-admin summary{cursor:pointer}.tts-admin form{display:grid;gap:8px;margin:12px 0;max-width:34rem}.tts-admin form button{justify-self:start}
+.video-settings fieldset>label+label,.video-settings fieldset>.archive-buttons{margin-top:10px}
+
+.speech-admin{max-width:1100px;padding-bottom:3rem}.speech-admin h2{margin:0 0 1rem;font-size:1.12rem}
+.speech-admin form,.speech-admin fieldset{display:grid;gap:.75rem}
+.speech-admin fieldset{padding:0;border:0;min-width:0;margin:0}.speech-admin form button{justify-self:start}
+.speech-admin :is(form,label,p){margin:0}.speech-admin main,.speech-admin .sidecard{min-width:0}
+.speech-admin .sidecard{padding:1.25rem}
+.speech-admin>p:not(:empty){margin:1rem 0}.voice-columns{display:grid;grid-template-columns:minmax(16rem,1fr) minmax(0,1.65fr);gap:1rem;align-items:start}
+.voice-heading{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem}.voice-list{list-style:none;margin:0;padding:0}
+.voice-list li{display:grid;gap:.65rem;padding:.85rem 0;overflow-wrap:anywhere}.voice-list li+li{border-top:1px solid var(--line)}
+.voice-list .note{display:block}.voice-list audio{width:100%}.voice-list p{white-space:pre-wrap}
+.cloud-voices{margin-top:1rem}.cloud-voices summary{cursor:pointer;font-weight:600}.cloud-voices[open]>div{margin:1rem 0}
+.cloud-voices .voice-list{max-height:25rem;overflow:auto}.cloud-voices .archive-buttons{align-items:end}
+@media(max-width:700px){.voice-columns{grid-template-columns:1fr}.speech-mast{height:auto;flex-wrap:wrap;gap:.5rem;padding-block:.75rem}.speech-admin .page-title{align-items:center}}
+
+.speech-settings-dialog{color:inherit;width:min(490px,calc(100% - 2rem))}
+.speech-settings-dialog::backdrop{background:#060b13b8}
+.speech-settings-dialog form{display:grid;gap:.6rem;margin-top:1rem}
+.speech-settings-dialog form+form{border-top:1px solid var(--line);padding-top:1rem}
+.speech-settings-dialog form button{justify-self:start}
+.speech-settings-dialog :is(label,p){margin:0}.speech-settings-dialog>p:not(:empty){margin-top:1rem}
+
+.voice-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.voice-role h3{font-size:.96rem;margin:.2rem 0 .55rem}.voice-role .preset-picker{position:relative}
+.voice-role>label{display:block;font-size:.83rem;color:var(--muted);margin:.55rem 0 .15rem}
+.voice-role p{margin:.4rem 0 0}.voice-role p:empty{display:none}
+.preset-menu{position:absolute;z-index:8;inset-inline:0;top:100%;max-height:15rem;overflow:auto;background:#15212a;border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 20px #0007}
+.preset-menu.up{top:auto;bottom:100%}.preset-option,.preset-empty{padding:.45rem .65rem;overflow-wrap:anywhere}
+.preset-option{cursor:pointer}.preset-option.active{background:#29413f}.preset-option.on{color:var(--aqua)}
+@media(max-width:900px){.video-settings{grid-template-columns:1fr}}
+@media(max-width:540px){.voice-roles{grid-template-columns:1fr}}

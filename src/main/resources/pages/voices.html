@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>音色管理 · 长夜月 · 原星观测台 v@@project.version@@</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
+<script defer src="/speech-admin.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
+</head><body x-data="voiceLibrary">
+<header class="mast speech-mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div>
+<nav class="archive-buttons" aria-label="管理导航"><a class="view-link" href="/">管理台</a><a class="view-link" href="/archives">观测存档</a></nav></header>
+<main class="speech-admin"><div class="page-title"><h1>音色管理</h1><a class="view-link" href="/archives#speech-settings">管理配音服务</a></div>
+<div class="voice-columns">
+<section class="sidecard"><h2>导入音色</h2>
+<form @submit.prevent="upload($event.target)" x-ref="uploadForm"><fieldset :disabled="busy">
+<label>导入方式<select x-model="mode" @change="$refs.recording.value=''"><option value="import">导入参考音频或 Qwen3 PT 文件</option><option value="clone">从录音克隆 Qwen3 音色</option></select></label>
+<label>名称<input name="name" required maxlength="80"></label>
+<label>音色文件<input x-ref="recording" name="file" type="file" required :accept="mode==='clone'?'audio/*':'audio/*,.pt'"></label>
+<p class="note">单个文件最大 32 MB。</p>
+<label>参考录音原文<textarea name="referenceText" rows="3" maxlength="2000" :required="mode==='clone'"></textarea></label>
+<p class="note">克隆 Qwen3 音色、使用 CosyVoice 或 Breeze-TTS 参考录音时需要原文。</p>
+<button class="primary" type="submit" x-text="mode==='clone'?'克隆音色':'导入音色'">导入音色</button></fieldset></form></section>
+<section class="sidecard"><div class="voice-heading"><h2>本地音色</h2><span class="note" x-show="loaded" x-text="entries.length+' 个'"></span></div>
+<p class="note" x-show="loaded && !entries.length" x-cloak>音色库为空。</p>
+<ul class="voice-list"><template x-for="v in entries" :key="v.preset"><li>
+<div><b x-text="v.name"></b><span class="note" x-text="v.kind==='pt'?'Qwen3 PT':'参考音频 · '+v.extension.toUpperCase()"></span></div>
+<p x-show="v.referenceText && editing!==v.preset" x-text="v.referenceText"></p>
+<div class="archive-buttons"><button @click="listen(v)" :disabled="busy" x-text="v.kind==='pt'?'合成试听':'试听录音'"></button>
+<a class="view-link" :href="fileUrl(v)" download>下载</a><button @click="editing=v.preset;reference=v.referenceText" x-show="v.kind==='audio' && editing!==v.preset" :disabled="busy">编辑原文</button>
+<button @click="remove(v)" :disabled="busy">删除</button></div>
+<template x-if="editing===v.preset"><form @submit.prevent="saveReference(v)"><label>参考原文<textarea rows="2" maxlength="2000" x-model="reference"></textarea></label><div class="archive-buttons"><button :disabled="busy">保存原文</button><button type="button" @click="editing=''" :disabled="busy">取消</button></div></form></template>
+<template x-if="preview===v.preset"><audio controls autoplay :src="audioUrl" aria-label="音色试听"></audio></template>
+</li></template></ul></section></div>
+<p role="status" x-text="notice"></p><p class="dialog-error" role="alert" x-text="error"></p>
+<details class="sidecard cloud-voices" @toggle="if($el.open && !cloud) loadCloud()"><summary>火山引擎音色</summary>
+<div class="archive-buttons"><label>搜索名称或音色 ID<input type="search" x-model="search"></label>
+<label>显示范围<select x-model="filter"><option value="visible">已启用</option><option value="hidden">已隐藏</option><option value="all">全部</option></select></label>
+<button x-show="cloud?.publicVoices" :disabled="busy" @click="loadCloud(true)">同步官方目录</button></div>
+<ul class="voice-list"><template x-for="v in filtered()" :key="v.id"><li><div class="voice-heading"><div><b x-text="v.name"></b><span class="note" x-text="v.id"></span></div>
+<button :disabled="busy" x-text="v.hidden?'启用':'隐藏'" @click="toggleCloud(v)"></button></div></li></template></ul>
+<p class="note" x-show="cloud && !filtered().length">没有匹配的音色。</p></details>
+</main></body></html>

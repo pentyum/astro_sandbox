@@ -19,17 +19,29 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @EnableScheduling
 final class ReplayVideo {
-    record Settings(double speechSpeed,int fps,double transitionSeconds,String provider,String preset,String endpoint){
-        Settings(double speed,int fps,double transition){this(speed,fps,transition,ReplaySpeech.MELO,ReplaySpeech.LOCAL,"");}
-        Settings{
+    record Voice(String provider,String preset,String endpoint){
+        Voice{
             if(provider==null)provider=ReplaySpeech.MELO;
             if(preset==null && provider.equals(ReplaySpeech.MELO))preset=ReplaySpeech.LOCAL;
             if(endpoint==null)endpoint="";
         }
-        Settings withEndpoint(String url){return new Settings(speechSpeed,fps,transitionSeconds,provider,preset,url);}
-        static final Settings DEFAULT=new Settings(1,20,0.85);
+    }
+    // The original voice fields identify the observer in existing stored jobs.
+    record Settings(double speechSpeed,Integer fps,double transitionSeconds,String provider,String preset,String endpoint,Voice narrator){
+        Settings(double speed,int fps,double transition){this(speed,fps,transition,null,null,null,null);}
+        Settings{
+            if(fps==null)fps=30;
+            Voice observer=new Voice(provider,preset,endpoint);
+            provider=observer.provider();
+            preset=observer.preset();
+            endpoint=observer.endpoint();
+            if(narrator==null)narrator=observer;
+        }
+        Voice observer(){return new Voice(provider,preset,endpoint);}
+        static final Settings DEFAULT=new Settings(1,30,0.85);
+        static final Settings LEGACY_DEFAULT=new Settings(1,20,0.85);
         void validate(){
-            if(!Double.isFinite(speechSpeed)||speechSpeed<0.5||speechSpeed>2)throw WorldFactory.bad("旁白语速须在 0.5 至 2 倍之间");
+            if(!Double.isFinite(speechSpeed)||speechSpeed<0.5||speechSpeed>2)throw WorldFactory.bad("配音语速须在 0.5 至 2 倍之间");
             if(!Set.of(15,20,30).contains(fps))throw WorldFactory.bad("帧率须为 15、20 或 30 fps");
             if(!Double.isFinite(transitionSeconds)||transitionSeconds<0.25||transitionSeconds>2)throw WorldFactory.bad("转场时长须在 0.25 至 2 秒之间");
         }
@@ -62,7 +74,7 @@ final class ReplayVideo {
         var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at FROM observatory_video WHERE run_id=?",(r,n)->{
             String settings=r.getString("render_settings");
             return new Job(r.getString("state"),r.getLong("bytes"),r.getString("error_text"),
-                    settings==null?Settings.DEFAULT:json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString());
+                    settings==null?Settings.LEGACY_DEFAULT:json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString());
         },id);
         return jobs.isEmpty()?new Job("none",0,"",Settings.DEFAULT,null):jobs.get(0);
     }
@@ -78,7 +90,7 @@ final class ReplayVideo {
             try{values=json.writeValueAsString(speech.bind(settings));}
             catch(IOException e){throw new UncheckedIOException(e);}
         }
-        int inserted=db.update("INSERT IGNORE INTO observatory_video(run_id,state,render_settings) VALUES(?,'queued',?)",id,values);
+        int inserted=db.update("INSERT IGNORE INTO observatory_video(run_id,state,render_settings) VALUES(?,'queued',?)",id,values==null?json.writeValueAsString(Settings.DEFAULT):values);
         if(inserted==0)db.update("""
                 UPDATE observatory_video SET state='queued',error_text='',queued_at=CURRENT_TIMESTAMP(6),
                 render_settings=COALESCE(?,render_settings) WHERE run_id=? AND (state='failed' OR (state='ready' AND ?))

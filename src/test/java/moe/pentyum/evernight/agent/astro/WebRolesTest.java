@@ -104,6 +104,17 @@ class WebRolesTest {
             assertEquals(403,status("POST","/api/population/regenerate",role,"demo"));
         }
     }
+    @Test void voiceManagementRequiresAdministratorEvenWithRunGrant()throws Exception{
+        for(String path:new String[]{"/admin/tts","/admin/voices","/api/admin/tts/voices","/api/admin/tts/voices/file","/api/admin/tts/voices/cloud"}){
+            assertEquals(204,status("GET",path,Role.ADMIN));
+            assertEquals(401,status("GET",path,Role.GUEST_WITH_KEY));
+            assertEquals(403,status("GET",path,Role.USER));
+            assertEquals(403,status("GET",path,Role.ADMIN,"agent"));
+        }
+        assertEquals(403,status("POST","/api/admin/tts/voices/sample",Role.SPECTATOR));
+        assertEquals(403,status("DELETE","/api/admin/tts/voices",Role.USER));
+    }
+
     @Test void adminCanSignInAndManageOnTheSharedPort()throws Exception{
         assertEquals(204,status("GET","/login",Role.GUEST));
         assertEquals(204,status("POST","/login",Role.GUEST));

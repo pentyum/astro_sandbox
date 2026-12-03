@@ -7,7 +7,7 @@
 <script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/app.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="observatory" @keydown.escape.window="panel=''; picked=null">
 <header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div>
-<div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button class="primary" :disabled="initializing || submitting" @click="panel='new';prepareGameForm()">＋ 新开一局</button><form method="post" action="/logout"><button>退出登录</button></form></div></header>
+<div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link" href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button class="primary" :disabled="initializing || submitting" @click="panel='new';prepareGameForm()">＋ 新开一局</button><form method="post" action="/logout"><button>退出登录</button></form></div></header>
 <main><section class="lobby-bar" x-show="currentMatch" x-cloak aria-label="当前对局">
 <div>当前对局 <strong x-text="world?.title"></strong> · <span :title="currentMatch?.id" x-text="currentMatch?.id.slice(0,8)"></span></div>
 <span class="note" x-show="currentMatch && !currentMatch.open">已结束</span>

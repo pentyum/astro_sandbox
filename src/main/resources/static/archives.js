@@ -1,7 +1,8 @@
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
  const personal=location.pathname==='/replay';
- let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,voiceVersion=0,videoTimer,progressTimer,advance;
+ let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,videoTimer,progressTimer,advance;
+ const voiceVersions={narrator:0,observer:0};
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'};
  async function request(path,options={},base="/api/archives"){
@@ -28,9 +29,13 @@ document.addEventListener('alpine:init',()=>{
  }
  Alpine.data('journalBrowser',()=>({
   identityDraft:null,tab:'replay',videoDraft:null,videoError:'',videoSubmitting:false,movieUrl:'',
-  voices:null,voiceLoading:false,ttsConfig:null,ttsAddress:'',ttsKey:'',ttsNotice:'',ttsBusy:false,
+  voiceRoles:['narrator','observer'],voiceChoices:{},serviceDraft:null,serviceSaving:false,
   personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
   async init(){
+   if(!personal && location.hash==='#speech-settings'){
+    this.tab='video';
+    this.openSpeechSettings();
+   }
    try{const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>this.pick(p)});
     let id;
@@ -81,7 +86,8 @@ document.addEventListener('alpine:init',()=>{
   async reload(){if(!personal)await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
-   voiceVersion++;this.voiceLoading=false;this.voices=null;this.ttsKey='';this.ttsNotice='';this.identityDraft=null;this.videoDraft=null;this.videoError='';this.videoSubmitting=false;this.movieUrl='';videoVersion++;
+   for(const role of this.voiceRoles)voiceVersions[role]++;
+   this.voiceChoices={};this.identityDraft=null;this.videoDraft=null;this.videoError='';this.videoSubmitting=false;this.movieUrl='';videoVersion++;
    this.stop();const version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.hudName='';this.index=-1;
    if(this.$refs.movie){this.$refs.movie.removeAttribute('src');this.$refs.movie.load();}
    try{const a=await request('/'+encodeURIComponent(id),{},this.base);if(version!==openVersion)return;
@@ -192,48 +198,68 @@ document.addEventListener('alpine:init',()=>{
     await this.list();
    }catch(e){draft.error=e.message;}finally{draft.saving=false;}
   },
-  async loadVoices(changed){
-   if(this.blind || !this.videoDraft)return;
-   const provider=this.videoDraft.provider,id=this.selectedId,v=++voiceVersion;
-   this.voices=null;this.voiceLoading=true;
-   if(changed){
-    this.videoDraft.preset='';this.ttsKey='';this.ttsNotice='';
-    this.ttsAddress=this.ttsConfig?.endpoints[provider]||'';
-   }
+  async openSpeechSettings(){
+   if(personal || this.serviceSaving || this.serviceDraft)return;
+   this.serviceDraft={address:'',key:'',source:'',choose:false,loaded:false,error:'',notice:'正在读取配置…'};
+   const draft=this.serviceDraft;
    try{
-    const choices=await request('/'+id+'/voices?'+new URLSearchParams({provider}));
-    if(v!==voiceVersion)return;
-    this.voices=choices;
-    if(choices.available && !choices.presets.includes(this.videoDraft.preset))this.videoDraft.preset=choices.presets[0]||'';
-   }catch(e){if(v===voiceVersion)this.voices={available:false,presets:[],message:e.message};}
-   finally{if(v===voiceVersion)this.voiceLoading=false;}
+    const config=await request('',{},'/api/admin/tts');
+    Object.assign(draft,{address:config.endpoint,source:config.cloudKeySource,choose:config.needsEndpointChoice,loaded:true});
+   }catch(e){draft.error=e.message;}
+   finally{draft.notice='';}
   },
-  async loadTtsConfig(){
-   if(personal)return;
+  async saveSpeechSetting(field){
+   const draft=this.serviceDraft;
+   if(personal || !draft?.loaded || this.serviceSaving)return;
+   this.serviceSaving=true;
+   draft.error='';
+   const isKey=field==='cloud-key';
+   draft.notice=isKey?'正在验证密钥…':'正在保存地址并识别配音引擎…';
    try{
-    this.ttsConfig=await request('',{},'/api/admin/tts');
-    this.ttsAddress=this.ttsConfig.endpoints[this.videoDraft?.provider]||'';
-   }catch(e){this.ttsNotice=e.message;}
-  },
-  async saveTts(action,form){
-   if(personal || this.ttsBusy || !this.videoDraft)return;
-   const provider=this.videoDraft.provider,id=this.selectedId;
-   this.ttsBusy=true;this.ttsNotice='';
-   try{
-    if(action==='voice'){
-     const body=new FormData(form);body.set('provider',provider);
-     const r=await fetch('/api/admin/tts/voices',{method:'POST',body});
-     if(!r.ok)throw Error((await r.json()).error||'导入音色失败');
-     form.reset();
+    const config=await request('/'+field,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(isKey?{key:draft.key}:{endpoint:draft.address})},'/api/admin/tts');
+    if(isKey){
+     draft.key='';draft.source=config.source;draft.notice='火山引擎密钥已验证并保存。';
     }else{
-     const body=action==='key'?{key:this.ttsKey}:{provider,endpoint:this.ttsAddress};
-     await request(action==='key'?'/cloud-key':'/server',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},'/api/admin/tts');
+     draft.address=config.endpoint;draft.choose=false;
+     draft.notice=(draft.address?'地址已保存。':'')+config.detection.message;
     }
-    if(this.selectedId!==id || this.videoDraft?.provider!==provider)return;
-    this.ttsKey='';this.ttsNotice=action==='voice'?'音色已导入':'配置已保存';
-    await this.loadTtsConfig();await this.loadVoices(false);
-   }catch(e){if(this.selectedId===id && this.videoDraft?.provider===provider)this.ttsNotice=e.message;}
-   finally{this.ttsBusy=false;}
+    if(this.tab==='video')this.loadVoices(null,this.videoPending?null:config.detection?.provider);
+   }catch(e){draft.notice='';draft.error=e.message;}
+   finally{this.serviceSaving=false;}
+  },
+  roleLabel(role){return role==='narrator'?'开场旁白':'观测者';},
+  voiceSettings(role){return role==='narrator'?this.videoDraft?.narrator:this.videoDraft;},
+  voiceGroups(role){
+   const choices=this.voiceChoices[role];
+   return [{items:(choices?.presets||[]).map(id=>({id,name:choices.labels?.[id]||id}))}];
+  },
+  get voiceLoading(){return this.voiceRoles.some(role=>this.voiceChoices[role]?.loading);},
+  get voicesReady(){
+   return this.voiceRoles.every(role=>this.voiceChoices[role]?.available &&
+     this.voiceChoices[role].presets.includes(this.voiceSettings(role)?.preset));
+  },
+  async loadVoices(changedRole=null,preferredProvider=null){
+   if(this.blind || !this.videoDraft)return;
+   const requests=new Map(),id=this.selectedId;
+   await Promise.all((changedRole?[changedRole]:this.voiceRoles).map(async role=>{
+    const version=++voiceVersions[role];
+    const selection=this.voiceSettings(role);
+    const provider=preferredProvider||selection.provider;
+    if(changedRole)selection.preset='';
+    this.voiceChoices[role]={loading:true,message:'正在检测…'};
+    if(!requests.has(provider))requests.set(provider,request('/'+id+'/voices?'+new URLSearchParams({provider})));
+    try{
+     const choices=await requests.get(provider);
+     if(version!==voiceVersions[role])return;
+     const current=this.voiceSettings(role);
+     current.provider=choices.provider;
+     this.voiceChoices[role]=choices;
+     if(!this.videoPending && !choices.presets.includes(current.preset))current.preset=choices.presets[0]||'';
+    }catch(e){
+     if(version===voiceVersions[role])this.voiceChoices[role]={available:false,message:e.message};
+    }
+   }));
   },
   get videoPending(){return this.videoSubmitting || ['queued','rendering'].includes(this.video.status);},
   async pollVideo(id){
@@ -243,9 +269,12 @@ document.addEventListener('alpine:init',()=>{
    try{const job=await request('/'+id+'/video');if(version!==videoVersion)return;
     this.video=job;
     this.videoError='';
-    const initial=!this.videoDraft || this.videoDraft.provider!==job.settings.provider && ['queued','rendering'].includes(job.status);
-    if(!this.videoDraft || ['queued','rendering'].includes(job.status))this.videoDraft={...job.settings};
-    if(initial)this.loadVoices(false);
+    const fresh=!this.videoDraft;
+    const pending=['queued','rendering'].includes(job.status);
+    const changed=pending && !fresh && (this.videoDraft.provider!==job.settings.provider ||
+      this.videoDraft.narrator.provider!==job.settings.narrator.provider);
+    if(fresh || pending)this.videoDraft={...job.settings,narrator:{...job.settings.narrator}};
+    if(fresh || changed)this.loadVoices(null,fresh && job.status==='none'?'auto':null);
     if(job.bytes>0 && (!this.movieUrl || job.status==='ready')){
      const revision=(job.status==='ready'?'':'previous-')+job.queuedAt;
      const url='/api/archives/'+id+'/movie?v='+encodeURIComponent(revision);
@@ -263,7 +292,7 @@ document.addEventListener('alpine:init',()=>{
      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(this.videoDraft)
     });
     if(version!==openVersion)return;
-    this.video=job;this.videoDraft={...job.settings};
+    this.video=job;this.videoDraft={...job.settings,narrator:{...job.settings.narrator}};
     await this.pollVideo(id);
    }catch(e){if(version===openVersion)this.videoError=e.message;}
    finally{if(version===openVersion)this.videoSubmitting=false;}
