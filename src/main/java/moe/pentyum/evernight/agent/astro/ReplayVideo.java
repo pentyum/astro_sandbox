@@ -8,6 +8,7 @@ import java.util.*;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.scheduling.annotation.*;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
@@ -18,10 +19,27 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @EnableScheduling
 final class ReplayVideo {
-    record Job(String status,long bytes,String error){}
+    record Settings(double speechSpeed,int fps,double transitionSeconds,String provider,String preset,String endpoint){
+        Settings(double speed,int fps,double transition){this(speed,fps,transition,ReplaySpeech.MELO,ReplaySpeech.LOCAL,"");}
+        Settings{
+            if(provider==null)provider=ReplaySpeech.MELO;
+            if(preset==null && provider.equals(ReplaySpeech.MELO))preset=ReplaySpeech.LOCAL;
+            if(endpoint==null)endpoint="";
+        }
+        Settings withEndpoint(String url){return new Settings(speechSpeed,fps,transitionSeconds,provider,preset,url);}
+        static final Settings DEFAULT=new Settings(1,20,0.85);
+        void validate(){
+            if(!Double.isFinite(speechSpeed)||speechSpeed<0.5||speechSpeed>2)throw WorldFactory.bad("旁白语速须在 0.5 至 2 倍之间");
+            if(!Set.of(15,20,30).contains(fps))throw WorldFactory.bad("帧率须为 15、20 或 30 fps");
+            if(!Double.isFinite(transitionSeconds)||transitionSeconds<0.25||transitionSeconds>2)throw WorldFactory.bad("转场时长须在 0.25 至 2 秒之间");
+        }
+    }
+    record Job(String status,long bytes,String error,Settings settings,String queuedAt){}
+    private final ReplaySpeech speech;
     private final Path root,renderer,python;private final String version;
     private final JdbcTemplate db;private final JsonMapper json;private final RunJournal journal;
-    ReplayVideo(Environment env,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build)throws IOException{
+    ReplayVideo(Environment env,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build,ReplaySpeech speech)throws IOException{
+        this.speech=speech;
         this.db=db;this.json=json;this.journal=journal;version=build.getVersion();
         root=Path.of(env.getProperty("ASTRO_REPLAY_ROOT","/mnt/data/yaoyao/astro-observatory-replays")).toAbsolutePath();
         Files.createDirectories(root,java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
@@ -31,23 +49,44 @@ final class ReplayVideo {
             CREATE TABLE IF NOT EXISTS observatory_video (
             run_id CHAR(36) CHARACTER SET ascii PRIMARY KEY, state VARCHAR(16) NOT NULL,
             bytes BIGINT NOT NULL DEFAULT 0,error_text VARCHAR(300) NOT NULL DEFAULT '',
-            queued_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+            queued_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), render_settings JSON,
             FOREIGN KEY(run_id) REFERENCES observatory_run(id)) ENGINE=InnoDB""");
+        if(db.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+                AND table_name='observatory_video' AND column_name='render_settings'""",Integer.class)==0){
+            try{db.execute("ALTER TABLE observatory_video ADD COLUMN render_settings JSON");}
+            catch(BadSqlGrammarException e){if(e.getSQLException().getErrorCode()!=1060)throw e;}
+        }
     }
     Job status(String id){
-        var jobs=db.query("SELECT state,bytes,error_text FROM observatory_video WHERE run_id=?",(r,n)->new Job(r.getString(1),r.getLong(2),r.getString(3)),id);
-        return jobs.isEmpty()?new Job("none",0,""):jobs.get(0);
+        var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at FROM observatory_video WHERE run_id=?",(r,n)->{
+            String settings=r.getString("render_settings");
+            return new Job(r.getString("state"),r.getLong("bytes"),r.getString("error_text"),
+                    settings==null?Settings.DEFAULT:json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString());
+        },id);
+        return jobs.isEmpty()?new Job("none",0,"",Settings.DEFAULT,null):jobs.get(0);
     }
-    Job queue(String id,boolean regenerate){
+    Job queue(String id,boolean regenerate,Settings settings){
+        if(settings!=null)settings.validate();
         var done=db.queryForList("SELECT finished FROM observatory_run WHERE id=?",Boolean.class,id);
         if(done.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"存档不存在");
         if(!done.get(0))throw WorldFactory.bad("本次运行结束后可生成完整视频");
-        db.update("INSERT IGNORE INTO observatory_video(run_id,state) VALUES(?,'queued')",id);
-        db.update("UPDATE observatory_video SET state='queued',error_text='' WHERE run_id=? AND (state='failed' OR (state='ready' AND ?))",id,regenerate);
+        Job previous=status(id);
+        if(previous.status().equals("queued")||previous.status().equals("rendering")||previous.status().equals("ready")&&!regenerate)return previous;
+        String values=null;
+        if(settings!=null){
+            try{values=json.writeValueAsString(speech.bind(settings));}
+            catch(IOException e){throw new UncheckedIOException(e);}
+        }
+        int inserted=db.update("INSERT IGNORE INTO observatory_video(run_id,state,render_settings) VALUES(?,'queued',?)",id,values);
+        if(inserted==0)db.update("""
+                UPDATE observatory_video SET state='queued',error_text='',queued_at=CURRENT_TIMESTAMP(6),
+                render_settings=COALESCE(?,render_settings) WHERE run_id=? AND (state='failed' OR (state='ready' AND ?))
+                """,values,id,regenerate);
         return status(id);
     }
     Path movie(String id){
-        if(!status(id).status.equals("ready"))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"视频尚未就绪");
+        if(status(id).bytes()==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"视频尚未就绪");
         Path file=root.resolve(UUID.fromString(id).toString()+".mp4");
         if(!Files.isRegularFile(file))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"视频文件不存在");
         return file;
@@ -67,6 +106,7 @@ final class ReplayVideo {
                 var builder=new ProcessBuilder(python.toString(),renderer.toString(),manifest.toString(),partial.toString())
                         .redirectErrorStream(true).redirectOutput(folder.resolve("render.log").toFile());
                 builder.environment().put("ASTRO_MEDIA_COMMAND",json.writeValueAsString(mediaCommand()));
+                speech.workerEnvironment(builder.environment());
                 process=builder.start();
                 if(process.waitFor()!=0||!Files.isRegularFile(partial)||Files.size(partial)<1024)throw new IOException("视频编码失败，详见任务日志");
                 long size=Files.size(partial);
@@ -92,6 +132,7 @@ final class ReplayVideo {
         var archive=journal.godView(id);
         try(BufferedWriter out=Files.newBufferedWriter(file)){
             out.write("{\"renderVersion\":"+json.writeValueAsString(version)+",");
+            out.write("\"settings\":"+json.writeValueAsString(status(id).settings())+",");
             for(String k:List.of("gameVersion","agentName","harness","model","worldTitle","stationName")){
                 out.write(json.writeValueAsString(k)+":"+json.writeValueAsString(archive.state().get(k))+",");
             }

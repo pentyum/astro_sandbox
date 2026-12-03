@@ -14,6 +14,17 @@
 @media(max-width:750px){.archive-layout{grid-template-columns:1fr}.archive-layout>aside{display:block}.run-list{max-height:180px}}
 
 .archive-layout.personal{grid-template-columns:minmax(0,1fr)}
+.archive-tabs{display:flex;gap:1rem;padding:0 17px;border-bottom:1px solid var(--line)}
+.archive-tabs [role=tab]{padding:.7rem .25rem;background:transparent;border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted)}
+.archive-tabs [aria-selected=true]{color:var(--aqua);border-bottom-color:var(--aqua);font-weight:600}
+#panel-video{padding:20px 17px}.video-settings{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px}
+.video-settings fieldset{min-width:0;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:8px}
+.video-settings legend{padding:0 .35rem;font-weight:600}.video-settings label{margin:0}
+.video-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.video-submit{grid-column:1/-1}.video-preview{margin:18px 0 0}
+.video-preview figcaption{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+@media(max-width:750px){.video-settings{grid-template-columns:1fr}}
+
 .archive-heading{flex-wrap:wrap;align-items:flex-start}.archive-heading>div{min-width:0;overflow-wrap:anywhere}.archive-identity{padding:0 17px 14px}.archive-identity .archive-buttons{margin-top:8px}
 .watch-status{color:var(--aqua)}.live-step{overflow-wrap:anywhere;white-space:pre-wrap}.watch-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.watch-sky{height:clamp(320px,61vh,780px)}
 
@@ -80,3 +91,5 @@
 .role-controls{display:contents}
 
 .app-version{display:inline-block;color:var(--muted);font:500 .78rem ui-monospace,monospace;letter-spacing:normal;white-space:nowrap;vertical-align:middle}
+
+.video-settings fieldset>label+label,.video-settings fieldset>.archive-buttons{margin-top:10px}.tts-admin{margin:16px 0}.tts-admin summary{cursor:pointer}.tts-admin form{display:grid;gap:8px;margin:12px 0;max-width:34rem}.tts-admin form button{justify-self:start}

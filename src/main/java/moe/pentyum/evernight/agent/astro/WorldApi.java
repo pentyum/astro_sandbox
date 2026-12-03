@@ -139,6 +139,10 @@ final class WorldApi {
 }
 @RestControllerAdvice
 class ApiErrors{
+    @ExceptionHandler(moe.pentyum.evernight.agent.media.tts.TtsException.class)
+    ResponseEntity<Map<String,String>> speech(moe.pentyum.evernight.agent.media.tts.TtsException e){
+        return ResponseEntity.status(e.status()).body(Map.of("error",e.getMessage()));
+    }
     @ExceptionHandler(ResponseStatusException.class) ResponseEntity<Map<String,String>> status(ResponseStatusException e){
         return ResponseEntity.status(e.getStatusCode()).body(Map.of("error",Objects.toString(e.getReason(),"请求失败")));
     }

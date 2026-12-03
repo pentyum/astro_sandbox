@@ -70,7 +70,7 @@ class WebRolesTest {
         assertEquals(401,status("GET","/api/archives",Role.GUEST_WITH_KEY));
     }
     @Test void sessionOnlyAuthorizesOneRun()throws Exception{
-        for(String ending:new String[]{"","/frames/1","/steps/1/response","/movie","/video"}){
+        for(String ending:new String[]{"","/frames/1","/steps/1/response","/movie","/video","/voices"}){
             assertEquals(204,status("GET","/api/archives/"+FIRST+ending,Role.USER));
             assertEquals(403,status("GET","/api/archives/"+OTHER+ending,Role.USER));
             assertEquals(403,status("GET","/api/archives/"+FIRST+ending,Role.SPECTATOR));
@@ -111,6 +111,10 @@ class WebRolesTest {
         assertEquals(204,status("GET","/watch",Role.ADMIN));
         assertEquals(204,status("GET","/api/archives/"+OTHER,Role.ADMIN));
         assertEquals(204,status("PATCH","/api/archives/"+FIRST+"/identity",Role.ADMIN));
+        assertEquals(204,status("POST","/api/admin/tts/cloud-key",Role.ADMIN));
+        assertEquals(403,status("POST","/api/admin/tts/server",Role.USER));
+        assertEquals(403,status("POST","/api/admin/tts/voices",Role.SPECTATOR));
+        assertEquals(401,status("GET","/api/admin/tts",Role.GUEST_WITH_KEY));
         assertEquals(204,status("POST","/api/population/regenerate",Role.ADMIN));
         for(var role:new Role[]{Role.GUEST,Role.GUEST_WITH_KEY,Role.SPECTATOR,Role.USER}){
             assertEquals(role==Role.SPECTATOR||role==Role.USER?403:401,status("PATCH","/api/archives/"+FIRST+"/identity",role));

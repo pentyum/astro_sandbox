@@ -37,13 +37,27 @@ class RunJournalTest {
         var manifest=json.readTree(file.toFile());
         assertEquals("0.9.0",manifest.get("gameVersion").asString());
         assertEquals(build.getVersion(),manifest.get("renderVersion").asString());
+        assertEquals(json.valueToTree(ReplayVideo.Settings.DEFAULT),manifest.get("settings"));
         db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.gameVersion') WHERE owner_hash=?",owner);
         videos.writeManifest(id,file);
         assertTrue(json.readTree(file.toFile()).get("gameVersion").isNull());
-        videos.queue(id,false);
+        videos.queue(id,false,null);
         db.update("UPDATE observatory_video SET state='ready' WHERE run_id=?",id);
-        assertEquals("ready",videos.queue(id,false).status());
-        assertEquals("queued",videos.queue(id,true).status());
+        assertEquals("ready",videos.queue(id,false,null).status());
+        var settings=new ReplayVideo.Settings(1.25,15,0.5);
+        var queued=videos.queue(id,true,settings);
+        assertEquals("queued",queued.status());
+        assertEquals(settings,queued.settings());
+        assertEquals(settings,videos.queue(id,true,ReplayVideo.Settings.DEFAULT).settings());
+        db.update("UPDATE observatory_video SET state='rendering' WHERE run_id=?",id);
+        assertEquals(settings,videos.queue(id,true,ReplayVideo.Settings.DEFAULT).settings());
+        videos.writeManifest(id,file);
+        assertEquals(json.valueToTree(settings),json.readTree(file.toFile()).get("settings"));
+        db.update("UPDATE observatory_video SET state='failed' WHERE run_id=?",id);
+        assertEquals(settings,videos.queue(id,false,null).settings());
+        assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(4,20,0.85)));
+        assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(1,24,0.85)));
+        assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(1,20,-2)));
     }
 
     private String invitation() {return invitation(false);}

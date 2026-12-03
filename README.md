@@ -1,6 +1,6 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.1.4。[进入原星观测台](https://protostar.pentyum.moe/) · [更新日志](CHANGELOG.md)
+当前版本为 1.1.5。[进入原星观测台](https://protostar.pentyum.moe/) · [更新日志](CHANGELOG.md)
 
 观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员从首页标题栏选择「管理员登录」后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
@@ -34,7 +34,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 共用框架
 
-原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.2.0` 和 `evernight-video:0.1.0`。两个库的源码位于 `werewolf_agent/server/`，本版本可从 [狼人杀 v1.14.26 源码](https://gitee.com/pentyum/werewolf_agent/tree/v1.14.26) 构建，各自有独立的 Maven 工程。前者提供规则目录、默认值、依赖关系、不可变的对局配置和对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供语音后端接口、本地 MeloTTS、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。
+原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.2.0` 和 `evernight-video:0.2.0`。请从 `werewolf_agent/server/` 构建这两个 Maven 模块。前者提供规则目录、默认值、依赖关系、不可变的对局配置和对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供 MeloTTS、IndexTTS、Qwen3-TTS、CosyVoice、Breeze-TTS、火山引擎语音 3.0 API、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。[1.1.5 对应的框架源码](https://gitee.com/pentyum/werewolf_agent/tree/995ac7de2ef31bf11022c13de5ad0f02bfa050b2/server)
 
 独立运行 `tools/render_replay.py` 时，可使用构建后的观测台 JAR，或设置 `ASTRO_MEDIA_JAR` 指向独立的 `evernight-video` JAR。服务启动后使用随应用打包的同版媒体库。离线配音继续通过 `ASTRO_TTS_HOME` 指定模型目录。
 
@@ -90,7 +90,11 @@ Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。�
 
 Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
 
-管理员的[观测存档](http://127.0.0.1:8766/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑模型与 Harness」可修正本次运行的名称，支持单独修改一项。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。已有成片可在复盘页点击「重新生成配音视频」更新。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
+管理员的[观测存档](http://127.0.0.1:8766/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑模型与 Harness」可修正本次运行的名称，支持单独修改一项。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。复盘默认打开「网页回放」。管理员及持本局 runKey 的已登录观众可切换到「配音视频」，设置普通话旁白语速（0.5 至 2 倍）、帧率（15、20 或 30 fps）和天球转场时长（0.25 至 2 秒）。运行结束后可生成 MP4，并在该选项卡预览和下载。视频默认使用 HarmonyOS Sans SC。渲染器通过 Fontconfig 选择常规与粗体字重，缺少该字体时优先使用 Noto Sans CJK SC。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。重新生成期间仍可预览上一次成功生成的成片。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
+
+在「配音视频 → 配音设置」中选择引擎和旁白音色。默认使用离线 MeloTTS。管理员可在「管理配音服务」分别保存各 Gradio 引擎地址，导入 Qwen3 的 PT 音色，也可上传参考录音与原文，通过已配置的 Qwen3 Base 服务创建音色。IndexTTS、CosyVoice 和 Breeze-TTS 可使用参考音频。切换远端服务后点击「刷新音色」。火山引擎使用官方豆包语音 3.0 API，在该面板填写密钥即可验证并保存，也可通过服务环境变量 `VOLCENGINE_TTS_API_KEY` 提供。持本局授权的观众可用已配置的服务生成视频。云端合成会向供应商发送该局旁白，并按账号计费。
+
+配音服务地址、导入音色和火山凭据保存在 `ASTRO_TTS_LIBRARY`（默认 `~/.local/share/astro-observatory/speech`）。入队时保存选用的引擎、音色和服务器地址。密钥单独保存在服务端。天文符号的朗读替换由 `tools/render_replay.py` 在构造合成清单时处理。狼人杀保留自己的发言替换规则及豆包聊天网页配音。
 
 完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
@@ -141,7 +145,7 @@ mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.1.4.jar
+java -jar target/observatory-1.1.5.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。

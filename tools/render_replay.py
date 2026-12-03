@@ -36,19 +36,23 @@ TYPES = {
 }
 
 
+@lru_cache(maxsize=2)
+def video_font_face(weight):
+    style = "Bold" if weight == "bold" else "Regular"
+    pattern = f"HarmonyOS Sans SC,Noto Sans CJK SC,sans-serif:lang=zh-cn:style={style}"
+    try:
+        match = subprocess.check_output(["fc-match", "-f", "%{file}\n%{index}", pattern], text=True)
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        # Face 2 is Simplified Chinese in the Debian Noto CJK collections.
+        return f"/usr/share/fonts/opentype/noto/NotoSansCJK-{style}.ttc", 2
+    path, index = match.splitlines()
+    return path, int(index)
+
+
 @lru_cache(maxsize=64)
 def font(size, weight="regular"):
-    # Face index 2 is Simplified Chinese in the packaged Noto CJK collections.
-    face = "Bold" if weight == "bold" else "Regular"
-    path = Path(f"/usr/share/fonts/opentype/noto/NotoSansCJK-{face}.ttc")
-    if path.is_file():
-        return ImageFont.truetype(str(path), size, index=2)
-    pattern = "sans-serif:lang=zh" + (":style=Bold" if weight == "bold" else "")
-    match = subprocess.check_output(
-        ["fc-match", "-f", "%{file}\n%{index}", pattern], text=True
-    )
-    file, index = match.splitlines()
-    return ImageFont.truetype(file, size, index=int(index))
+    path, index = video_font_face(weight)
+    return ImageFont.truetype(path, size, index=index)
 
 
 def fitted(value, face, width):
@@ -665,7 +669,7 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     return im
 
 
-def audio_segments(pages, work):
+def audio_segments(pages, work, settings):
     manifest = [
         {
             "text": p.speech.replace("°", "度")
@@ -677,15 +681,15 @@ def audio_segments(pages, work):
     ]
     out = work / "speech.json"
     out.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-    subprocess.run(
-        [
-            sys.executable,
-            str(Path(__file__).with_name("narrate.py")),
-            "--manifest",
-            str(out),
-        ],
-        check=True,
-    )
+    speed = str(settings.get("speechSpeed", 1.0))
+    provider = settings.get("provider", "melo")
+    if provider == "melo":
+        script = Path(__file__).with_name("narrate.py")
+        args = ["--manifest", str(out), "--speed", speed]
+    else:
+        script = Path(__file__).with_name("replay_media.py")
+        args = ["tts-manifest", provider, settings["preset"], settings.get("endpoint", ""), speed, str(out)]
+    subprocess.run([sys.executable, str(script), *args], check=True)
     return [Path(x["output"]) for x in manifest]
 
 
@@ -720,14 +724,14 @@ def append_audio(voice, destination, page, fps):
     return duration_samples
 
 
-def video_clip(work, page, previous, job, steps, serial, total, frames, fps):
+def video_clip(work, page, previous, job, steps, serial, total, frames, fps, transition_seconds):
     path = work / f"scene-{serial:05}.mp4"
     move = previous is not None and (
         previous.camera != page.camera
         or previous.sky is not page.sky
         or previous.focus != page.focus
     )
-    shift = min(frames - 1, round(0.85 * fps)) if move else 0
+    shift = min(frames - 1, round(transition_seconds * fps)) if move else 0
     cmd = [
         "ffmpeg",
         "-hide_banner",
@@ -799,9 +803,15 @@ def video_clip(work, page, previous, job, steps, serial, total, frames, fps):
 
 
 def render(input_file, output_file, fps):
-    if HZ % fps:
-        raise ValueError("帧速率须能整除 44100")
     job = json.loads(input_file.read_text(encoding="utf-8-sig"))
+    settings = job.get("settings") or {}
+    fps = settings.get("fps", 20) if fps is None else fps
+    if not isinstance(fps, int) or fps <= 0 or HZ % fps:
+        raise ValueError("帧速率须为能整除 44100 的正整数")
+    speech_speed = settings.get("speechSpeed", 1.0)
+    transition_seconds = settings.get("transitionSeconds", 0.85)
+    if not (0.5 <= speech_speed <= 2 and 0.25 <= transition_seconds <= 2):
+        raise ValueError("无效的旁白语速或转场时长")
     if not field(job, "renderVersion"):
         # Standalone renders can also read manifests written before version stamping.
         pom = Path(__file__).resolve().parents[1] / "pom.xml"
@@ -812,7 +822,7 @@ def render(input_file, output_file, fps):
     output_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".replay-", dir=output_file.parent) as temp:
         work = Path(temp).resolve()
-        voices = audio_segments(pages, work)
+        voices = audio_segments(pages, work, settings)
         clips = []
         with (work / "track.pcm").open("wb") as track:
             previous = None
@@ -821,7 +831,7 @@ def render(input_file, output_file, fps):
                 size = append_audio(voice, track, page, fps)
                 frames = size // (HZ // fps)
                 path = video_clip(
-                    work, page, previous, job, steps, i, len(pages), frames, fps
+                    work, page, previous, job, steps, i, len(pages), frames, fps, transition_seconds
                 )
                 clips.append("file '" + path.name + "'")
                 previous = page
@@ -843,7 +853,7 @@ def main():
     cli.add_argument("--input", dest="input_file", type=Path)
     cli.add_argument("--output", dest="output_file", type=Path)
     cli.add_argument(
-        "--fps", type=int, choices=(12, 15, 18, 20, 21, 25, 28, 30), default=20
+        "--fps", type=int, choices=(12, 15, 18, 20, 21, 25, 28, 30)
     )
     args = cli.parse_args()
     source = args.input_file or args.summary

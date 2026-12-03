@@ -77,7 +77,8 @@ final class JournalApi {
         return journal.editIdentity(id.toString(),changes);
     }
     @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id){return video.status(id.toString());}
-    @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean regenerate){return video.queue(id.toString(),regenerate);}
+    @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean regenerate,
+            @RequestBody(required=false) ReplayVideo.Settings settings){return video.queue(id.toString(),regenerate,settings);}
     @GetMapping(value="/api/archives/{id}/movie",produces="video/mp4")
     ResponseEntity<Resource> movie(@PathVariable UUID id){
         return ResponseEntity.ok().header("Content-Disposition","inline; filename=\"observation-"+id+".mp4\"").body(new FileSystemResource(video.movie(id.toString())));
