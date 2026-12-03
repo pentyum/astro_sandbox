@@ -73,16 +73,31 @@ class SpectatorApi {
     Object earth(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
         return browse(null,"earth",t,lat,lon);
     }
-    record EarthPreview(double t,double lat,double lon,List<RunJournal.Numbered> stars,CatalogDetector.Band band){}
+    record Preview(double t,Double lat,Double lon,List<RunJournal.Numbered> stars,CatalogDetector.Band band){}
     @GetMapping("/api/observe/earth")
-    EarthPreview preview(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
+    Preview preview(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
                          @RequestParam(required=false) Double lon,@RequestParam(defaultValue="G") CatalogDetector.Band band){
-        double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
-        var site=earth.rule().resolve(lat,lon);
-        var detector=new CatalogDetector(earth.rule());
-        double limit=CatalogDetector.limitingMagnitude(earth.rule().fluxNoisePercent());
+        return preview(earth,browseTime(t,null,null),lat,lon,band);
+    }
+    @GetMapping("/api/watch/preview")
+    @Transactional(readOnly=true)
+    public Preview spectatorPreview(@RequestParam(required=false) UUID gameId,@RequestParam(required=false) String body,
+            @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
+            @RequestParam(required=false) Double lon,@RequestParam(defaultValue="G") CatalogDetector.Band band){
+        var game=browseSite(gameId,body);
+        if(!game.rule().revealStartCoordinates() && (lat==null)!=(lon==null))throw WorldFactory.bad("请同时指定经纬度");
+        return preview(game,browseTime(t,gameId,body),lat,lon,band);
+    }
+    private static double browseTime(Double t,UUID gameId,String body){
+        if(t!=null)return t;
+        return gameId!=null && body==null?0:Duration.between(J2000,Instant.now()).getSeconds();
+    }
+    private Preview preview(WorldStore.Game game,double time,Double lat,Double lon,CatalogDetector.Band band){
+        var site=game.rule().resolve(lat,lon);
+        var detector=new CatalogDetector(game.rule());
+        double limit=CatalogDetector.limitingMagnitude(game.rule().fluxNoisePercent());
         var sky=worlds.sky;
-        var context=sky.context(earth.world(),time,site.lat(),site.lon());
+        var context=sky.context(game.world(),time,site.lat(),site.lon());
         var field=sky.catalogue(context,time,site.lat(),site.lon(),0,0,180,detector.candidateGLimit(band,limit),null);
         var shuffled=new ArrayList<>(field.sources());
         var random=java.util.concurrent.ThreadLocalRandom.current();
@@ -92,14 +107,15 @@ class SpectatorApi {
             Double magnitude=detector.measure(band.magnitude(row),limit,random);
             if(magnitude!=null)stars.add(RunJournal.Numbered.measured(stars.size()+1,row,band,magnitude));
         }
-        return new EarthPreview(time,site.lat(),site.lon(),stars,band);
+        boolean hidden=!game.rule().revealStartCoordinates() && lat==null && lon==null;
+        return new Preview(time,hidden?null:site.lat(),hidden?null:site.lon(),stars,band);
     }
     @GetMapping("/api/watch/sky")
     @Transactional(readOnly=true)
-    public Map<String,Object> browse(@RequestParam(required=false) UUID gameId,@RequestParam String body,
+    public Map<String,Object> browse(@RequestParam(required=false) UUID gameId,@RequestParam(required=false) String body,
             @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
         var game=browseSite(gameId,body);
-        double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
+        double time=browseTime(t,gameId,body);
         var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
         return snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
     }
@@ -111,18 +127,23 @@ class SpectatorApi {
         return worlds.sky.astrometry(worlds.sky.context(game.world(),t,lat,lon),ref);
     }
     private WorldStore.Game browseSite(UUID gameId,String body){
-        var world=earth.world();
+        var base=earth;
         if(gameId!=null){
             var owners=db.queryForList("""
                     SELECT g.owner_hash FROM observatory_game g WHERE g.id=? AND g.closed_at IS NULL
                     AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished))
                     """,byte[].class,gameId.toString());
             if(owners.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"该对局已结束或未公开");
-            world=worlds.store.runWorld(owners.get(0)).world();
+            base=worlds.store.runWorld(owners.get(0));
         }
-        if(world.bodies().stream().noneMatch(b->b.key().equals(body)))throw WorldFactory.bad("请选择该恒星系中的天体");
-        var siteWorld=new World(world.salt(),world.hostKey(),world.title(),body,world.solar(),world.backgroundExclusions(),world.bodies());
-        return new WorldStore.Game(siteWorld,earth.rule());
+        var world=base.world();
+        String station=body==null?world.stationKey():body;
+        if(world.bodies().stream().noneMatch(b->b.key().equals(station)))throw WorldFactory.bad("请选择该恒星系中的天体");
+        var siteWorld=new World(world.salt(),world.hostKey(),world.title(),station,world.solar(),world.backgroundExclusions(),world.bodies());
+        var rule=base.rule();
+        var browseRule=new WorldStore.StationRule(WorldStore.Movement.coordinates,rule.lat(),rule.lon(),false,
+                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent());
+        return new WorldStore.Game(siteWorld,browseRule);
     }
     private RunJournal.Truth[] stars(WorldStore.Game game,double t,double lat,double lon){
         var ids=new HashMap<String,String>();var w=game.world();

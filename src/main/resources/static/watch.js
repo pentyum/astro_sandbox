@@ -20,7 +20,7 @@ document.addEventListener('alpine:init',()=>{
  const degrees=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
  Alpine.data('skyWatch',()=>({
   ...skySiteControls(),
-  runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'杭州 · 地球',count:0,event:null,
+  runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'',count:0,event:null,
   q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
   games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
   ...matchRuleForm(),
@@ -70,9 +70,13 @@ document.addEventListener('alpine:init',()=>{
    this.stopBrowsing();
    stream?.close();stream=null;ticket++;this.run=id;this.focus='bary';this.q='';this.event=null;this.pickName='';fallback=true;
    browseGame='';pinned=false;this.moving=false;
-   snapshot=null;rows=[];this.bodies=[];this.profile=null;this.count=0;viewer.queryCone=null;viewer.selectedId=null;
+   snapshot=null;rows=[];this.bodies=[];this.profile=null;this.station='';this.count=0;viewer.queryCone=null;viewer.selectedId=null;
    viewer.set('sky',rows,null,null,true,'bary');
-   if(!id){this.station='地球';await this.hangzhou();return;}
+   if(!id){
+    if(this.gameId)await this.browse(null,this.gameId,0,null,null);
+    else await this.hangzhou();
+    return;
+   }
    const row=this.runs.find(r=>r.id===id);
    if(row){this.station=row.stationName;this.t=row.t;this.lat=row.lat;this.lon=row.lon;}
    this.status='正在切换直播';
@@ -106,7 +110,7 @@ document.addEventListener('alpine:init',()=>{
   get clockReady(){return !!this.profile&&!this.moving;},
   get countLabel(){return this.count+' 个可见源';},
   get hudName(){return this.mode==='sky'?this.pickName:'';},
-  get stationLabel(){return this.station||'地球';},
+  get stationLabel(){return this.station||'载入中';},
   clockPending(){return !!browseRequest;},
   refreshSkyTime(t,clockTick,earth=false){
    const place=clockTick&&browseRequest?browseRequest:{body:snapshot?.world.stationKey||'earth',game:browseGame,
@@ -116,21 +120,24 @@ document.addEventListener('alpine:init',()=>{
   switchToObserver(){
    if(!snapshot||this.moving)return;
    const rule=snapshot.world.stationRule;
+   const hiddenStart=browseGame && !rule.revealStartCoordinates && snapshot.lat===rule.lat && snapshot.lon===rule.lon;
    const site=this.run?{startLat:rule.revealStartCoordinates?rule.lat:null,startLon:rule.revealStartCoordinates?rule.lon:null}:
-    {browseGame,body:snapshot.world.stationKey,t:snapshot.t,lat:snapshot.lat,lon:snapshot.lon,sync:this.syncTime};
+    {browseGame,pinned,body:snapshot.world.stationKey,t:snapshot.t,lat:hiddenStart?null:snapshot.lat,lon:hiddenStart?null:snapshot.lon,sync:this.syncTime};
    sessionStorage.setItem('astro-watch-switch',JSON.stringify({...site,run:this.run,gameId:this.gameId,
     az:viewer.az,alt:viewer.alt,fov:viewer.fov,mode:this.mode,focus:this.focus}));
    location.assign('/observe?from=watch');
   },
   async restoreView(view){
+   if((view.gameId||'')!==this.gameId)return;
    if(view.run){
     if(view.run!==this.run&&this.runs.some(r=>r.id===view.run))await this.select(view.run);
     if(view.run!==this.run)return;
    }else{
-    if(view.browseGame&&view.browseGame!==this.gameId)return;
+    if((view.browseGame&&view.browseGame!==this.gameId)||(this.run&&!view.pinned))return;
     this.lat=view.lat;this.lon=view.lon;
     await this.browse(view.body,view.browseGame,view.t,view.lat,view.lon,true);
-    if(this.run||!snapshot)return;
+    if(this.run||!snapshot||(view.gameId||'')!==this.gameId)return;
+    pinned=!!view.pinned;
     if(view.sync)this.setClockSync(true);
    }
    this.mode=view.mode==='orbit'?'orbit':'sky';this.focus=this.bodies.some(b=>b.key===view.focus)?view.focus:'bary';
@@ -147,7 +154,9 @@ document.addEventListener('alpine:init',()=>{
    browseRequest?.controller.abort();
    const controller=new AbortController();browseRequest={body,game,lat,lon,controller};
    try{
-    const params=new URLSearchParams({body,t:time,lat,lon});if(game)params.set('gameId',game);
+    const params=new URLSearchParams({t:time});if(game)params.set('gameId',game);
+    if(body!=null)params.set('body',body);
+    if(lat!=null)params.set('lat',lat);if(lon!=null)params.set('lon',lon);
     const data=await get('/api/watch/sky?'+params,{signal:controller.signal});
     if(stamp!==ticket||controller.signal.aborted)return;
     if(!move&&!this.run&&game===browseGame&&snapshot?.world.stationKey===body)data.world=snapshot.world;
@@ -156,6 +165,7 @@ document.addEventListener('alpine:init',()=>{
      this.mode='sky';this.date=calendar(time);viewer.selectedId=null;
     }
     browseGame=game;
+    if(lat==null||lon==null){this.lat=data.lat;this.lon=data.lon;this.date=calendar(data.t);}
     this.receive(data);
     if(this.focus!=='bary'&&!this.bodies.some(b=>b.key===this.focus)){this.focus='bary';this.draw();}
    }catch(e){if(stamp===ticket&&!controller.signal.aborted){this.error=e.message;if(move&&this.run)fallback=true;}}

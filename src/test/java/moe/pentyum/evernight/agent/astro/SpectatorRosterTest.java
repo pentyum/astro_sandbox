@@ -53,6 +53,35 @@ class SpectatorRosterTest {
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.preview(0d,91d,0d,CatalogDetector.Band.G));
     }
 
+    @Test void emptyGameStartsOnItsSavedLandingAndAnonymousPreviewUsesTheSameSky(){
+        var landing=population.search("solar","moon",true,"ganymede").items().getFirst().id();
+        var input=json.createObjectNode().put("area","solar").put("target","moon").put("realOnly",true);
+        input.set("landing",json.valueToTree(landing));
+        var world=population.draw(json.treeToValue(input,WorldFactory.Options.class));
+        var locked=new WorldStore.StationRule(WorldStore.Movement.fixed,12.5,-8.75,false,false,false);
+        var room=store.open(world,locked);
+        var id=UUID.fromString(room.gameId());
+        assertTrue(lobby.active(store.room(room.gameId(),false).owner()).isEmpty());
+        var initial=spectator.browse(id,null,null,null,null);
+        assertEquals(0d,initial.get("t"));
+        assertEquals("ganymede",((Map<?,?>)initial.get("world")).get("stationKey"));
+        assertEquals(locked.lat(),initial.get("lat"));assertEquals(locked.lon(),initial.get("lon"));
+        var sources=(RunJournal.Truth[])initial.get("stars");
+        assertTrue(sources.length>0);
+        assertFalse(Arrays.stream(sources).anyMatch(s->s.ref().equals("body:ganymede")));
+        var blind=spectator.spectatorPreview(id,null,null,null,null,CatalogDetector.Band.G);
+        assertEquals(0d,blind.t());
+        assertNull(blind.lat());assertNull(blind.lon());
+        assertEquals(Arrays.stream(sources).map(RunJournal.Truth::az).sorted().toList(),
+                blind.stars().stream().map(RunJournal.Numbered::az_deg).sorted().toList());
+        assertNotEquals(spectator.browse(null,null,0d,locked.lat(),locked.lon()).get("axes"),initial.get("axes"));
+        assertEquals(-42d,spectator.browse(id,"ganymede",3600d,-42d,17d).get("lat"));
+        assertEquals(locked,store.ownerGame(room.keys().ownerKey()).rule());
+        journal.closeGame(room.gameId(),room.gamePassword(),"127.0.0.1");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->spectator.spectatorPreview(id,null,0d,null,null,CatalogDetector.Band.G));
+    }
+
     @Test void freeBrowseChangesSurfaceWithoutMovingTheGameStation(){
         var w=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,false,true));
         var rule=new WorldStore.StationRule(false,30,120,true);

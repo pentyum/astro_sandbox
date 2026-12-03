@@ -6,7 +6,7 @@ document.addEventListener('alpine:init',()=>{
   ...skySiteControls(),
   key:'',runKey:'',replayUrl:'/replay',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,unmeteredObservations:0,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'正在读取星空',
-  ready:false,joinDialog:false,joinError:'',fromWatch:false,following:'',previewError:'',pickedAt:'',
+  ready:false,joinDialog:false,joinError:'',fromWatch:false,following:'',previewBody:'earth',previewGame:'',previewError:'',pickedAt:'',
   async init(){
    try{const {Viewer}=await import('/viewer.js');viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,pick:p=>this.pick(p.row,false),focus:()=>{}});
     viewer.set('sky',[],null,null,true,'bary');
@@ -17,6 +17,7 @@ document.addEventListener('alpine:init',()=>{
       if(grant.view==='spectator'){
        this.fromWatch=true;this.ready=true;this.following=watchView.run||'';
        if(this.following){this.lat=watchView.startLat??null;this.lon=watchView.startLon??null;this.date=skyClock.calendar(0);this.status='等待 Agent 首次观测';await this.followObservation();return;}
+       this.previewBody=watchView.body||'earth';this.previewGame=watchView.browseGame||'';
        this.lat=watchView.lat;this.lon=watchView.lon;this.date=skyClock.calendar(watchView.t);
        viewer.fov=watchView.fov;viewer.pointAt(watchView.az,watchView.alt);
        await this.loadPreview(watchView.t,this.lat,this.lon);
@@ -37,41 +38,45 @@ document.addEventListener('alpine:init',()=>{
    this.ready=!!viewer;
    if(viewer&&!this.runKey&&alive)await this.hangzhou();
   },
-  async loadPreview(time,lat,lon,clockTick=false){
+  async loadPreview(time,lat,lon,clockTick=false,body=this.previewBody,game=this.previewGame){
    if(this.runKey||this.following||!alive)return;
    previewRequest?.controller.abort();
-   const request={controller:new AbortController(),lat,lon};previewRequest=request;
+   const request={controller:new AbortController(),lat,lon,body,game};previewRequest=request;
    const params=new URLSearchParams({t:time,band:this.band});
    if(lat!=null)params.set('lat',lat);
    if(lon!=null)params.set('lon',lon);
    try{
-    const r=await fetch('/api/observe/earth?'+params,{credentials:'omit',cache:'no-store',signal:request.controller.signal});
-    const data=await r.json();if(!r.ok)throw Error(data.error||'无法读取地球星空');
+    const visiting=!!game||body!=='earth';
+    if(visiting){params.set('body',body);if(game)params.set('gameId',game);}
+    const endpoint=visiting?'/api/watch/preview':'/api/observe/earth';
+    const r=await fetch(endpoint+'?'+params,{credentials:visiting?'same-origin':'omit',cache:'no-store',signal:request.controller.signal});
+    const data=await r.json();if(!r.ok)throw Error(data.error||'无法读取观测星空');
     if(previewRequest!==request||this.runKey||!alive)return;
-    previewSite={lat:data.lat,lon:data.lon,t:data.t};
+    previewSite={lat:data.lat,lon:data.lon,t:data.t,body,game};
+    this.previewBody=body;this.previewGame=game;
     this.t=data.t;
     if(!clockTick)this.selected=null;
     viewer.selectedId=null;raw=numberedRows(data.stars);
     viewer.set('sky',raw,null,null,true,'bary');
-    this.previewError='';this.status='地球 · '+skyClock.calendar(data.t).replace('T',' ')+' UTC+8';
+    this.previewError='';this.status=this.stationLabel+' · '+skyClock.calendar(data.t).replace('T',' ')+' UTC+8';
    }catch(e){if(previewRequest===request&&!request.controller.signal.aborted)this.previewError=e.message;}
    finally{if(previewRequest===request)previewRequest=null;}
   },
   get clockMode(){return this.following||this.finished?'live':this.runKey?'agent':'browse';},
   get siteLocked(){return this.clockMode==='live'||(!!this.runKey&&this.movementMode!=='coordinates');},
   get showSiteFields(){return !this.siteLocked || Number.isFinite(this.lat)&&Number.isFinite(this.lon);},
-  get requireSiteFields(){return this.clockMode==='browse';},
+  get requireSiteFields(){return this.clockMode==='browse' && (!this.previewGame || Number.isFinite(this.lat) || Number.isFinite(this.lon));},
   get clockReady(){return this.ready&&this.clockMode==='browse';},
-  get stationLabel(){return this.runKey||this.following?'未知天体':'地球';},
+  get stationLabel(){return this.runKey||this.following||this.previewGame||this.previewBody!=='earth'?'未知天体':'地球';},
   get countLabel(){return this.runKey||this.following?this.rows.length+' 个可见源':'';},
   get hudName(){return this.selected?'#'+this.selected.number:'';},
   get hudReadings(){return this.selected&&viewer?viewer.observationReadings(this.selected):[];},
   get hudExtras(){return [];},
   get hudNote(){return !this.following&&!this.runKey&&this.syncTime?this.pickedAt:'';},
   clockPending(){return !!previewRequest;},
-  refreshSkyTime(t,clockTick){
+  refreshSkyTime(t,clockTick,earth=false){
    const site=clockTick?(previewRequest||previewSite||this):this;
-   return this.loadPreview(t,site.lat,site.lon,clockTick);
+   return this.loadPreview(t,site.lat,site.lon,clockTick,earth?'earth':(site.body??this.previewBody),earth?'':(site.game??this.previewGame));
   },
   stopPreview(){
    this.stopClock();previewRequest?.controller.abort();previewRequest=null;this.previewError='';
@@ -96,7 +101,7 @@ document.addEventListener('alpine:init',()=>{
   },
   saveReturnView(){
    if(!watchView)return;
-   if(!watchView.run&&!this.runKey&&previewSite)Object.assign(watchView,previewSite,{sync:this.syncTime});
+   if(!watchView.run&&!this.runKey&&previewSite)Object.assign(watchView,{t:previewSite.t,lat:previewSite.lat,lon:previewSite.lon,body:previewSite.body,browseGame:previewSite.game,sync:this.syncTime});
    Object.assign(watchView,{az:viewer.az,alt:viewer.alt,fov:viewer.fov});
    sessionStorage.setItem('astro-watch-switch',JSON.stringify(watchView));
   },
