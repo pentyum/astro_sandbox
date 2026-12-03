@@ -29,6 +29,11 @@ final class GameLobbyApi {
         res.addHeader("Set-Cookie",c.toString());
     }
     @GetMapping("/api/watch/rule-definitions") List<ObservationRules.Control> ruleDefinitions(){return ObservationRules.CONTROLS;}
+    @GetMapping("/api/watch/landings")
+    Population.LandingPage landings(@RequestParam(defaultValue="any") String area,@RequestParam(defaultValue="any") String target,
+            @RequestParam(defaultValue="false") boolean realOnly,@RequestParam(defaultValue="") String q){
+        return population.search(area,target,realOnly,q);
+    }
     @GetMapping(BASE) Object games(){
         return db.queryForList("""
             SELECT g.id,w.settings->>'$.title' AS systemName,
@@ -60,6 +65,7 @@ final class GameLobbyApi {
     List<Map<String,Object>> active(byte[] owner){
         var agents=db.queryForList("""
             SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
+                   COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,
                    LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
                    station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
                    s.kind AS lastType,COALESCE(JSON_VALUE(s.event,'$.t' RETURNING DOUBLE),0) AS t,
@@ -70,6 +76,7 @@ final class GameLobbyApi {
             FROM observatory_run r
             JOIN observatory_world w ON w.owner_hash=r.owner_hash
             LEFT JOIN observatory_run_identity h ON h.run_id=r.id
+            LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
             LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no=r.step_count
             LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(
                 bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name',

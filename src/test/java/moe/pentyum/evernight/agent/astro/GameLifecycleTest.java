@@ -14,6 +14,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class GameLifecycleTest {
     @Autowired WorldStore store;@Autowired Population population;@Autowired RunJournal journal;@Autowired GameLobbyApi lobby;
     @Autowired tools.jackson.databind.json.JsonMapper json;
+    @Test void specifiedLandingUsesTheSameRangeAndGenerationAsThePicker(){
+        var small=population.search("solar","planet",true,"");
+        assertEquals(0,small.minimumCharacters());assertEquals(8,small.total());assertEquals(8,small.items().size());
+        var earth=small.items().stream().filter(l->l.id().bodyKey().equals("earth")).findFirst().orElseThrow();
+        assertTrue(population.search("extra","moon",true,"").items().isEmpty());
+        assertTrue(population.search("any","any",false,"地").items().isEmpty());
+        assertTrue(population.search("any","any",false,"地球").items().stream().anyMatch(l->l.id().equals(earth.id())));
+        var payload=json.createObjectNode().put("area","solar").put("target","planet").put("realOnly",true);
+        payload.set("landing",json.valueToTree(earth.id()));
+        var opts=json.treeToValue(payload,WorldFactory.Options.class);
+        var result=(java.util.Map<?,?>)lobby.open(opts,new org.springframework.mock.web.MockHttpServletRequest(),
+                new org.springframework.mock.web.MockHttpServletResponse());
+        assertEquals("earth",store.runWorld(store.inviteOwner((String)result.get("agentKey"))).world().stationKey());
+        payload.put("target","moon");
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        payload.put("target","planet").put("area","extra");
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        payload.put("area","solar");
+        payload.set("landing",json.valueToTree(new Population.LandingId(-1,"SUN","earth")));
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+    }
     @Test void gameCreationInviteAndEarlyCloseRespectHiddenSurfaceStart(){
         var options=json.readValue("""
             {"area":"solar","target":"moon","movementMode":"surface","revealStartCoordinates":false}

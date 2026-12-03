@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>观众直播 · 原星观测台</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"><script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/sky-clock.js"></script><script defer src="/watch.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
-<body x-data="skyWatch"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div><nav class="watch-actions"><button type="button" @click="switchToObserver()" :disabled="initializing || !profile || moving">切换到观测者视角</button><a class="view-link" href="/replay">我的复盘</a><a class="view-link" x-show="adminLogin" x-cloak href="/login">管理员登录</a><button class="primary" @click="dialog='new';error=''">随机开一局</button><form method="post" action="/spectator/logout"><button>退出登录</button></form></nav></header>
+<body x-data="skyWatch"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>原星观测台</b><span>PROTOSTAR OBSERVATORY</span></div></div><nav class="watch-actions"><button type="button" @click="switchToObserver()" :disabled="initializing || !profile || moving">切换到观测者视角</button><a class="view-link" href="/replay">我的复盘</a><a class="view-link" x-show="adminLogin" x-cloak href="/login">管理员登录</a><button class="primary" @click="dialog='new';error='';landingRangeChanged()">随机开一局</button><form method="post" action="/spectator/logout"><button>退出登录</button></form></nav></header>
 <main>
 <section class="lobby-bar" aria-label="对局选择">
 <label>当前对局<select x-show="games.length" :value="gameId" @change="switchGame($event.target.value)" aria-label="切换对局"><template x-for="g in games" :key="g.id"><option :value="g.id" :selected="gameId===g.id" x-text="gameLabel(g)"></option></template></select><span class="note" x-show="!games.length">暂无开放对局</span></label>
@@ -16,7 +16,7 @@
 <div class="roster-heading"><h3 id="roster-heading">本局进行中的 Agent</h3><span x-text="runs.length+' 位'"></span></div>
 <ul class="roster-list" x-show="runs.length" x-cloak>
 <template x-for="r in runs" :key="r.id"><li><button type="button" class="roster-entry" :aria-pressed="run===r.id" @click="run!==r.id && select(r.id)">
-<span class="roster-title"><strong x-text="r.agentName"></strong><span class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></span></span>
+<span class="roster-title"><strong x-text="r.agentName"></strong><small x-text="'累计曝光 '+r.totalExposureSeconds+' 秒'+(r.unmeteredObservations?'（部分未计时）':'')"></small><span class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></span></span>
 <span class="roster-model"><span class="model-icon" aria-hidden="true">
 <template x-if="r.badge.icon"><img alt="" width="26" height="26" :src="'/vendor/model-icons/'+r.badge.icon+'.png'"></template>
 <template x-if="!r.badge.icon"><span x-text="r.badge.initials"></span></template>
@@ -43,11 +43,12 @@
 <div class="backdrop" x-cloak x-show="dialog" @click.self="!busy && (dialog='')" @keydown.escape.window="!busy && (dialog='')">
 <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="lobby-dialog-title"><div class="dialog-head"><h2 id="lobby-dialog-title" x-text="dialog==='new'?'随机开一局':'结束本局'"></h2><button aria-label="关闭" @click="dialog=''" :disabled="busy">×</button></div>
 <form x-show="dialog==='new'" @submit.prevent="openGame()">
-<label>恒星系范围<select x-model="filters.area"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
-<label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
-<label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
+<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
+<label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
+<label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
+<div x-init="landingRangeChanged()" x-html="landingInput"></div>
 <div x-init="loadMatchRules()" x-html="matchRuleInputs"></div>
-<button class="primary wide" :disabled="busy || !matchRules.length">开始对局</button></form>
+<button class="primary wide" :disabled="busy || !matchRules.length || !landingValid()">开始对局</button></form>
 <form x-show="dialog==='end'" @submit.prevent="endGame()">
 <p x-text="'结束对局 '+gameId.slice(0,8)+' 后，将停止本局所有正在进行的 Agent，并关闭邀请。已有记录可继续复盘。'"></p>
 <p class="note" x-show="remembered">将使用此浏览器保存的本局结束密码。</p>

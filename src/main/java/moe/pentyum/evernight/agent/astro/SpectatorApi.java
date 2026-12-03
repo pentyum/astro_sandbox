@@ -73,18 +73,26 @@ class SpectatorApi {
     Object earth(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
         return browse(null,"earth",t,lat,lon);
     }
-    record EarthPreview(double t,double lat,double lon,List<RunJournal.Numbered> stars){}
+    record EarthPreview(double t,double lat,double lon,List<RunJournal.Numbered> stars,CatalogDetector.Band band){}
     @GetMapping("/api/observe/earth")
     EarthPreview preview(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
-                         @RequestParam(required=false) Double lon){
+                         @RequestParam(required=false) Double lon,@RequestParam(defaultValue="G") CatalogDetector.Band band){
         double time=t==null?Duration.between(J2000,Instant.now()).getSeconds():t;
         var site=earth.rule().resolve(lat,lon);
-        var sky=worlds.sky.at(earth.world(),time,site.lat(),site.lon(),0,0,180,Stars.LIMIT);
-        var shuffled=new ArrayList<>(sky.sources());
-        Collections.shuffle(shuffled);
-        var stars=new ArrayList<RunJournal.Numbered>(shuffled.size());
-        for(var row:shuffled)stars.add(RunJournal.Numbered.from(stars.size()+1,row));
-        return new EarthPreview(time,site.lat(),site.lon(),stars);
+        var detector=new CatalogDetector(earth.rule());
+        double limit=CatalogDetector.limitingMagnitude(earth.rule().fluxNoisePercent());
+        var sky=worlds.sky;
+        var context=sky.context(earth.world(),time,site.lat(),site.lon());
+        var field=sky.catalogue(context,time,site.lat(),site.lon(),0,0,180,detector.candidateGLimit(band,limit),null);
+        var shuffled=new ArrayList<>(field.sources());
+        var random=java.util.concurrent.ThreadLocalRandom.current();
+        Collections.shuffle(shuffled,random);
+        var stars=new ArrayList<RunJournal.Numbered>();
+        for(var row:shuffled){
+            Double magnitude=detector.measure(band.magnitude(row),limit,random);
+            if(magnitude!=null)stars.add(RunJournal.Numbered.measured(stars.size()+1,row,band,magnitude));
+        }
+        return new EarthPreview(time,site.lat(),site.lon(),stars,band);
     }
     @GetMapping("/api/watch/sky")
     @Transactional(readOnly=true)

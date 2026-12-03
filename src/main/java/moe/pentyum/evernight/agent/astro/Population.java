@@ -86,20 +86,77 @@ final class Population {
             publish(r,measured);
         });return info();
     }
+    record LandingId(long generation,String hostKey,String bodyKey){}
+    record Landing(LandingId id,String name,String systemName,String parentName,String kind,boolean real,boolean solar){
+        String label(){return systemName+" · "+(parentName.isEmpty()?"":parentName+" · ")+name;}
+        boolean matches(String text){
+            return (label()+" "+id.hostKey()+" "+id.bodyKey()).toLowerCase(Locale.ROOT).contains(text);
+        }
+    }
+    record LandingPage(int total,int matches,int minimumCharacters,List<Landing> items){}
+    record Range(String area,String target,boolean realOnly,String host){
+        boolean includes(Landing l){
+            return (!realOnly||l.real) && (target.equals("any")||target.equals(l.kind))
+                    && (area.equals("any")||l.solar==area.equals("solar")) && (host==null||host.equals(l.id.hostKey));
+        }
+    }
+    private Range range(String area,String target,boolean real,String host){
+        return new Range(WorldFactory.valid(area,"any","any","solar","extra"),
+                WorldFactory.valid(target,"any","any","moon","planet"),real,host==null||host.isBlank()?null:factory.canonical(host));
+    }
+    private long indexedVersion=-1;
+    private List<Landing> landings=List.of();
+    private synchronized List<Landing> catalogue(long generation){
+        if(indexedVersion==generation)return landings;
+        var entries=new ArrayList<Landing>();
+        db.query("SELECT host_key,model FROM observatory_system WHERE generation=? ORDER BY host_key",rs->{
+            while(rs.next()){
+                if(!factory.canonicalHost(rs.getString(1)))continue;
+                var w=json.readValue(rs.getString(2),World.class);
+                for(var b:w.bodies()){
+                    if(b.star())continue;
+                    var parent=b.kind().equals("moon")?w.body(b.parent()):null;
+                    entries.add(new Landing(new LandingId(generation,w.hostKey(),b.key()),b.name(),w.title(),
+                            parent==null?"":parent.name(),b.kind(),b.real(),w.solar()));
+                }
+            }
+            return null;
+        },generation);
+        landings=List.copyOf(entries);indexedVersion=generation;
+        return landings;
+    }
+    LandingPage search(String area,String target,boolean real,String query){
+        var range=range(area,target,real,null);
+        String q=query.strip().toLowerCase(Locale.ROOT);
+        if(q.length()>200)throw WorldFactory.bad("搜索词过长");
+        var allowed=catalogue(Objects.requireNonNull(active(false))).stream().filter(range::includes).toList();
+        int min=allowed.size()>30?2:0;
+        if(q.codePointCount(0,q.length())<min)return new LandingPage(allowed.size(),0,min,List.of());
+        var hits=allowed.stream().filter(l->l.matches(q)).toList();
+        return new LandingPage(allowed.size(),hits.size(),min,hits.stream().limit(50).toList());
+    }
     World draw(WorldFactory.Options o){
         if(o==null)o=new WorldFactory.Options(null,null,false,null,null,null,null,null,null);
-        String area=WorldFactory.valid(o.area(),"any","any","solar","extra"),target=WorldFactory.valid(o.target(),"any","any","moon","planet");
-        boolean real=Boolean.TRUE.equals(o.realOnly());
-        String count=switch(target){case "moon"->real?"real_moons":"moons";case "planet"->real?"real_planets":"planets";default->real?"real_planets+real_moons":"planets+moons";};
-        long version=Objects.requireNonNull(active(false));List<Object> args=new ArrayList<>();args.add(version);
-        String sql="SELECT host_key FROM observatory_system WHERE generation=? AND ("+count+")>0";
-        if(!area.equals("any")){sql+=" AND solar=?";args.add(area.equals("solar"));}
-        if(o.host()!=null&&!o.host().isBlank()){sql+=" AND host_key=?";args.add(factory.canonical(o.host()));}
-        var hosts=db.queryForList(sql,String.class,args.toArray()).stream().filter(factory::canonicalHost).toList();
-        if(hosts.isEmpty())throw WorldFactory.bad("本次筛选没有落点；10 pc 样本没有已确认的系外卫星。");
-        String host=hosts.get(random.nextInt(hosts.size()));
-        World w=json.readValue(db.queryForObject("SELECT model FROM observatory_system WHERE generation=? AND host_key=?",String.class,version,host),World.class);
-        var possible=w.bodies().stream().filter(b->!b.star()&&(target.equals("any")||target.equals(b.kind()))&&(!real||b.real())).toList();
-        return new World(random.nextLong(),w.hostKey(),w.title(),possible.get(random.nextInt(possible.size())).key(),w.solar(),w.backgroundExclusions(),w.bodies());
+        var range=range(o.area(),o.target(),Boolean.TRUE.equals(o.realOnly()),o.host());
+        long version=Objects.requireNonNull(active(false));
+        var allowed=catalogue(version).stream().filter(range::includes).toList();
+        Landing selected;
+        var requested=o.landing();
+        if(requested!=null){
+            if(requested.generation()!=version)throw WorldFactory.bad("行星目录已更新，请重新选择开局天体。");
+            selected=allowed.stream().filter(l->l.id.equals(requested)).findFirst()
+                    .orElseThrow(()->WorldFactory.bad("指定的开局天体不在本次筛选范围内"));
+        }else{
+            if(allowed.isEmpty())throw WorldFactory.bad("本次筛选没有可用的开局天体");
+            // Preserve the original draw: uniform system, then uniform eligible body within that system.
+            var systems=allowed.stream().collect(java.util.stream.Collectors.groupingBy(l->l.id.hostKey));
+            var hosts=List.copyOf(systems.keySet());
+            var choices=systems.get(hosts.get(random.nextInt(hosts.size())));
+            selected=choices.get(random.nextInt(choices.size()));
+        }
+        var id=selected.id;
+        var w=json.readValue(db.queryForObject("SELECT model FROM observatory_system WHERE generation=? AND host_key=?",
+                String.class,version,id.hostKey),World.class);
+        return factory.withJohnsonV(new World(random.nextLong(),w.hostKey(),w.title(),id.bodyKey,w.solar(),w.backgroundExclusions(),w.bodies()));
     }
 }

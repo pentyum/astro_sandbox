@@ -55,6 +55,9 @@ class WebRolesTest {
             assertEquals(204,status(8766,"GET","/replay",role));
             assertEquals(401,status(8766,"POST","/api/archives/"+FIRST+"/video",role));
         }
+        assertEquals(401,status(8766,"GET","/api/watch/landings",Role.GUEST));
+        assertEquals(204,status(8766,"GET","/api/watch/landings",Role.SPECTATOR));
+        assertEquals(404,status(8768,"GET","/api/watch/landings",Role.GUEST));
         assertEquals(204,status(8766,"POST","/api/spectator/session",Role.GUEST));
         assertEquals(204,status(8766,"POST","/api/replay/session",Role.SPECTATOR));
     }

@@ -86,7 +86,7 @@ document.addEventListener('alpine:init',()=>{
     const update=await request('/'+id+'?after='+after,{},this.base);
     if(version!==openVersion)return;
     if(update.steps.length)this.data.steps=this.data.steps.concat(update.steps);
-    this.data.finished=update.finished;
+    this.data.finished=update.finished;this.data.totalExposureSeconds=update.totalExposureSeconds;this.data.unmeteredObservations=update.unmeteredObservations;
     if(this.index<0 && this.data.steps.length)await this.show(0);
    }catch(e){if(version===openVersion)this.error=e.message;}
    if(version===openVersion&&!this.data.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
@@ -132,7 +132,7 @@ document.addEventListener('alpine:init',()=>{
      if(scene){
       if(!await this.frame(scene.step,v))return;
       viewer.selectedId=null;viewer.queryCone=scene;this.hudName='';
-      this.caption='第 '+scene.step+' 步观测天区　'+scene.count+' 个源';
+      this.caption='第 '+scene.step+' 步 '+(scene.band?scene.band+' 波段　':'观测天区　')+(scene.exposureSeconds!=null?scene.exposureSeconds+' 秒　':'')+scene.count+' 个源';
       await slew(viewer,scene.az,scene.alt,Math.max(8,Math.min(130,scene.radius*2.6)),v);
      }else{viewer.selectedId=null;viewer.queryCone=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}
     }

@@ -51,11 +51,12 @@
 <div class="backdrop" x-cloak x-show="panel" @click.self="panel=''"><section class="dialog" role="dialog" aria-modal="true" :aria-label="dialogTitle()">
 <div class="dialog-head"><h2 x-text="dialogTitle()"></h2><button aria-label="关闭" @click="panel=''">×</button></div>
 <template x-if="panel==='new'"><form @submit.prevent="newWorld()">
-<label>恒星系范围<select x-model="filters.area"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
-<label>落点类型<select x-model="filters.target"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
-<label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly"></label>
+<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
+<label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
+<label class="toggle">仅限真实天体<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
+<div x-init="landingRangeChanged()" x-html="landingInput"></div>
 <div x-init="loadMatchRules()" x-html="matchRuleInputs"></div>
-<p class="note">每局从数据库中已有的系统抽取。可观测范围为距太阳 10 pc，极限 G 星等为 6。</p><button class="primary wide" :disabled="submitting || !matchRules.length">随机开始</button></form></template>
+<p class="note">每局从数据库中已有的系统抽取。站点位于距太阳 10 pc 以内，探测深度由测光误差决定。</p><button class="primary wide" :disabled="submitting || !matchRules.length || !landingValid()">开始对局</button></form></template>
 <template x-if="panel==='prompt'"><div><label x-show="keys?.gamePassword">本局结束密码<input type="password" readonly :value="keys?.gamePassword" @focus="$event.target.select()"></label><label>Agent 可访问的服务地址<input x-model="agentBase"></label><p class="note">同机 Agent 可直接使用本机地址。异机 Agent 需要可达的服务地址。</p><textarea readonly rows="4" :value="promptText()"></textarea><button class="primary wide" @click="copyPrompt()" x-text="copied?'已复制':'复制提示词'"></button></div></template>
 <template x-if="panel==='edit'"><form @submit.prevent="saveEdit()">
 <label>观测站所在天体<select x-model="stationChoice" :disabled="fixedSite"><template x-for="b in solids()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>

@@ -5,7 +5,7 @@ import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
 
-/** Uniform stellar disks and Lambert spheres; flux is accumulated independently in G, BP, RP. */
+/** Uniform stellar disks and Lambert spheres; flux is accumulated independently in G, BP, RP and Johnson V. */
 final class Photometry {
     record ObjectAt(Body body,Vec p,Vec v){}
     record Result(double[] flux,double phase){}
@@ -22,12 +22,13 @@ final class Photometry {
     }
     static double[] direct(Body star,double distance){
         double scale=pow(10*PC_KM/distance,2);
-        return new double[]{Bands.flux(star.absG())*scale,Bands.flux(star.absBP())*scale,Bands.flux(star.absRP())*scale};
+        return new double[]{Bands.flux(star.absG())*scale,Bands.flux(star.absBP())*scale,Bands.flux(star.absRP())*scale,
+                star.absV()==null?Double.NaN:Bands.flux(star.absV())*scale};
     }
     static double[] shifted(double[] flux,double[] spectrum,Vec sight,Vec sourceVelocity,Vec observerVelocity){
         double source=sourceVelocity.dot(sight),observer=observerVelocity.dot(sight);
-        for(int k=0;k<3;k++){
-            double response=spectrum[k+3];
+        for(int k=0;k<Bands.COUNT;k++){
+            double response=spectrum[k+Bands.COUNT];
             flux[k]*=exp(((response-2)*observer-response*source)/C);
         }return flux;
     }
@@ -104,25 +105,25 @@ final class Photometry {
             if(other.body.star()||other.body==o.body)continue;
             double d=o.p.sub(other.p).len(),weight=other.body.albedo()*pow(other.body.radiusKm()/d,2);
             if(weight<1e-10)continue;
-            double[] f=new double[3];Vec towards=o.p.sub(other.p).unit();
+            double[] f=new double[Bands.COUNT];Vec towards=o.p.sub(other.p).unit();
             for(int i=0;i<stellarCount;i++){
                 Lamp s=lamps.get(i);Vec to=s.p.sub(other.p);
                 double factor=weight*lambert(angle(to.unit(),towards))*visible(other.p,s.p,s.radius,scene,s.object.body,other.body);
                 if(factor==0)continue;double[] spectrum=Bands.spectrum(s.object.body.tempK());
                 double[] inc=shifted(direct(s.object.body,to.len()),spectrum,to.unit(),s.object.v,other.v);
                 shifted(inc,spectrum,towards.mul(-1),other.v,o.v);shifted(inc,spectrum,view.mul(-1),o.v,observerVelocity);
-                for(int k=0;k<3;k++)f[k]+=factor*inc[k];
+                for(int k=0;k<Bands.COUNT;k++)f[k]+=factor*inc[k];
             }
             if(f[0]>0)lamps.add(new Lamp(other.p,other.body.radiusKm(),f,other,false));
         }
-        double[] out=new double[3];double refl=o.body.albedo()*pow(o.body.radiusKm()/dist,2);
+        double[] out=new double[Bands.COUNT];double refl=o.body.albedo()*pow(o.body.radiusKm()/dist,2);
         double transmission=visible(obs,o.p,o.body.radiusKm(),foreground,o.body,support);
         if(transmission==0)return new Result(out,0);
         if(!nearShadow && transmission>=1 && stellarCount==1){
             double phase=0;
             for(Lamp l:lamps){
                 double alpha=angle(view,l.p.sub(o.p).unit());double v=visible(o.p,l.p,l.radius,scene,l.object.body,o.body);
-                double factor=refl*lambert(alpha)*v;for(int k=0;k<3;k++)out[k]+=l.incident[k]*factor;
+                double factor=refl*lambert(alpha)*v;if(factor==0)continue;for(int k=0;k<Bands.COUNT;k++)out[k]+=l.incident[k]*factor;
                 if(l.stellar)phase=(1+cos(alpha))*.5*v;
             }return new Result(out,phase);
         }
@@ -136,8 +137,8 @@ final class Photometry {
                 Vec dir=lamp.p.sub(p);double mu=normal.dot(dir.unit());if(mu<=0)continue;
                 double v=visible(p,lamp.p,lamp.radius,scene,lamp.object.body,o.body);
                 if(lamp.stellar&&lamp.incident[0]>=phaseFloor)lit=max(lit,v);
-                double factor=1.5*refl/SAMPLES*mu*v;
-                for(int k=0;k<3;k++)out[k]+=factor*lamp.incident[k];
+                double factor=1.5*refl/SAMPLES*mu*v;if(factor==0)continue;
+                for(int k=0;k<Bands.COUNT;k++)out[k]+=factor*lamp.incident[k];
             }litArea+=lit;
         }
         return new Result(out,openArea>0?litArea/openArea:0);

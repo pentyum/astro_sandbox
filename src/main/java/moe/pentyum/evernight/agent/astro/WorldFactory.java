@@ -14,9 +14,10 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 @Service
 final class WorldFactory {
     record Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly,
-                   WorldStore.Movement movementMode,Boolean revealStartCoordinates,Boolean allowDaylightObservation){
+                   WorldStore.Movement movementMode,Boolean revealStartCoordinates,Boolean allowDaylightObservation,
+                   Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing){
         Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly){
-            this(area,target,realOnly,planets,moons,binary,host,allowStationMove,timeForwardOnly,null,null,null);
+            this(area,target,realOnly,planets,moons,binary,host,allowStationMove,timeForwardOnly,null,null,null,null,null,null);
         }
     }
     private final Stars stars;
@@ -93,7 +94,37 @@ final class WorldFactory {
             else generate(bodies,r,np,nm,binary,rules);
         }
         String first=bodies.stream().filter(b->!b.star()).findFirst().orElseThrow().key();
-        return new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies));
+        return withJohnsonV(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies)));
+    }
+    // Enrich frozen generations and older world snapshots without regenerating their orbits or bodies.
+    World withJohnsonV(World w){
+        var host=stars.keys.get(w.hostKey());
+        var bodies=new ArrayList<Body>();
+        for(var b:w.bodies()){
+            if(b.star() && b.absV()==null){
+                Stars.Star source=null;
+                if(b.key().equals("primary"))source=host;
+                else if(b.key().equals("secondary") && host!=null){
+                    var pair=binary(host);
+                    if(pair!=null)source=stars.keys.get(host.key.equals(pair.aKey)?pair.bKey:pair.aKey);
+                }else{
+                    for(var row:companions.getOrDefault(w.hostKey(),List.of()))
+                        if(b.name().equals(row.get("companion_name")))source=stars.keys.get(row.get("companion_key"));
+                }
+                if(source!=null && Double.isFinite(source.johnsonV)){
+                    if(source.sun)b=b.withV(Bands.SUN_V);
+                    else {
+                        Stars.Star anchor=Double.isFinite(source.d)?source:host;
+                        if(anchor!=null && anchor.d>0 && Double.isFinite(anchor.d)){
+                            double a0=Double.isFinite(source.a0)?source.a0:stars.dust.column(Vec.ZERO,anchor.p);
+                            b=b.withV(source.johnsonV-5*log10(anchor.d/10)-Bands.vExtinction(source.spectrum,a0));
+                        }
+                    }
+                }
+            }
+            bodies.add(b);
+        }
+        return new World(w.salt(),w.hostKey(),w.title(),w.stationKey(),w.solar(),w.backgroundExclusions(),List.copyOf(bodies));
     }
     static Body star(String key,String name,Stars.Star s,double mass,double radius,double lum,double t,Orbit orbit){
         double[] model=Bands.spectrum(t);

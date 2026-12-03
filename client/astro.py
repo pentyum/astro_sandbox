@@ -61,7 +61,7 @@ def call(api, path, token, body=None, key=None):
         req.add_header("Content-Type", "application/json")
     if key:
         req.add_header("Idempotency-Key", key)
-    with request.urlopen(req, timeout=60) as response:
+    with request.urlopen(req, timeout=600 if body and body.get("type") == "observation" else 60) as response:
         return json.load(response)
 
 
@@ -88,10 +88,12 @@ def action(args):
     if args.command in TEXT_STEPS:
         return {"type": args.command, "text": draft(args.file or args.command + ".txt", files)}, files
     body = {"type": "observation", "thought": draft(args.thought_file, files), "reason": draft(args.reason_file, files)}
-    for name in ("t", "lat", "lon", "az", "alt", "radius", "mag"):
+    for name in ("t", "lat", "lon", "az", "alt", "radius", "mag", "band"):
         value = getattr(args, name)
         if value is not None:
             body[name] = value
+    if args.exposure_seconds is not None:
+        body["exposureSeconds"] = args.exposure_seconds
     if (args.bearing_deg is None) != (args.distance_km is None):
         raise ValueError("按地表距离移动时请同时提供 --bearing-deg 和 --distance-km")
     if args.bearing_deg is not None:
@@ -185,6 +187,8 @@ def arguments():
     observe = commands.add_parser("observe", help="读取观测目的和理由文件并观测")
     observe.add_argument("--thought-file", default="thought.txt")
     observe.add_argument("--reason-file", default="reason.txt")
+    observe.add_argument("--exposure-seconds", type=finite_number, help="单次曝光秒数，默认 60，支持 0.001 至 3600")
+    observe.add_argument("--band", type=str.upper, choices=("G", "BP", "RP", "V"), help="本步观测波段，省略时为 G")
     observe.add_argument("--file", help="可选的观测备注文件")
     for field in ("t", "lat", "lon", "az", "alt", "radius", "mag", "bearing-deg", "distance-km"):
         observe.add_argument("--" + field, type=finite_number)

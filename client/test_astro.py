@@ -88,8 +88,8 @@ class ClientTest(unittest.TestCase):
         (self.work / "thought.txt").write_bytes("观测 Δ\r\n\r\n复测".encode("utf-8-sig"))
         (self.work / "reason.txt").write_bytes("更换站点\r\n复测第2步#3".encode("utf-16"))
         (self.work / "备注.txt").write_text("备注。", encoding="utf-8")
-        self.invoke("observe", "--radius", "7", "--bearing-deg", "90", "--distance-km", "100", "--file", "备注.txt")
-        self.assertEqual({"type": "observation", "radius": 7, "thought": "观测 Δ\n\n复测", "reason": "更换站点\n复测第2步#3",
+        self.invoke("observe", "--band", "v", "--exposure-seconds", "7.125", "--radius", "7", "--bearing-deg", "90", "--distance-km", "100", "--file", "备注.txt")
+        self.assertEqual({"type": "observation", "band": "V", "exposureSeconds": 7.125, "radius": 7, "thought": "观测 Δ\n\n复测", "reason": "更换站点\n复测第2步#3",
                           "move": {"bearingDeg": 90, "distanceKm": 100}, "text": "备注。"}, self.actions[-1][1])
         for name in ("thought", "reason", "备注"):
             self.assertTrue((self.work / (name + ".sent.txt")).is_file())

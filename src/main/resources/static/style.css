@@ -63,3 +63,7 @@
 .measurement-card dt{color:var(--muted)}.measurement-card dd{margin:0;text-align:right;color:#e7eff2;overflow-wrap:anywhere}
 .orbit-follow{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}.orbit-follow button{width:100%}
 @media(max-width:700px){.measurement-card{max-width:78%;max-height:calc(100% - 18px)}.measurement-card dl{font-size:.72rem}.measurement-card dl div{gap:5px}}
+
+.landing-results{max-height:13rem;overflow-y:auto;border:1px solid var(--line);border-radius:7px;padding:3px}
+.landing-results button{display:block;width:100%;text-align:left;border:0;background:transparent}
+.landing-results button:hover,.landing-results button:focus{background:#21343e}

@@ -3,6 +3,7 @@ package moe.pentyum.evernight.agent.astro;
 import moe.pentyum.evernight.agent.interaction.SessionTokens;
 import moe.pentyum.evernight.agent.interaction.GodView;
 import java.io.*;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.Instant;
@@ -16,6 +17,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
+import moe.pentyum.evernight.agent.astro.CatalogDetector.Band;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
 
@@ -25,7 +28,17 @@ final class RunJournal {
     record Citation(Integer step,int number){}
     record Action(String type,String thought,String reason,String text,Double t,Double lat,Double lon,
                   Double az,Double alt,Double radius,Double mag,List<Citation> references,
-                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) WorldStore.SurfaceMove move){
+                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) WorldStore.SurfaceMove move,
+                  @JsonInclude(JsonInclude.Include.NON_NULL) Band band,
+                  @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal exposureSeconds){
+        Action(String type,String thought,String reason,String text,Double t,Double lat,Double lon,Double az,Double alt,
+               Double radius,Double mag,List<Citation> references,WorldStore.SurfaceMove move,Band band){
+            this(type,thought,reason,text,t,lat,lon,az,alt,radius,mag,references,move,band,null);
+        }
+        Action(String type,String thought,String reason,String text,Double t,Double lat,Double lon,Double az,Double alt,
+               Double radius,Double mag,List<Citation> references,WorldStore.SurfaceMove move){
+            this(type,thought,reason,text,t,lat,lon,az,alt,radius,mag,references,move,null);
+        }
         Action(String type,String thought,String reason,String text,Double t,Double lat,Double lon,Double az,Double alt,
                Double radius,Double mag,List<Citation> references){
             this(type,thought,reason,text,t,lat,lon,az,alt,radius,mag,references,null);
@@ -33,28 +46,29 @@ final class RunJournal {
     }
     record Reference(int step,int number,String ref,String name,double az,double alt,double t){}
     record Event(int step,String type,String thought,String reason,String text,double t,double lat,double lon,
-                 double az,double alt,double radius,double mag,int count,List<Reference> references,String recordedAt,String sourceIp,Boolean siteHidden,WorldStore.SurfaceMove move){}
-    record Numbered(int number,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,
+                 double az,double alt,double radius,double mag,int count,List<Reference> references,String recordedAt,String sourceIp,Boolean siteHidden,WorldStore.SurfaceMove move,Band band,BigDecimal exposureSeconds){}
+    record Numbered(int number,double az_deg,double alt_deg,Double mag_g,Double mag_bp,Double mag_rp,Double mag_v,
                     double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type,Double radial_velocity_kms){
-        static Numbered from(int number,Sky.Row row){
-            return new Numbered(number,row.az_deg(),row.alt_deg(),row.mag_g(),row.mag_bp(),row.mag_rp(),
+        static Numbered measured(int number,Sky.Row row,Band band,double magnitude){
+            return new Numbered(number,row.az_deg(),row.alt_deg(),
+                    band==Band.G?magnitude:null,band==Band.BP?magnitude:null,band==Band.RP?magnitude:null,band==Band.V?magnitude:null,
                     row.angular_diameter_arcsec(),row.illuminated_fraction(),row.spectral_type(),row.radial_velocity_kms());
         }
     }
     record Capture(String frame,int step,double t_seconds,Double station_lat_deg,Double station_lon_deg,
                    double az,double alt,double radius,double mag,boolean allow_station_move,int count,List<Numbered> sources,
-                   WorldStore.Movement movement_mode){
+                   WorldStore.Movement movement_mode,Band band,BigDecimal exposureSeconds,Double limitingMag){
         Capture {
             if(movement_mode==null)movement_mode=allow_station_move?WorldStore.Movement.coordinates:WorldStore.Movement.fixed;
         }
     }
-    record Reply(int step,String type,String status,Capture observation){}
-    record Details(Double mag_bp,Double mag_rp,String spectral_type,Double radial_velocity_kms,
+    record Reply(int step,String type,String status,Capture observation,BigDecimal totalExposureSeconds,Integer unmeteredObservations){}
+    record Details(Double mag_bp,Double mag_rp,Double mag_v,String spectral_type,Double radial_velocity_kms,
                    Double angular_diameter_arcsec,Double illuminated_fraction){}
     record Truth(double az,double alt,double mag,String name,String ref,Integer number,Details details){
         static Truth from(Sky.Row row,String name,String ref,Integer number){
             return new Truth(row.az_deg(),row.alt_deg(),row.mag_g(),name,ref,number,
-                    new Details(row.mag_bp(),row.mag_rp(),row.spectral_type(),row.radial_velocity_kms(),
+                    new Details(row.mag_bp(),row.mag_rp(),row.mag_v(),row.spectral_type(),row.radial_velocity_kms(),
                             row.angular_diameter_arcsec(),row.illuminated_fraction()));
         }
     }
@@ -95,6 +109,17 @@ final class RunJournal {
             event JSON NOT NULL, response MEDIUMBLOB NOT NULL, sky MEDIUMBLOB, PRIMARY KEY(run_id,step_no),
             UNIQUE KEY retry(run_id,retry_key), INDEX obs(run_id,kind,step_no),
             FOREIGN KEY(run_id) REFERENCES observatory_run(id)) ENGINE=InnoDB""");
+        db.execute("""
+            CREATE OR REPLACE SQL SECURITY INVOKER VIEW observatory_exposure_metric AS
+            SELECT run_id, SUM(JSON_VALUE(event,'$.exposureSeconds' RETURNING DECIMAL(18,3))) AS totalExposureSeconds,
+                   COUNT(*)-COUNT(JSON_VALUE(event,'$.exposureSeconds' RETURNING DECIMAL(18,3))) AS unmeteredObservations
+            FROM observatory_step WHERE kind='observation' GROUP BY run_id""");
+    }
+    private record Cost(BigDecimal seconds,int unmetered){}
+    private Cost cost(String run){
+        var rows=db.query("SELECT COALESCE(totalExposureSeconds,0),unmeteredObservations FROM observatory_exposure_metric WHERE run_id=?",
+                (rs,n)->new Cost(rs.getBigDecimal(1),rs.getInt(2)),run);
+        return rows.isEmpty()?new Cost(BigDecimal.ZERO,0):rows.getFirst();
     }
     static String bearer(String header){
         if(header==null||!header.startsWith("Bearer "))throw unauthorized();return header.substring(7);
@@ -115,7 +140,7 @@ final class RunJournal {
             db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",id,harness,model,sourceIp);
         });
-        return Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule.forAgent());
+        return Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule.forAgent(),"totalExposureSeconds",BigDecimal.ZERO,"unmeteredObservations",0);
     }
     private Entry entry(String auth,boolean lock){
         String key=bearer(auth);if(!key.matches("[A-Za-z0-9_-]{43}"))throw unauthorized();
@@ -124,8 +149,10 @@ final class RunJournal {
         if(found.isEmpty())throw unauthorized();return found.get(0);
     }
     Map<String,Object> status(String auth){
-        Entry e=entry(auth,false);
-        return Map.of("runId",e.id,"runKey",bearer(auth),"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule().forAgent());
+        return tx.execute(ignored->{
+            Entry e=entry(auth,false);var cost=cost(e.id);
+            return Map.of("runId",e.id,"runKey",bearer(auth),"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule().forAgent(),"totalExposureSeconds",cost.seconds,"unmeteredObservations",cost.unmetered);
+        });
     }
     String redeem(String runKey){
         if(runKey==null||!runKey.matches("[A-Za-z0-9_-]{43}"))throw invalidRunKey();
@@ -179,8 +206,8 @@ final class RunJournal {
         String thought=observing?required(a.thought,"当前假设或观测目的",5000):text(a.thought,"当前假设");
         String reason=observing?required(a.reason,"选择理由",5000):text(a.reason,"理由");
         String statement=observing?text(a.text,"备注"):required(a.text,"记录内容",5000);
-        if(!observing&&(a.t!=null||a.lat!=null||a.lon!=null||a.az!=null||a.alt!=null||a.radius!=null||a.mag!=null||a.move!=null))
-            throw WorldFactory.bad("更换时间、站点或天区请提交 observation 步骤");
+        if(!observing&&(a.t!=null||a.lat!=null||a.lon!=null||a.az!=null||a.alt!=null||a.radius!=null||a.mag!=null||a.move!=null||a.band!=null||a.exposureSeconds!=null))
+            throw WorldFactory.bad("设置时刻、站点、天区、波段或曝光时间请提交 observation 步骤");
         var game=store.runWorld(run.world);var rule=game.rule();
         var lastRows=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",String.class,run.id);
         Event last=lastRows.isEmpty()?null:json.readValue(lastRows.get(0),Event.class);
@@ -194,8 +221,9 @@ final class RunJournal {
         if(rule.timeForwardOnly() && t<currentTime)
             throw WorldFactory.bad("本局观测时间不可倒退，本次运行的当前时刻为 "+currentTime+" 秒。");
         double az=pick(a.az,last==null?0:last.az),alt=pick(a.alt,last==null?0:last.alt),
-                radius=pick(a.radius,last==null?180:last.radius),mag=pick(a.mag,last==null?6:last.mag);
-        GalaxyApi.angles(az,alt,radius,mag);az=((az%360)+360)%360;
+                radius=pick(a.radius,last==null?180:last.radius),mag=pick(a.mag,last==null?CatalogDetector.QUERY_LIMIT:last.mag);
+        Band band=a.band==null?Band.G:a.band;
+        GalaxyApi.angles(az,alt,radius,mag,CatalogDetector.QUERY_LIMIT);az=((az%360)+360)%360;
         List<Reference> refs=resolve(run.id,last,a.references,thought+"\n"+reason+"\n"+statement);
         if(observing&&!refs.isEmpty()){
             if(a.az==null)az=refs.get(0).az;
@@ -203,27 +231,41 @@ final class RunJournal {
         }
         int step=run.steps+1;Capture capture=null;byte[] privateSky=null;
         if(observing){
-            Map<String,String> ids=new HashMap<>();
-            var full=sky.agentSky(game.world(),t,station.lat(),station.lon(),rule.allowDaylightObservation(),ids);
-            Vec centre=polar(az*RAD,alt*RAD);double edge=cos(radius*RAD);
-            var inside=new ArrayList<Sky.Row>();
-            for(var row:full.sources())if(row.mag_g()<=mag&&polar(row.az_deg()*RAD,row.alt_deg()*RAD).dot(centre)>=edge-1e-14)inside.add(row);
-            Collections.shuffle(inside,random);
-            var numbers=new HashMap<String,Integer>();List<Numbered> publicRows=new ArrayList<>();
-            for(var row:inside){
-                int n=publicRows.size()+1;numbers.put(row.id(),n);
-                publicRows.add(Numbered.from(n,row));
+            BigDecimal exposure=Exposure.duration(a.exposureSeconds);
+            double seconds=exposure.doubleValue();
+            var detector=new CatalogDetector(rule,seconds);
+            double depth=CatalogDetector.limitingMagnitude(rule.fluxNoisePercent(),seconds);
+            double limit=min(mag,depth);
+            var field=Exposure.integrate(sky,game,t,station,seconds,az,alt,radius,band,limit);
+            var ordered=new ArrayList<>(field.rows());
+            Collections.shuffle(ordered,random);
+            var numbers=new HashMap<String,Integer>();
+            var publicRows=new ArrayList<Numbered>();
+            var truth=new LinkedHashMap<String,Sky.Row>();
+            for(var row:field.midSky())truth.put(row.id(),row);
+            for(var row:ordered){
+                Double measured=detector.measure(band.magnitude(row),limit,random);
+                if(measured==null)continue;
+                int number=publicRows.size()+1;
+                publicRows.add(Numbered.measured(number,row,band,measured));
+                numbers.put(row.id(),number);
+                truth.put(row.id(),row);
             }
             var all=new ArrayList<Truth>();
-            for(var row:full.sources()){String ref=ids.get(row.id());all.add(Truth.from(row,names.get(game.world(),ref).name(),ref,numbers.get(row.id())));}
+            for(var row:truth.values()){
+                String ref=field.refs().get(row.id());
+                all.add(Truth.from(row,names.get(game.world(),ref).name(),ref,numbers.get(row.id())));
+            }
             privateSky=zip(all);
-            capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,rule.allowStationMove(),publicRows.size(),publicRows,rule.movementMode());
+            capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,rule.allowStationMove(),publicRows.size(),publicRows,rule.movementMode(),band,exposure,depth);
         }
-        var event=new Event(step,type,thought,reason,statement,t,station.lat(),station.lon(),az,alt,radius,mag,capture==null?0:capture.count,refs,Instant.now().toString(),sourceIp,hidden,a.move);
+        var event=new Event(step,type,thought,reason,statement,t,station.lat(),station.lon(),az,alt,radius,mag,capture==null?0:capture.count,refs,Instant.now().toString(),sourceIp,hidden,a.move,observing?band:null,capture==null?null:capture.exposureSeconds);
         return record(run.id,event,type.equals("final"),capture,retry,input,privateSky);
     }
     private Reply record(String runId,Event event,boolean finished,Capture capture,String retry,byte[] input,byte[] privateSky){
-        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture);
+        var previous=cost(runId);
+        BigDecimal total=previous.seconds.add(capture==null?BigDecimal.ZERO:capture.exposureSeconds).stripTrailingZeros();
+        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture,total,previous.unmetered);
         db.update("INSERT INTO observatory_step(run_id,step_no,kind,retry_key,input_hash,event,response,sky) VALUES(?,?,?,?,?,?,?,?)",
                 runId,event.step,event.type,retry,input,json.writeValueAsString(event),zip(reply),privateSky);
         db.update("UPDATE observatory_run SET step_count=?,finished=? WHERE id=?",event.step,finished,runId);
@@ -242,7 +284,7 @@ final class RunJournal {
                 Event last=count==0?null:json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=? FOR SHARE",String.class,runId,count),Event.class);
                 var end=new Event(count+1,"game_end","","","开局观众已结束对局。",last==null?0:last.t,last==null?rule.lat():last.lat,
                         last==null?rule.lon():last.lon,last==null?0:last.az,last==null?0:last.alt,last==null?180:last.radius,
-                        last==null?6:last.mag,0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden),null);
+                        last==null?6:last.mag,0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden),null,null,null);
                 record(runId,end,true,null,null,null,null);
             }
             db.update("UPDATE observatory_game SET closed_at=CURRENT_TIMESTAMP(6) WHERE id=?",id);
@@ -283,7 +325,7 @@ final class RunJournal {
             case "archived"->"archived";case "all"->"TRUE";default->throw WorldFactory.bad("无效的存档状态");
         };
         condition+=" AND (LOCATE(?,agent_name)>0 OR LOCATE(?,harness)>0 OR LOCATE(?,model)>0 OR LOCATE(?,CONVERT(id USING utf8mb4))>0 OR LOCATE(?,CONVERT(LEFT(HEX(owner_hash),12) USING utf8mb4))>0)";
-        var items=db.queryForList("SELECT id,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,finished,archived,created_at AS createdAt,updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE "+condition+
+        var items=db.queryForList("SELECT id,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,finished,archived,created_at AS createdAt,updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id LEFT JOIN observatory_exposure_metric m ON m.run_id=id WHERE "+condition+
                 " ORDER BY updated_at DESC,id LIMIT 31 OFFSET ?",q,q,q,q,q,page*30);
         return Map.of("items",items.subList(0,Math.min(30,items.size())),"more",items.size()>30,"page",page);
     }
@@ -293,25 +335,26 @@ final class RunJournal {
         return unpack(result.get(0),Reply.class);
     }
     record AgentStep(int step,String type,String thought,String reason,String text,double t,Double lat,Double lon,
-                     double az,double alt,double radius,double mag,int count,List<Citation> references,WorldStore.SurfaceMove move){
+                     double az,double alt,double radius,double mag,int count,List<Citation> references,WorldStore.SurfaceMove move,Band band,BigDecimal exposureSeconds){
         static AgentStep from(Event e){
             var refs=e.references.stream().map(r->new Citation(r.step,r.number)).toList();
             boolean hidden=Boolean.TRUE.equals(e.siteHidden);
-            return new AgentStep(e.step,e.type,e.thought,e.reason,e.text,e.t,hidden?null:e.lat,hidden?null:e.lon,e.az,e.alt,e.radius,e.mag,e.count,refs,e.move);
+            return new AgentStep(e.step,e.type,e.thought,e.reason,e.text,e.t,hidden?null:e.lat,hidden?null:e.lon,e.az,e.alt,e.radius,e.mag,e.count,refs,e.move,e.band,e.exposureSeconds);
         }
     }
-    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps){}
+    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps,BigDecimal totalExposureSeconds,int unmeteredObservations){}
     AgentTimeline agentTimeline(String id,int after){
         if(after<0)throw WorldFactory.bad("步骤编号不能为负数");
         return db.query("""
-            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event
+            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event,COALESCE(m.totalExposureSeconds,0) AS seconds,COALESCE(m.unmeteredObservations,0) AS unmetered
             FROM observatory_run r LEFT JOIN observatory_run_identity h ON h.run_id=r.id
+            LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
             LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no>?
             WHERE r.id=? ORDER BY s.step_no""",rs->{
             if(!rs.next())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份运行记录");
             var steps=new ArrayList<AgentStep>();
             var timeline=new AgentTimeline(id,rs.getString("agent_name"),rs.getString("harness"),rs.getString("model"),
-                    rs.getBoolean("finished"),rs.getInt("step_count"),steps);
+                    rs.getBoolean("finished"),rs.getInt("step_count"),steps,rs.getBigDecimal("seconds"),rs.getInt("unmetered"));
             do{
                 String event=rs.getString("event");
                 if(event!=null)steps.add(AgentStep.from(json.readValue(event,Event.class)));
@@ -335,6 +378,8 @@ final class RunJournal {
         var events=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? ORDER BY step_no",String.class,id).stream().map(v->json.readValue(v,Event.class)).toList();
         var details=new LinkedHashMap<String,Object>(Map.of("id",id,"agentName",row.get("agent_name"),"harness",row.get("harness"),"model",row.get("model"),"worldTitle",world.title(),"stationName",world.station().name(),"finished",row.get("finished"),"archived",row.get("archived")));
         details.put("registrationIp",row.get("registration_ip"));
+        var cost=cost(id);
+        details.put("totalExposureSeconds",cost.seconds);details.put("unmeteredObservations",cost.unmetered);
         return new GodView.Snapshot<>(Collections.unmodifiableMap(details),events);
     }
     TargetAstrometry frameTarget(String id,int step,String ref){
@@ -344,7 +389,8 @@ final class RunJournal {
         if(found.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");
         var row=found.get(0);var w=store.runWorld((byte[])row.get("owner_hash")).world();
         var event=json.readValue((String)row.get("event"),Event.class);
-        return sky.astrometry(sky.context(w,event.t,event.lat,event.lon),ref);
+        double middle=event.t+(event.exposureSeconds==null?0:event.exposureSeconds.doubleValue()/2);
+        return sky.astrometry(sky.context(w,middle,event.lat,event.lon),ref);
     }
     Truth[] frame(String id,int step){
         var rows=db.queryForList("SELECT sky FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",byte[].class,id,step);
@@ -354,7 +400,7 @@ final class RunJournal {
             // Recover fields absent in older private frames from the recorded anonymous observation.
             var measured=new HashMap<Integer,Details>();
             for(var s:savedReply(id,step).observation().sources())
-                measured.put(s.number(),new Details(s.mag_bp(),s.mag_rp(),s.spectral_type(),s.radial_velocity_kms(),
+                measured.put(s.number(),new Details(s.mag_bp(),s.mag_rp(),s.mag_v(),s.spectral_type(),s.radial_velocity_kms(),
                         s.angular_diameter_arcsec(),s.illuminated_fraction()));
             for(int i=0;i<frame.length;i++){
                 var s=frame[i];
@@ -365,7 +411,7 @@ final class RunJournal {
                     if("body:primary".equals(s.ref()))
                         key=db.queryForObject("SELECT w.settings->>'$.hostKey' FROM observatory_run r JOIN observatory_world w ON w.owner_hash=r.owner_hash WHERE r.id=?",String.class,id);
                     var star=sky.stars.keys.get(key);
-                    d=new Details(null,null,star==null?null:star.spec,null,null,null);
+                    d=new Details(null,null,null,star==null?null:star.spec,null,null,null);
                 }
                 frame[i]=new Truth(s.az(),s.alt(),s.mag(),s.name(),s.ref(),s.number(),d);
             }

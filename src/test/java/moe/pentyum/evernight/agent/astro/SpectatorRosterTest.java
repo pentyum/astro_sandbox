@@ -22,7 +22,7 @@ class SpectatorRosterTest {
     @Autowired tools.jackson.databind.json.JsonMapper json;
 
     @Test void guestPreviewUsesAgentMeasurementsAndSnapshotLocalNumbers(){
-        var initial=spectator.preview(0d,null,null);
+        var initial=spectator.preview(0d,null,null,CatalogDetector.Band.G);
         assertEquals(SpectatorApi.HANGZHOU_LAT,initial.lat());
         assertEquals(SpectatorApi.HANGZHOU_LON,initial.lon());
         var world=spectator.browse(null,"earth",0d,initial.lat(),initial.lon());
@@ -39,18 +39,18 @@ class SpectatorRosterTest {
             assertEquals(row.radial_velocity_kms(),truth.details().radial_velocity_kms());
             assertEquals(row.angular_diameter_arcsec(),truth.details().angular_diameter_arcsec());
             assertEquals(row.illuminated_fraction(),truth.details().illuminated_fraction());
-            assertEquals(truth.mag(),row.mag_g());assertEquals(truth.details().mag_bp(),row.mag_bp());
-            assertEquals(truth.details().mag_rp(),row.mag_rp());assertEquals(truth.details().spectral_type(),row.spectral_type());
+            assertEquals(truth.mag(),row.mag_g());assertNull(row.mag_bp());
+            assertNull(row.mag_rp());assertEquals(truth.details().spectral_type(),row.spectral_type());
         }
         var motion=spectator.target(null,"earth",realStars[0].ref(),0,initial.lat(),initial.lon());
         assertEquals(motion.radial_velocity_kms(),points.get(0).radial_velocity_kms());
         var tree=json.valueToTree(initial);
-        assertEquals(java.util.Set.of("t","lat","lon","stars"),tree.propertyNames());
-        assertEquals(java.util.Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","radial_velocity_kms",
+        assertEquals(java.util.Set.of("t","lat","lon","stars","band"),tree.propertyNames());
+        assertEquals(java.util.Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","mag_v","radial_velocity_kms",
                 "angular_diameter_arcsec","spectral_type","illuminated_fraction"),tree.path("stars").get(0).propertyNames());
-        for(var other:java.util.List.of(spectator.preview(3600d,initial.lat(),initial.lon()),spectator.preview(0d,-42d,10d)))
+        for(var other:java.util.List.of(spectator.preview(3600d,initial.lat(),initial.lon(),CatalogDetector.Band.G),spectator.preview(0d,-42d,10d,CatalogDetector.Band.G)))
             assertFalse(other.stars().stream().anyMatch(s->s.az_deg()==points.get(0).az_deg()&&s.alt_deg()==points.get(0).alt_deg()));
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.preview(0d,91d,0d));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->spectator.preview(0d,91d,0d,CatalogDetector.Band.G));
     }
 
     @Test void freeBrowseChangesSurfaceWithoutMovingTheGameStation(){

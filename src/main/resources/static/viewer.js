@@ -72,12 +72,13 @@ export class Viewer {
   local.sort((a,b)=>(this.sceneData?.discs?.[this.world.skyKeys[b.r.id]]?.distanceKm||0)-(this.sceneData?.discs?.[this.world.skyKeys[a.r.id]]?.distanceKm||0));
   for(const s of [...rest.reverse(),...local]){const q=project(s.x,s.y,s.z);if(!q||q[0]<-40||q[0]>w+40||q[1]<-40||q[1]>h+40)continue;
    const r=s.r,b=this.names[this.world?.skyKeys?.[r.id]],col=b?b.colour:tint(r.mag_bp!=null&&r.mag_rp!=null?r.mag_bp-r.mag_rp:null);
-   const ang=(r.angular_diameter_arcsec||0)/7200*rad;let size=Math.max(clamp(2.4-.28*r.mag_g,.53,4.8),Math.min(h*2,Math.tan(ang)*f/q[2]));
-   c.globalAlpha=clamp(1.0-.085*Math.max(0,r.mag_g),.47,1);c.fillStyle=col;
+   const mag=r.mag_g??r.mag_bp??r.mag_rp??r.mag_v??6;
+   const ang=(r.angular_diameter_arcsec||0)/7200*rad;let size=Math.max(clamp(2.4-.28*mag,.53,4.8),Math.min(h*2,Math.tan(ang)*f/q[2]));
+   c.globalAlpha=clamp(1.0-.085*Math.max(0,mag),.47,1);c.fillStyle=col;
    if(b&&size>3&&this.sceneData?.discs?.[b.key]){
     const texture=this.diskTexture(b,this.sceneData.discs[b.key]);c.drawImage(texture,q[0]-size,q[1]-size,2*size,2*size);
    }else{c.beginPath();c.arc(q[0],q[1],size,0,ta);c.fill();}
-   if(r.mag_g<1&&(!b||b.kind==='star')&&size<12){const reach=Math.max(size*2.8,6-r.mag_g*.2),g=c.createRadialGradient(q[0],q[1],size*.4,q[0],q[1],reach);g.addColorStop(0,col+'88');g.addColorStop(1,col+'00');c.fillStyle=g;c.fillRect(q[0]-reach,q[1]-reach,reach*2,reach*2);}
+   if(mag<1&&(!b||b.kind==='star')&&size<12){const reach=Math.max(size*2.8,6-mag*.2),g=c.createRadialGradient(q[0],q[1],size*.4,q[0],q[1],reach);g.addColorStop(0,col+'88');g.addColorStop(1,col+'00');c.fillStyle=g;c.fillRect(q[0]-reach,q[1]-reach,reach*2,reach*2);}
    c.globalAlpha=1;if(b&&labelled++<15){c.fillStyle='#ccdbdb';c.textAlign='left';c.font='12px sans-serif';c.fillText(b.name,q[0]+size+5,q[1]-4);}
    if(this.selectedId===r.id){c.strokeStyle='#a8e7da';c.lineWidth=1;c.beginPath();c.arc(q[0],q[1],Math.max(7,size+3),0,ta);c.stroke();}
    this.points.push({x:q[0],y:q[1],size,r,name:b?.name||r.display_name||r.id});
@@ -100,7 +101,7 @@ export class Viewer {
  }
  observationReadings(row){
   if(!row)return [];
-  const bands=[['G',row.mag_g],['BP',row.mag_bp],['RP',row.mag_rp]].filter(([,v])=>Number.isFinite(v));
+  const bands=[['G',row.mag_g],['BP',row.mag_bp],['RP',row.mag_rp],['Johnson V',row.mag_v]].filter(([,v])=>Number.isFinite(v));
   const rows=[['方位角',degrees(row.az_deg)],['地平高度角',degrees(row.alt_deg)],
    ['视星等',bands.map(([band,v])=>band+' '+v.toFixed(3)).join(' · ')||'缺测'],
    ['视向速度',velocityText(row.radial_velocity_kms)],['光谱型',row.spectral_type||'缺测']];

@@ -13,7 +13,21 @@ final class SystemModel {
     }
     record Body(String key,String name,String kind,String parent,String origin,String note,
                 double massEarth,double radiusKm,double tempK,double absG,double absBP,double absRP,double luminosity,
-                double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin){
+                double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin,Double absV){
+        Body {
+            if(absV==null && "generated".equals(origin) && "star".equals(kind) && radiusKm>0 && tempK>0)
+                absV=Bands.SUN_V+Bands.mag(pow(radiusKm/RS,2)*Bands.spectrum(tempK)[3]);
+        }
+        Body(String key,String name,String kind,String parent,String origin,String note,double massEarth,double radiusKm,
+             double tempK,double absG,double absBP,double absRP,double luminosity,double albedo,double bond,
+             double greenhouse,String colour,Orbit orbit,Spin spin){
+            this(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,albedo,bond,
+                    greenhouse,colour,orbit,spin,null);
+        }
+        Body withV(double v){
+            return new Body(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,
+                    albedo,bond,greenhouse,colour,orbit,spin,v);
+        }
         boolean star(){return kind.equals("star");}
         boolean real(){return origin.equals("catalogue");}
     }

@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RunJournalTest {
     private static final String REG_IP="192.0.2.41", STEP_IP="2001:db8::5";
     @Autowired RunJournal journal;
+    @Autowired JournalApi journalApi;
     @Autowired Sky sky;
     @Autowired WorldStore worlds;
     @Autowired Population population;
@@ -31,6 +32,115 @@ class RunJournalTest {
     }
     private static RunJournal.Action statement(String kind,String text) {
         return new RunJournal.Action(kind,null,null,text,null,null,null,null,null,null,null,null);
+    }
+    @Test void exposureBenchmarkCountsAcceptedShutterTimeForEachRunExactlyOnce() throws Exception {
+        var reg=new RunJournal.Registration("巡天","test","test");
+        var invite=invitation();
+        var a=journal.register(invite,REG_IP,reg);String key="Bearer "+a.get("runKey"),id=(String)a.get("runId");
+        var b=journal.register(invite,REG_IP,reg);String other="Bearer "+b.get("runKey");
+        String template="""
+                {"type":"observation","thought":"计时","reason":"曝光测试","mag":-30,"radius":0.01,"exposureSeconds":%s}
+                """;
+        var first=json.readValue(template.formatted("0.125"),RunJournal.Action.class);
+        var second=json.readValue(template.formatted("0.250"),RunJournal.Action.class);
+        var api=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(journalApi).build();
+        api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/agent/steps")
+                .header("Authorization",key).header("Idempotency-Key","one").contentType("application/json")
+                .content(template.formatted("0.125")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalExposureSeconds").value(.125))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.observation.exposureSeconds").value(.125));
+        var accepted=journal.submit(key,STEP_IP,"one",first);
+        assertEquals(0,accepted.observation().count());
+        assertEquals(.125,accepted.totalExposureSeconds().doubleValue());
+        assertEquals(accepted,journal.submit(key,STEP_IP,"one",first));
+        assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,"one",second));
+        for(String invalid:List.of("-1","0","0.0001","3600.001"))
+            assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,"bad",
+                    json.readValue(template.formatted(invalid),RunJournal.Action.class)));
+        var rejected=json.readValue("{\"type\":\"note\",\"text\":\"笔记\",\"exposureSeconds\":1}",RunJournal.Action.class);
+        assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,null,rejected));
+        journal.submit(other,STEP_IP,"one",second);
+        journal.submit(key,STEP_IP,"two",second);
+        assertEquals(.375,journal.submit(key,STEP_IP,null,statement("final","完成")).totalExposureSeconds().doubleValue());
+        assertEquals(.375,((Number)journal.status(key).get("totalExposureSeconds")).doubleValue());
+        assertEquals(.25,((Number)journal.status(other).get("totalExposureSeconds")).doubleValue());
+        assertEquals(.375,journal.agentTimeline(id,3).totalExposureSeconds().doubleValue());
+        assertEquals(.375,((Number)journal.archive(id).get("totalExposureSeconds")).doubleValue());
+        db.update("UPDATE observatory_step SET event=JSON_REMOVE(event,'$.exposureSeconds') WHERE run_id=? AND step_no=1",id);
+        assertEquals(1,journal.agentTimeline(id,0).unmeteredObservations());
+        assertEquals(.25,journal.agentTimeline(id,0).totalExposureSeconds().doubleValue());
+    }
+
+    @Test void johnsonVIsTheOnlyReportedBandAndMissingPhotometryDoesNotBecomeAReading(){
+        var landing=population.search("solar","planet",true,"earth").items().getFirst().id();
+        var opt=json.createObjectNode().put("area","solar").put("target","planet").put("allowDaylightObservation",true);
+        opt.set("landing",json.valueToTree(landing));
+        var world=population.draw(json.treeToValue(opt,WorldFactory.Options.class));
+        assertEquals(Bands.SUN_V,world.body("primary").absV());
+        var invite=worlds.save(world,new WorldStore.StationRule(WorldStore.Movement.fixed,30,120,false,true,true));
+        var reg=journal.register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("V","test","model"));
+        String token="Bearer "+reg.get("runKey");
+        var action=json.readValue("{\"type\":\"observation\",\"thought\":\"test\",\"reason\":\"V only\",\"band\":\"V\",\"exposureSeconds\":60}",RunJournal.Action.class);
+        var reply=journal.submit(token,STEP_IP,"V",action);
+        assertEquals(CatalogDetector.Band.V,reply.observation().band());
+        assertEquals(reply,journal.submit(token,STEP_IP,"V",action));
+        boolean redetected=false,missing=false;
+        for(var truth:journal.frame((String)reg.get("runId"),1)){
+            if(truth.number()==null){
+                if(truth.ref().startsWith("star:") && truth.details().mag_v()==null)missing=true;
+                continue;
+            }
+            var row=reply.observation().sources().get(truth.number()-1);
+            assertNull(row.mag_g());assertNull(row.mag_bp());assertNull(row.mag_rp());
+            assertEquals(truth.details().mag_v(),row.mag_v());assertTrue(row.mag_v()<=6);
+            if(truth.mag()>6)redetected=true;
+        }
+        assertTrue(missing);assertTrue(redetected);
+        assertEquals(reply,journal.savedReply((String)reg.get("runId"),1));
+    }
+
+    @Test void singleBandDetectionUsesMeasuredFluxAndIsSavedOncePerObservation(){
+        var options=json.readValue("""
+                {"area":"solar","target":"planet","photometricNoise":true,"fluxNoisePercent":2.5,"allowDaylightObservation":true}
+                """,WorldFactory.Options.class);
+        var keys=worlds.save(population.draw(options),ObservationRules.startingAt(options,20,10));
+        var registered=journal.register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("测光","test","test"));
+        var rule=(WorldStore.AgentRule)registered.get("stationRule");
+        assertTrue(rule.photometricNoise());assertEquals(2.5,rule.fluxNoisePercent());
+        String id=(String)registered.get("runId"),token="Bearer "+registered.get("runKey");
+        var request=new RunJournal.Action("observation","测颜色","同站同刻复测",null,0d,null,null,null,null,180d,8d,null,null,CatalogDetector.Band.RP);
+        var first=journal.submit(token,STEP_IP,"first",request);
+        var second=journal.submit(token,STEP_IP,"second",request);
+        assertEquals(first,journal.submit(token,STEP_IP,"first",request));
+        assertEquals(first,journal.savedReply(id,1));
+        assertEquals(second.observation(),journal.latest(token));
+        for(String invalid:List.of("[\"G\",\"RP\"]","1","\"G,RP\""))
+            assertThrows(tools.jackson.core.JacksonException.class,
+                    ()->json.readValue("{\"band\":"+invalid+"}",RunJournal.Action.class));
+        var measured=first.observation().sources();
+        assertEquals(CatalogDetector.Band.RP,first.observation().band());
+        assertEquals(CatalogDetector.Band.RP,journal.agentTimeline(id,0).steps().getFirst().band());
+        assertEquals(4.94065,rule.limitingMag(),1e-5);
+        boolean scatteredIn=false,red=false;
+        for(var truth:journal.frame(id,1)){
+            if(truth.number()==null)continue;
+            var row=measured.get(truth.number()-1);
+            assertEquals(truth.az(),row.az_deg());assertEquals(truth.alt(),row.alt_deg());
+            assertEquals(truth.details().radial_velocity_kms(),row.radial_velocity_kms());
+            assertNull(row.mag_g());assertNull(row.mag_bp());
+            assertTrue(row.mag_rp()<=rule.limitingMag());
+            scatteredIn|=truth.details().mag_rp()>rule.limitingMag();
+            red|=truth.mag()>6;
+        }
+        assertTrue(scatteredIn);assertTrue(red);
+        var secondPositions=new HashSet<Double>();
+        for(var s:second.observation().sources())secondPositions.add(s.az_deg());
+        assertTrue(measured.stream().anyMatch(s->!secondPositions.contains(s.az_deg())));
+        assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,"first",observation("改用 G 波段",0d,null)));
+        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.photometricNoise','$.stationRule.fluxNoisePercent') WHERE owner_hash=?",worlds.inviteOwner(keys.agentKey()));
+        var old=(WorldStore.AgentRule)journal.status(token).get("stationRule");
+        assertFalse(old.photometricNoise());assertEquals(1,old.fluxNoisePercent());
     }
     @Test void multilineTextSurvivesJsonSubmissionAndBothReplayViews() {
         var run=journal.register(invitation(),REG_IP,new RunJournal.Registration("巡天","astro.py","model"));
@@ -97,15 +207,63 @@ class RunJournalTest {
             assertTrue(view.alt_deg()>80);
             var refs=new HashMap<String,String>();
             if(radius==70000){
-                var stars=sky.agentSky(world,0,0,180,false,refs);
+                var stars=sky.catalogue(sky.observingSite(world,0,0,180,false),0,0,180,0,0,180,Stars.LIMIT,refs);
                 assertTrue(stars.count()>0);
                 assertFalse(refs.containsValue("body:primary"));
             }else{
-                assertThrows(ResponseStatusException.class,()->sky.agentSky(world,0,0,180,false,refs));
-                sky.agentSky(world,0,0,180,true,refs);
+                assertThrows(ResponseStatusException.class,()->sky.catalogue(sky.observingSite(world,0,0,180,false),0,0,180,0,0,180,Stars.LIMIT,refs));
+                sky.catalogue(sky.observingSite(world,0,0,180,true),0,0,180,0,0,180,Stars.LIMIT,refs);
                 assertTrue(refs.containsValue("body:primary"));
             }
         }
+    }
+
+    @Test void finiteExposureCollectsFluxOnBothSidesOfAnEclipseAndChecksDaylightInside(){
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var spin=new SystemModel.Spin(1,0,0,0,0,null,null);
+        var giant=new SystemModel.Body("giant","行星","planet","primary","generated","",300,70000,250,0,0,0,0,.2,.2,0,"",
+                new SystemModel.Orbit(Vec.AU_KM,0,0,0,0,0,365,"ecliptic"),spin);
+        var moon=new SystemModel.Body("moon","站点","moon","giant","generated","",.01,1000,250,0,0,0,0,.2,.2,0,"",
+                new SystemModel.Orbit(400000,0,0,0,0,0,.02,"ecliptic"),spin);
+        var w=new SystemModel.World(5,"SUN","测试","moon",true,solar.backgroundExclusions(),List.of(solar.body("primary"),giant,moon));
+        var site=new WorldStore.Coordinates(0,180);
+        var allow=new WorldStore.StationRule(WorldStore.Movement.fixed,0,180,false,true,true);
+        var start=sky.locate(sky.context(w,-100,0,180),"body:primary");
+        assertNotNull(start.mag_g());
+        assertNull(sky.locate(sky.context(w,0,0,180),"body:primary").mag_g());
+        var field=Exposure.integrate(sky,new WorldStore.Game(w,allow),-100,site,200,start.az_deg(),start.alt_deg(),3,CatalogDetector.Band.G,6);
+        var sun=field.rows().stream().filter(r->"body:primary".equals(field.refs().get(r.id()))).findFirst().orElseThrow();
+        double ratio=Bands.flux(sun.mag_g()-start.mag_g());
+        assertTrue(ratio>.35 && ratio<.7,"integrated solar flux fraction "+ratio);
+        var night=new WorldStore.Game(w,new WorldStore.StationRule(false,0,180,false));
+        // Start and end in totality, with an uneclipsed daytime interval in between.
+        sky.observingSite(w,0,0,180,false);sky.observingSite(w,1728,0,180,false);
+        assertThrows(ResponseStatusException.class,()->Exposure.integrate(sky,night,0,site,1728,0,0,.1,CatalogDetector.Band.G,6));
+    }
+
+    @Test void risingSunContributesOnlyForTheVisiblePartOfTheExposure(){
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var w=new SystemModel.World(6,"SUN","地平线测试","earth",true,solar.backgroundExclusions(),List.of(solar.body("primary"),solar.body("earth")));
+        double lon=0;
+        while(lon<360){
+            if(sky.locate(sky.context(w,0,0,lon),"body:primary").alt_deg()<0 &&
+               sky.locate(sky.context(w,600,0,lon),"body:primary").alt_deg()>0)break;
+            lon++;
+        }
+        assertTrue(lon<360);
+        double lo=0,hi=600;
+        for(int i=0;i<18;i++){
+            double mid=(lo+hi)/2;
+            if(sky.locate(sky.context(w,mid,0,lon),"body:primary").alt_deg()<0)lo=mid;else hi=mid;
+        }
+        var rule=new WorldStore.StationRule(WorldStore.Movement.fixed,0,lon,false,true,true);
+        var start=sky.locate(sky.context(w,hi-120,0,lon),"body:primary");
+        var end=sky.locate(sky.context(w,hi+120,0,lon),"body:primary");
+        assertNull(start.mag_g());assertNotNull(end.mag_g());
+        var field=Exposure.integrate(sky,new WorldStore.Game(w,rule),hi-120,new WorldStore.Coordinates(0,lon),240,
+                start.az_deg(),start.alt_deg(),1,CatalogDetector.Band.G,6);
+        var sun=field.rows().stream().filter(r->"body:primary".equals(field.refs().get(r.id()))).findFirst().orElseThrow();
+        assertEquals(.5,Bands.flux(sun.mag_g()-end.mag_g()),.025);
     }
 
     @Test void agentRowsExposeObserverRadialVelocityAndKeepOldRepliesReadable() {
@@ -124,7 +282,7 @@ class RunJournalTest {
         for(var s:List.of(star,local)){
             var row=sources.get(s.number()-1);
             assertEquals(journal.frameTarget(id,1,s.ref()).radial_velocity_kms(),row.radial_velocity_kms(),1e-8);
-            assertEquals(Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","angular_diameter_arcsec",
+            assertEquals(Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","mag_v","angular_diameter_arcsec",
                     "illuminated_fraction","spectral_type","radial_velocity_kms"),Set.copyOf(json.valueToTree(row).propertyNames()));
         }
         assertTrue(sources.stream().anyMatch(s->s.radial_velocity_kms()==null));
@@ -275,7 +433,10 @@ class RunJournalTest {
         assertEquals(measured.spectral_type(),named.details().spectral_type());
         var oldFrame=List.of(Map.of("az",named.az(),"alt",named.alt(),"mag",named.mag(),"name",named.name(),"ref",named.ref(),"number",named.number()));
         db.update("UPDATE observatory_step SET sky=? WHERE run_id=? AND step_no=1",journal.zip(oldFrame),id);
-        assertEquals(named,journal.frame(id,1)[0]);
+        var recovered=journal.frame(id,1)[0];
+        assertEquals(named.mag(),recovered.mag());assertEquals(named.ref(),recovered.ref());
+        assertEquals(measured.mag_bp(),recovered.details().mag_bp());
+        assertEquals(measured.spectral_type(),recovered.details().spectral_type());
         var selected=Arrays.stream(sky).filter(t->Integer.valueOf(1).equals(t.number())).findFirst().orElseThrow();
         var events=(List<?>)journal.archive(id).get("steps");
         assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());

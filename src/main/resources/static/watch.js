@@ -204,9 +204,10 @@ document.addEventListener('alpine:init',()=>{
    const east=Math.abs(lon)<=180?lon:((lon%360+540)%360)-180;
    return (lat<0?'南纬 ':'北纬 ')+degrees.format(Math.abs(lat))+'° · '+(east<0?'西经 ':'东经 ')+degrees.format(Math.abs(east))+'°';
   },
-  lines(){const e=this.event;return e?[['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
+  lines(){const e=this.event;return e?[['观测波段',e.band],['曝光时间',e.exposureSeconds!=null && e.exposureSeconds+' 秒'],['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
   kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'})[k]||k;},
   async openGame(){
+   if(!this.landingValid())return;
    this.busy=true;this.error='';
    try{
     const game=await get('/api/watch/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(this.filters)});
@@ -215,7 +216,7 @@ document.addEventListener('alpine:init',()=>{
     const switched=this.switchGame(game.gameId);
     this.newPassword=game.gamePassword;invitation=game.agentKey;
     await switched;await this.refreshList();
-   }catch(e){this.error=e.message;}finally{this.busy=false;}
+   }catch(e){if(e.message.includes('行星目录已更新'))this.landingRangeChanged();this.error=e.message;}finally{this.busy=false;}
   },
   async copyInvite(){
    const id=this.gameId;if(!id)return;this.inviting=true;this.error='';

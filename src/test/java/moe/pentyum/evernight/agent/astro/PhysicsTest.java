@@ -8,6 +8,46 @@ import static moe.pentyum.evernight.agent.astro.Photometry.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 class PhysicsTest {
+    @Test void detectorDepthAndCompletenessFollowTheSameNoiseLaw(){
+        var rule=new WorldStore.StationRule(WorldStore.Movement.fixed,0,0,false,true,true,true,1);
+        var detector=new CatalogDetector(rule);
+        assertEquals(.01,detector.sigma(1),1e-12);
+        var longExposure=new CatalogDetector(rule,240);
+        assertTrue(longExposure.sigma(1)<detector.sigma(1)/2);
+        assertEquals(detector.sigma(0)/4,longExposure.sigma(0),1e-12);
+        assertEquals(7.50515,CatalogDetector.limitingMagnitude(1,240),1e-5);
+        assertEquals(8,CatalogDetector.limitingMagnitude(1,600));
+        double f6=Bands.flux(4);
+        assertEquals(5,f6/detector.sigma(f6),1e-12);
+        assertEquals(6,CatalogDetector.limitingMagnitude(1),1e-12);
+        assertEquals(6.7741,CatalogDetector.limitingMagnitude(.5),1e-4);
+        assertEquals(5.2044,CatalogDetector.limitingMagnitude(2),1e-4);
+        assertEquals(CatalogDetector.QUERY_LIMIT,CatalogDetector.limitingMagnitude(0));
+        var rng=new Random(41);
+        double[] mags={5.8,6,6.2}, expected={.842,.5,.199};
+        for(int i=0;i<mags.length;i++){
+            int detections=0;
+            for(int n=0;n<20000;n++){
+                Double measured=detector.measure(mags[i],6,rng);
+                if(measured!=null){assertTrue(measured<=6);detections++;}
+            }
+            assertEquals(expected[i],detections/20000.,.015);
+        }
+        assertNull(detector.measure(null,6,rng));
+        var deterministic=new CatalogDetector(new WorldStore.StationRule(false,0,0,false));
+        assertEquals(6,deterministic.measure(6.,6,rng));
+        assertNull(deterministic.measure(6.00001,6,rng));
+        for(double bad:List.of(-1d,101d,Double.NaN,Double.POSITIVE_INFINITY))
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,()->ObservationRules.FLUX_SIGMA.resolve(bad));
+    }
+    @Test void vCalibrationUsesSolarNormalizationAndBandIntegratedDustAndVelocity(){
+        var solar=Bands.spectrum(5772);
+        assertEquals(1,solar[3],1e-12);
+        assertEquals(0,Bands.vExtinction(solar,0));
+        assertTrue(Bands.vExtinction(solar,2)>Bands.vExtinction(solar,1));
+        assertNotEquals(Bands.vExtinction(solar,1),Bands.vExtinction(Bands.spectrum(2300),1));
+        assertTrue(solar[Bands.COUNT+3]>0);
+    }
     private static Body object(String name,String type,double radius,double a){
         return new Body(name,name,type,"bary","generated","",1,radius,5772,4.67,5.03,4.21,type.equals("star")?1:0,a,.3,0,"#ffffff",null,new Spin(1,0,0,0,0,null,null));
     }
@@ -100,6 +140,8 @@ class PhysicsTest {
         assertEquals(1/PI,lambert(PI/2),1e-12);
         var full=reflected(moon,X.mul(4e5),null,List.of(moon,a));
         var quarter=reflected(moon,Y.mul(4e5),null,List.of(moon,a));
+        assertTrue(full.flux()[3]>0);
+        assertEquals(1/PI,quarter.flux()[3]/full.flux()[3],1e-9);
         assertEquals(.5,quarter.phase(),1e-9);assertEquals(1/PI,quarter.flux()[0]/full.flux()[0],1e-9);
         var doubleLight=reflected(moon,new Vec(4e5,4e5,0),null,List.of(moon,a,b));
         var oneLight=reflected(moon,new Vec(4e5,4e5,0),null,List.of(moon,a));
