@@ -20,6 +20,7 @@ final class ObservationRules {
         new Control("观测站移动方式",Field.choice("movementMode","coordinates",List.of("fixed","surface","coordinates")),
                 Map.of("fixed","禁止移动","surface","按地表距离移动","coordinates","移动至任意经纬度"),"",null),
         flag("revealStartCoordinates","告知起始经纬度",true,""),
+        flag("allowWebSearch","允许联网搜索",true,"关闭后，Agent 仅使用本局观测、已有知识和本地计算。"),
         flag("timeForwardOnly","观测时间不可倒退",false,""),
         flag("allowDaylightObservation","允许白天进行观测",false,"关闭时，所有母恒星在地平线上方的亮面都须被完全遮住。"),
         new Control("加入随机测光误差",Field.flag("photometricNoise",false),Map.of(),
@@ -39,11 +40,12 @@ final class ObservationRules {
             input.put("revealStartCoordinates",opts.revealStartCoordinates());
             input.put("timeForwardOnly",opts.timeForwardOnly());
             input.put("allowDaylightObservation",opts.allowDaylightObservation());
+            input.put("allowWebSearch",opts.allowWebSearch());
             input.put("photometricNoise",opts.photometricNoise());
         }
         var rules=SCHEMA.snapshot(input);
         return new WorldStore.StationRule(WorldStore.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,
                 rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),rules.enabled("allowDaylightObservation"),
-                rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()));
+                rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()),rules.enabled("allowWebSearch"));
     }
 }

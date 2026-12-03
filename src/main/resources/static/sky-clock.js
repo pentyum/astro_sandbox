@@ -33,7 +33,7 @@ function skySiteControls(){
    },1000);
   },
   applyTime(offset=0){
-   if(this.clockMode==='live'||(this.syncTime&&offset)||!this.$refs.browseForm.reportValidity())return;
+   if(this.clockMode==='live'||(this.syncTime&&offset)||!document.getElementById('sky-site-form').reportValidity())return;
    const t=this.dateSeconds()+offset;
    if(!Number.isFinite(t)){this.error='请输入有效的观测日期和时间';return;}
    if(this.clockMode==='agent'&&this.timeForwardOnly&&t<this.lastTime){

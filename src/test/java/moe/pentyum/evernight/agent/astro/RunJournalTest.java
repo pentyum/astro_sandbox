@@ -21,6 +21,30 @@ class RunJournalTest {
     @Autowired Population population;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @Autowired tools.jackson.databind.json.JsonMapper json;
+    @Autowired ReplayVideo videos;
+    @Autowired org.springframework.boot.info.BuildProperties build;
+
+    @Test void manifestKeepsTheOpeningVersionWhenRenderedWithANewerBuild(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+        var invite=invitation();
+        byte[] owner=worlds.inviteOwner(invite.substring(7));
+        assertEquals(build.getVersion(),worlds.runWorld(owner).gameVersion());
+        var joined=journal.register(invite,REG_IP,new RunJournal.Registration("巡天","HTTP","test"));
+        String id=(String)joined.get("runId");
+        journal.submit("Bearer "+joined.get("runKey"),STEP_IP,null,statement("final","完成"));
+        db.update("UPDATE observatory_world SET settings=JSON_SET(settings,'$.gameVersion','0.9.0') WHERE owner_hash=?",owner);
+        var file=temp.resolve("replay.json");
+        videos.writeManifest(id,file);
+        var manifest=json.readTree(file.toFile());
+        assertEquals("0.9.0",manifest.get("gameVersion").asString());
+        assertEquals(build.getVersion(),manifest.get("renderVersion").asString());
+        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.gameVersion') WHERE owner_hash=?",owner);
+        videos.writeManifest(id,file);
+        assertTrue(json.readTree(file.toFile()).get("gameVersion").isNull());
+        videos.queue(id,false);
+        db.update("UPDATE observatory_video SET state='ready' WHERE run_id=?",id);
+        assertEquals("ready",videos.queue(id,false).status());
+        assertEquals("queued",videos.queue(id,true).status());
+    }
 
     private String invitation() {return invitation(false);}
     private String invitation(boolean timeForwardOnly) {
@@ -167,6 +191,7 @@ class RunJournalTest {
         var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
         var rule=ObservationRules.startingAt(options,0,0);
         assertFalse(rule.allowDaylightObservation());
+        assertTrue(rule.allowWebSearch());
         var keys=worlds.save(earth,rule);
         var reg=journal.register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("昼夜","test","test"));
         String token="Bearer "+reg.get("runKey");
@@ -187,10 +212,11 @@ class RunJournalTest {
         var other=journal.register("Bearer "+allowed.agentKey(),REG_IP,new RunJournal.Registration("日间","test","test"));
         assertNotNull(journal.submit("Bearer "+other.get("runKey"),STEP_IP,null,observation("白天",0d,null)).observation());
 
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation') WHERE owner_hash=?",
+        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation','$.stationRule.allowWebSearch') WHERE owner_hash=?",
                 worlds.inviteOwner(keys.agentKey()));
         var old=(WorldStore.AgentRule)journal.status(token).get("stationRule");
         assertTrue(old.allowDaylightObservation());
+        assertTrue(old.allowWebSearch());
     }
 
     @Test void aStationOnAMoonCanObserveDuringLocalMiddayTotality(){

@@ -161,7 +161,7 @@ document.addEventListener('alpine:init',()=>{
     if(['queued','rendering'].includes(job.status))videoTimer=setTimeout(()=>this.pollVideo(id),2200);
    }catch(e){if(id===this.selectedId)this.error=e.message;}
   },
-  async videoStart(){const id=this.selectedId;try{await request('/'+id+'/video',{method:'POST'});if(id===this.selectedId)await this.pollVideo(id);}catch(e){this.error=e.message;}},
+  async videoStart(){const id=this.selectedId;try{await request('/'+id+'/video'+(this.video.status==='ready'?'?regenerate=true':''),{method:'POST'});if(id===this.selectedId)await this.pollVideo(id);}catch(e){this.error=e.message;}},
   videoMessage(){return ({none:this.data?.finished?'可生成完整运行的视频':'本次运行结束后可生成视频',queued:'已排队',rendering:'正在生成配音及画面',failed:this.video.error,ready:'已就绪 · '+(this.video.bytes/1048576).toFixed(1)+' MiB'})[this.video.status]||'';}
  }));
 });

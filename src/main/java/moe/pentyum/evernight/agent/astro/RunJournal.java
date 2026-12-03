@@ -374,9 +374,10 @@ final class RunJournal {
     private GodView<Map<String,Object>,Event> readGodView(String id){
         var rows=db.queryForList("SELECT owner_hash,agent_name,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,registration_ip,finished,archived,step_count FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?",id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录");
-        var row=rows.get(0);var world=store.runWorld((byte[])row.get("owner_hash")).world();
+        var row=rows.get(0);var game=store.runWorld((byte[])row.get("owner_hash"));var world=game.world();
         var events=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? ORDER BY step_no",String.class,id).stream().map(v->json.readValue(v,Event.class)).toList();
         var details=new LinkedHashMap<String,Object>(Map.of("id",id,"agentName",row.get("agent_name"),"harness",row.get("harness"),"model",row.get("model"),"worldTitle",world.title(),"stationName",world.station().name(),"finished",row.get("finished"),"archived",row.get("archived")));
+        details.put("gameVersion",game.gameVersion());
         details.put("registrationIp",row.get("registration_ip"));
         var cost=cost(id);
         details.put("totalExposureSeconds",cost.seconds);details.put("unmeteredObservations",cost.unmetered);

@@ -41,7 +41,7 @@ final class JournalApi {
     record Filing(boolean archived){}
     @PatchMapping("/api/archives/{id}") Filing file(@PathVariable UUID id,@RequestBody Filing value){journal.file(id.toString(),value.archived);return value;}
     @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id){return video.status(id.toString());}
-    @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id){return video.queue(id.toString());}
+    @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean regenerate){return video.queue(id.toString(),regenerate);}
     @GetMapping(value="/api/archives/{id}/movie",produces="video/mp4")
     ResponseEntity<Resource> movie(@PathVariable UUID id){
         return ResponseEntity.ok().header("Content-Disposition","inline; filename=\"observation-"+id+".mp4\"").body(new FileSystemResource(video.movie(id.toString())));

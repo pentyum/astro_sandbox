@@ -37,7 +37,7 @@ class GameLifecycleTest {
     }
     @Test void gameCreationInviteAndEarlyCloseRespectHiddenSurfaceStart(){
         var options=json.readValue("""
-            {"area":"solar","target":"moon","movementMode":"surface","revealStartCoordinates":false}
+            {"area":"solar","target":"moon","movementMode":"surface","revealStartCoordinates":false,"allowWebSearch":false}
             """,WorldFactory.Options.class);
         var opened=(java.util.Map<?,?>)lobby.open(options,new org.springframework.mock.web.MockHttpServletRequest(),
                 new org.springframework.mock.web.MockHttpServletResponse());
@@ -45,8 +45,11 @@ class GameLifecycleTest {
         var rule=(WorldStore.AgentRule)opened.get("stationRule");
         assertEquals(WorldStore.Movement.surface,rule.movementMode());
         assertNull(rule.lat());assertNull(rule.lon());
+        assertFalse(rule.allowWebSearch());
         assertEquals(rule,store.invite(id).get("stationRule"));
         var agent=journal.register("Bearer "+opened.get("agentKey"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
+        assertEquals(rule,agent.get("stationRule"));
+        assertEquals(rule,journal.status("Bearer "+agent.get("runKey")).get("stationRule"));
         journal.closeGame(id,(String)opened.get("gamePassword"),"127.0.0.1");
         var end=journal.agentTimeline((String)agent.get("runId"),0).steps().getFirst();
         assertEquals("game_end",end.type());assertNull(end.lat());assertNull(end.lon());

@@ -5,6 +5,7 @@ import java.io.*;
 import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.*;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.*;
@@ -18,10 +19,10 @@ import tools.jackson.databind.node.ObjectNode;
 @EnableScheduling
 final class ReplayVideo {
     record Job(String status,long bytes,String error){}
-    private final Path root,renderer,python;
+    private final Path root,renderer,python;private final String version;
     private final JdbcTemplate db;private final JsonMapper json;private final RunJournal journal;
-    ReplayVideo(Environment env,JdbcTemplate db,JsonMapper json,RunJournal journal)throws IOException{
-        this.db=db;this.json=json;this.journal=journal;
+    ReplayVideo(Environment env,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build)throws IOException{
+        this.db=db;this.json=json;this.journal=journal;version=build.getVersion();
         root=Path.of(env.getProperty("ASTRO_REPLAY_ROOT","/mnt/data/yaoyao/astro-observatory-replays")).toAbsolutePath();
         Files.createDirectories(root,java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
         renderer=Path.of(env.getProperty("ASTRO_REPLAY_RENDERER","tools/render_replay.py")).toAbsolutePath();
@@ -37,12 +38,12 @@ final class ReplayVideo {
         var jobs=db.query("SELECT state,bytes,error_text FROM observatory_video WHERE run_id=?",(r,n)->new Job(r.getString(1),r.getLong(2),r.getString(3)),id);
         return jobs.isEmpty()?new Job("none",0,""):jobs.get(0);
     }
-    Job queue(String id){
+    Job queue(String id,boolean regenerate){
         var done=db.queryForList("SELECT finished FROM observatory_run WHERE id=?",Boolean.class,id);
         if(done.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"存档不存在");
         if(!done.get(0))throw WorldFactory.bad("本次运行结束后可生成完整视频");
         db.update("INSERT IGNORE INTO observatory_video(run_id,state) VALUES(?,'queued')",id);
-        db.update("UPDATE observatory_video SET state='queued',error_text='' WHERE run_id=? AND state='failed'",id);
+        db.update("UPDATE observatory_video SET state='queued',error_text='' WHERE run_id=? AND (state='failed' OR (state='ready' AND ?))",id,regenerate);
         return status(id);
     }
     Path movie(String id){
@@ -87,10 +88,11 @@ final class ReplayVideo {
             return List.of(java,"-cp",cp,main);
         return List.of(java,"-Dloader.main="+main,"-cp",cp,"org.springframework.boot.loader.launch.PropertiesLauncher");
     }
-    private void writeManifest(String id,Path file)throws IOException{
+    void writeManifest(String id,Path file)throws IOException{
         var archive=journal.godView(id);
         try(BufferedWriter out=Files.newBufferedWriter(file)){
-            out.write("{");for(String k:List.of("agentName","harness","model","worldTitle","stationName")){
+            out.write("{\"renderVersion\":"+json.writeValueAsString(version)+",");
+            for(String k:List.of("gameVersion","agentName","harness","model","worldTitle","stationName")){
                 out.write(json.writeValueAsString(k)+":"+json.writeValueAsString(archive.state().get(k))+",");
             }
             out.write("\"steps\":[");boolean first=true;

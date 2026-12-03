@@ -67,3 +67,7 @@
 .landing-results{max-height:13rem;overflow-y:auto;border:1px solid var(--line);border-radius:7px;padding:3px}
 .landing-results button{display:block;width:100%;text-align:left;border:0;background:transparent}
 .landing-results button:hover,.landing-results button:focus{background:#21343e}
+
+.role-controls{display:contents}
+
+.app-version{display:inline-block;color:var(--muted);font:500 .78rem ui-monospace,monospace;letter-spacing:normal;white-space:nowrap;vertical-align:middle}

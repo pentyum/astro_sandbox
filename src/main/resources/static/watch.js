@@ -1,6 +1,5 @@
-window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-document.addEventListener('alpine:init',()=>{
- let viewer,snapshot,rows=[],stream,poll,active=true,ticket=0,listVersion=0,rosterVersion=0,invitation=null,fallback=false;
+function spectatorSky(){
+ let viewer,snapshot,rows=[],stream,poll,active=false,ticket=0,listVersion=0,rosterVersion=0,invitation=null,fallback=false;
  async function get(path,options={}){
   const r=await fetch(path,{cache:'no-store',...options});
   if(r.status===401)location.replace('/spectator/login?next=watch');
@@ -18,22 +17,30 @@ document.addEventListener('alpine:init',()=>{
   return {initials:letters.slice(0,2).join('').toUpperCase()||'?'};
  }
  const degrees=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
- Alpine.data('skyWatch',()=>({
+ return {
   ...skySiteControls(),
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'',count:0,event:null,
   q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',prompt:'',copied:false,inviting:false,adminLogin:false,
   games:[],gameId:'',dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
   ...matchRuleForm(),
-  async init(){
+  async enter(renderer,view){
+   viewer=renderer;active=true;this.initializing=true;
    try{
-    const {Viewer}=await import('/viewer.js');
-    viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:x=>this.hud=x,pick:x=>this.pick(x.id,false),focus:k=>{this.focus=k;this.draw();}});
-    this.adminLogin=(await get('/api/observe/endpoint')).adminLoginAvailable;const view=new URLSearchParams(location.search).has('resume')?JSON.parse(sessionStorage.getItem('astro-watch-switch')||'null'):null;
+    this.adminLogin=(await get('/api/observe/endpoint')).adminLoginAvailable;
+    if(!active)return;
+    const cached=snapshot && view && view.gameId===this.gameId;
+    if(cached){
+     if(this.run)this.listen(this.run);
+     await this.restoreView(view);
+    }
     await this.refreshList(view?.gameId||sessionStorage.getItem('astro-watch-game'));
-    if(view){await this.restoreView(view);history.replaceState(null,'','/watch');}
-   }catch(e){this.error=e.message;}finally{this.initializing=false;}
+    if(active && view && !cached)await this.restoreView({...view,gameId:view.gameId??this.gameId});
+   }catch(e){if(active)this.error=e.message;}finally{this.initializing=false;}
   },
-  destroy(){active=false;clearTimeout(poll);this.stopBrowsing();stream?.close();viewer?.resize.disconnect();ticket++;},
+  pause(){
+   active=false;listVersion++;rosterVersion++;ticket++;clearTimeout(poll);
+   this.stopBrowsing();stream?.close();stream=null;this.dialog='';
+  },
   gameLabel(g){return g.systemName+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
   async refreshList(preferred){
    clearTimeout(poll);const v=++listVersion;
@@ -80,24 +87,28 @@ document.addEventListener('alpine:init',()=>{
    const row=this.runs.find(r=>r.id===id);
    if(row){this.station=row.stationName;this.t=row.t;this.lat=row.lat;this.lon=row.lon;}
    this.status='正在切换直播';
+   this.listen(id);
+   await this.loadLive(id);
+  },
+  listen(id){
    if(typeof EventSource==='function'){
     stream=new EventSource('/api/watch/runs/'+id+'/stream');
-    stream.addEventListener('connected',()=>{if(this.run===id){fallback=false;this.loadLive(id);}});
+    stream.addEventListener('connected',()=>{if(active && this.run===id){fallback=false;this.loadLive(id);}});
     stream.onerror=()=>{if(this.run===id)fallback=true;};
     stream.addEventListener('step',e=>{
-     if(this.run!==id||this.moving)return;const event=JSON.parse(e.data);
+     if(!active||this.run!==id||this.moving)return;const event=JSON.parse(e.data);
      if(this.event&&event.step<=this.event.step)return;this.event=event;
      if(event.type==='observation')this.loadLive(id);
      if(event.type==='final'||event.type==='game_end'){stream.close();this.status='本次运行已结束';}
     });
    }
-   await this.loadLive(id);
   },
   async loadLive(id){if(this.moving)return;const stamp=++ticket;try{
    const data=await get('/api/watch/runs/'+id);
    if(stamp!==ticket||this.run!==id)return;
+   const newStep=data.step?.step!==snapshot?.step?.step;
    this.receive(data);if(!this.event||this.event.step<=(data.step?.step||0))this.event=data.step;
-   if(data.step&&data.step.type==='observation'){viewer.fov=Math.min(125,Math.max(12,2.5*data.step.radius));viewer.pointAt(data.step.az,data.step.alt);}
+   if(newStep&&data.step?.type==='observation'){viewer.fov=Math.min(125,Math.max(12,2.5*data.step.radius));viewer.pointAt(data.step.az,data.step.alt);}
   }catch(e){if(stamp===ticket&&e.status!==404)this.error=e.message;}},
   stopBrowsing(){
    this.stopClock();
@@ -117,15 +128,15 @@ document.addEventListener('alpine:init',()=>{
     lat:clockTick?snapshot.lat:this.lat,lon:clockTick?snapshot.lon:this.lon};
    return this.browse(earth?'earth':place.body,earth?'':place.game,t,place.lat,place.lon);
   },
-  switchToObserver(){
+  viewContext(){
    if(!snapshot||this.moving)return;
    const rule=snapshot.world.stationRule;
    const hiddenStart=browseGame && !rule.revealStartCoordinates && snapshot.lat===rule.lat && snapshot.lon===rule.lon;
    const site=this.run?{startLat:rule.revealStartCoordinates?rule.lat:null,startLon:rule.revealStartCoordinates?rule.lon:null}:
     {browseGame,pinned,body:snapshot.world.stationKey,t:snapshot.t,lat:hiddenStart?null:snapshot.lat,lon:hiddenStart?null:snapshot.lon,sync:this.syncTime};
-   sessionStorage.setItem('astro-watch-switch',JSON.stringify({...site,run:this.run,gameId:this.gameId,
-    az:viewer.az,alt:viewer.alt,fov:viewer.fov,mode:this.mode,focus:this.focus}));
-   location.assign('/observe?from=watch');
+   const orbit=this.mode==='orbit'&&viewer.renderer?{zoom:viewer.camera.zoom,position:viewer.camera.position.toArray()}:null;
+   return {...site,run:this.run,gameId:this.gameId,stepSeconds:this.stepSeconds,orbit,
+    az:viewer.az,alt:viewer.alt,fov:viewer.fov,mode:this.mode,focus:this.focus};
   },
   async restoreView(view){
    if((view.gameId||'')!==this.gameId)return;
@@ -134,19 +145,27 @@ document.addEventListener('alpine:init',()=>{
     if(view.run!==this.run)return;
    }else{
     if((view.browseGame&&view.browseGame!==this.gameId)||(this.run&&!view.pinned))return;
-    this.lat=view.lat;this.lon=view.lon;
-    await this.browse(view.body,view.browseGame,view.t,view.lat,view.lon,true);
+    const same=snapshot && browseGame===view.browseGame && snapshot.world.stationKey===view.body && snapshot.t===view.t
+     && (snapshot.lat===view.lat && snapshot.lon===view.lon || view.lat==null && view.lon==null && snapshot.lat===snapshot.world.stationRule.lat && snapshot.lon===snapshot.world.stationRule.lon);
+    if(!same){
+     this.lat=view.lat;this.lon=view.lon;
+     await this.browse(view.body,view.browseGame,view.t,view.lat,view.lon,true);
+    }
     if(this.run||!snapshot||(view.gameId||'')!==this.gameId)return;
     pinned=!!view.pinned;
     if(view.sync)this.setClockSync(true);
    }
+   this.stepSeconds=view.stepSeconds||3600;this.pickName='';viewer.selectedId=null;viewer.queryCone=this.run?snapshot?.step:null;
    this.mode=view.mode==='orbit'?'orbit':'sky';this.focus=this.bodies.some(b=>b.key===view.focus)?view.focus:'bary';
    viewer.fov=view.fov;viewer.pointAt(view.az,view.alt);this.draw();
+   if(this.mode==='orbit' && viewer.renderer && view.orbit){
+    viewer.camera.zoom=view.orbit.zoom;viewer.camera.position.fromArray(view.orbit.position);viewer.draw();
+   }
   },
   async moveToFocus(){
    if(!snapshot||this.focus==='bary'||this.moving)return;
    const time=this.run?this.t:this.dateSeconds();
-   if(!this.run&&!this.$refs.browseForm.reportValidity())return;
+   if(!this.run&&!document.getElementById('sky-site-form').reportValidity())return;
    await this.browse(this.focus,this.run?this.gameId:browseGame,time,this.lat,this.lon,true);
   },
   async browse(body,game,time,lat,lon,move=false){
@@ -235,7 +254,7 @@ document.addEventListener('alpine:init',()=>{
     if(id!==this.gameId)return;
     invitation=key;this.prompt=observationPrompt(key);
     try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}
-    catch{this.copied=false;this.$nextTick(()=>{this.$refs.prompt.focus();this.$refs.prompt.select();});}
+    catch{this.copied=false;Alpine.nextTick(()=>{const field=document.getElementById('watch-invite-prompt');field?.focus();field?.select();});}
    }catch(e){if(id===this.gameId)this.error=e.message;}finally{this.inviting=false;}
   },
   async endGame(){
@@ -245,5 +264,5 @@ document.addEventListener('alpine:init',()=>{
     this.dialog='';this.endPassword='';await this.refreshList();
    }catch(e){this.error=e.message;if(e.status===403)this.remembered=false;}finally{this.busy=false;}
   }
- }));
-});
+ };
+}

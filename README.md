@@ -1,6 +1,6 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.1.2。[更新日志](CHANGELOG.md)
+当前版本为 1.1.3。[更新日志](CHANGELOG.md)
 
 观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员在本机[登录](http://127.0.0.1:8765/login)后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
@@ -52,7 +52,9 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户可直接在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。访客在同一浏览器补登观众后可继续同一局的真值回放。退出本局会移除本次运行授权；退出登录会清除整个浏览器会话。
 
-观众可以在页首切换到观测者视角。跟随 Agent 时显示它最近一次收到的匿名星表，首次观测前显示等待状态。两个视角共用天体测量卡和天球下方的位置、时间控件。在选中对局的自由浏览中切换到观测者视角，也会保留当前天体和时刻，只显示匿名测量。观测者在地球杭州自由浏览时右栏显示「地球」，在对局内显示「未知天体」。
+网页顶部在品牌名旁显示当前平台版本。开局规则「允许联网搜索」默认开启，Agent 从登记和状态回执的 `stationRule.allowWebSearch` 读取该设置，由 Agent 或其 Harness 执行。
+
+观众可以在页首切换到观测者视角。跟随 Agent 时显示它最近一次收到的匿名星表，首次观测前显示等待状态。两个视角共用同一页面、天球画布和时间地点控件。切换时保留天球朝向和缩放，浏览器的前进、后退也可切回原视角。在选中对局的自由浏览中切换到观测者视角，也会保留当前天体和时刻，只显示匿名测量。观测者在地球杭州自由浏览时右栏显示「地球」，在对局内显示「未知天体」。
 
 ## 对局的创建与结束
 
@@ -86,7 +88,7 @@ Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。�
 
 Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
 
-管理员的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频内保留本次登记的 harness 与模型。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
+管理员的[观测存档](http://127.0.0.1:8765/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。完成的运行可生成带中文旁白、字幕和天区转场的 MP4。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并保留本次登记的 harness 与模型。旧档缺少开局版本时显示「未记录」。已有成片可在复盘页点击「重新生成配音视频」更新。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。IP 取自 HTTP 连接对端，经过反向代理时记录代理地址；旧记录标为「未记录」。幂等重试沿用首次提交的步骤及来源 IP。
 
 完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
@@ -137,7 +139,7 @@ mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.1.2.jar
+java -jar target/observatory-1.1.3.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。使用反向代理或 FRP 时，从开局页面所在的访问入口转发同一路径前缀下的 `api/agent/`，让 Agent 能用复制的 URL 获取手册、下载客户端并参加对局。

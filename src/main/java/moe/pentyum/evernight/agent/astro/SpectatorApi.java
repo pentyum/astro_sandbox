@@ -2,7 +2,6 @@ package moe.pentyum.evernight.agent.astro;
 
 import java.time.*;
 import java.util.*;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,8 +27,6 @@ class SpectatorApi {
         var w=new World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
         earth=new WorldStore.Game(w,new WorldStore.StationRule(true,HANGZHOU_LAT,HANGZHOU_LON,false));
     }
-    @GetMapping(value="/watch",produces="text/html")
-    ClassPathResource page(){return new ClassPathResource("pages/watch.html");}
     private static ResponseStatusException ended(){return new ResponseStatusException(HttpStatus.NOT_FOUND,"这次运行当前未在直播");}
     @GetMapping(value="/api/watch/runs/{id}/stream",produces="text/event-stream;charset=UTF-8")
     SseEmitter stream(@PathVariable UUID id,jakarta.servlet.http.HttpServletRequest request){
@@ -142,8 +139,8 @@ class SpectatorApi {
         var siteWorld=new World(world.salt(),world.hostKey(),world.title(),station,world.solar(),world.backgroundExclusions(),world.bodies());
         var rule=base.rule();
         var browseRule=new WorldStore.StationRule(WorldStore.Movement.coordinates,rule.lat(),rule.lon(),false,
-                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent());
-        return new WorldStore.Game(siteWorld,browseRule);
+                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch());
+        return new WorldStore.Game(siteWorld,browseRule,base.gameVersion());
     }
     private RunJournal.Truth[] stars(WorldStore.Game game,double t,double lat,double lon){
         var ids=new HashMap<String,String>();var w=game.world();

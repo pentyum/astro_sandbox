@@ -107,8 +107,8 @@ final class PlayerAccess {
     @PostMapping("/logout") ResponseEntity<Void> logout(HttpServletRequest req){
         var session=req.getSession(false);if(session!=null)session.invalidate();return redirect("/observe");
     }
-    @GetMapping(value="/observe",produces="text/html")
-    ResponseEntity<ClassPathResource> observe(){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ClassPathResource("pages/observe.html"));}
+    @GetMapping(value={"/watch","/observe"},produces="text/html")
+    ResponseEntity<ClassPathResource> observe(){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ClassPathResource("pages/sky.html"));}
     private static ResponseEntity<Void> redirect(String location){
         return ResponseEntity.status(303).header("Location",location).cacheControl(CacheControl.noStore()).build();
     }

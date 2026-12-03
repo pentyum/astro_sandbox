@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+from xml.etree import ElementTree
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -520,19 +521,25 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     draw.rectangle((34, 25, 40, 73), fill=TEAL)
     names = [field(job, "agentName"), field(job, "stationName")]
     has_identity = bool(field(job, "harness") or field(job, "model"))
-    eyebrow = "长夜月 · 原星观测台   /   天球观测回放"
-    if has_identity:
-        eyebrow = "   /   ".join([eyebrow, *(v for v in names if v)])
+    versions = []
+    for label, key in (("当前版本", "renderVersion"), ("对局版本", "gameVersion")):
+        value = field(job, key) or "未记录"
+        versions.append(label + " " + ("v" if value[0].isdigit() else "") + value)
+    eyebrow = "   ·   ".join(["长夜月 · 原星观测台", *versions])
     draw.text(
-        (54, 22), fitted(eyebrow, font(15), 690), font=font(15), fill=TEAL, anchor="lt"
+        (54, 13), fitted(eyebrow, font(16), 690), font=font(16), fill=TEAL, anchor="lt"
     )
     draw.text(
-        (53, 47),
-        fitted(title, font(28, "bold"), 690),
-        font=font(28, "bold"),
+        (53, 35),
+        fitted(title, font(25, "bold"), 690),
+        font=font(25, "bold"),
         fill=INK,
         anchor="lt",
     )
+    subtitle = "天球观测回放"
+    if has_identity:
+        subtitle = "   /   ".join([subtitle, *(v for v in names if v)])
+    draw.text((54, 65), fitted(subtitle, font(14), 690), font=font(14), fill=MUTED, anchor="lt")
     if has_identity:
         for label, key, y in (("Harness", "harness", 24), ("模型", "model", 51)):
             value = " ".join(field(job, key).splitlines()) or "未登记"
@@ -795,6 +802,10 @@ def render(input_file, output_file, fps):
     if HZ % fps:
         raise ValueError("帧速率须能整除 44100")
     job = json.loads(input_file.read_text(encoding="utf-8-sig"))
+    if not field(job, "renderVersion"):
+        # Standalone renders can also read manifests written before version stamping.
+        pom = Path(__file__).resolve().parents[1] / "pom.xml"
+        job["renderVersion"] = ElementTree.parse(pom).findtext("{*}version") if pom.is_file() else None
     pages, steps = storyboard(job)
     if not pages:
         raise ValueError("没有可渲染的回放内容")

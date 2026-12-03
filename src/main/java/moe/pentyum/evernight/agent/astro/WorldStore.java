@@ -5,6 +5,7 @@ import moe.pentyum.evernight.agent.interaction.Match;
 import java.security.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,9 +19,9 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 class WorldStore {
     record Keys(String ownerKey,String agentKey){}
     private final JdbcTemplate jdbc;private final JsonMapper json;private final SecureRandom rng=new SecureRandom();
-    private final WorldFactory factory;
-    WorldStore(JdbcTemplate jdbc,JsonMapper json,WorldFactory factory){
-        this.factory=factory;
+    private final WorldFactory factory;private final String version;
+    WorldStore(JdbcTemplate jdbc,JsonMapper json,WorldFactory factory,BuildProperties build){
+        this.factory=factory;this.version=build.getVersion();
         this.jdbc=jdbc;this.json=json;
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world (owner_hash BINARY(32) PRIMARY KEY, agent_hash BINARY(32) NOT NULL UNIQUE, settings JSON NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world_invite (invite_hash BINARY(32) PRIMARY KEY,owner_hash BINARY(32) NOT NULL,FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
@@ -86,12 +87,15 @@ class WorldStore {
         }
     }
     record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly,
-                     boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent){
+                     boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch){
         @com.fasterxml.jackson.annotation.JsonProperty
         public double limitingMag(){return CatalogDetector.limitingMagnitude(fluxNoisePercent);}
     }
     record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,
-                       boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent) {
+                       boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch) {
+        StationRule(Movement mode,double lat,double lon,boolean forward,boolean reveal,boolean daylight,boolean noise,double sigma){
+            this(mode,lat,lon,forward,reveal,daylight,noise,sigma,true);
+        }
         StationRule(Movement mode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,boolean allowDaylightObservation){
             this(mode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,false,ObservationRules.FLUX_SIGMA.defaultValue());
         }
@@ -101,7 +105,7 @@ class WorldStore {
         boolean allowStationMove(){return movementMode!=Movement.fixed;}
         AgentRule forAgent(){
             return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,
-                    timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent);
+                    timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent,allowWebSearch);
         }
         Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,double radiusKm){
             if(move!=null){
@@ -129,7 +133,9 @@ class WorldStore {
             return new Coordinates(latitude, longitude);
         }
     }
-    record Game(World world, StationRule rule) {}
+    record Game(World world, StationRule rule,String gameVersion) {
+        Game(World world,StationRule rule){this(world,rule,null);}
+    }
     StationRule newRule(WorldFactory.Options opts) {
         double lat = Math.toDegrees(Math.asin(2*rng.nextDouble()-1));
         double lon = 360*rng.nextDouble()-180;
@@ -144,6 +150,7 @@ class WorldStore {
     public Opening open(World w,StationRule rule){return persist(w,rule,true);}
     private Opening persist(World w,StationRule rule,boolean listed){
         ObjectNode snapshot=json.valueToTree(w);
+        snapshot.put("gameVersion",version);
         snapshot.set("stationRule",json.valueToTree(rule));
         String owner=token(),invite=token(),password=listed?token():owner;
         String id=UUID.randomUUID().toString();byte[] ownerHash=digest(owner);
@@ -193,13 +200,15 @@ class WorldStore {
             if(!rules.has("movementMode"))rules.put("movementMode",rules.path("allowStationMove").asBoolean(true)?"coordinates":"fixed");
             if(!rules.has("revealStartCoordinates"))rules.put("revealStartCoordinates",true);
             if(!rules.has("allowDaylightObservation"))rules.put("allowDaylightObservation",true); // Games created before the daylight rule.
+            if(!rules.has("allowWebSearch"))rules.put("allowWebSearch",true);
             if(!rules.has("photometricNoise"))rules.put("photometricNoise",false);
             if(!rules.has("fluxNoisePercent"))rules.put("fluxNoisePercent",ObservationRules.FLUX_SIGMA.defaultValue());
             rules.remove("allowStationMove");
         }
         StationRule rule=saved==null?new StationRule(Movement.coordinates,0,0,false,true,true):json.treeToValue(saved,StationRule.class);
-        node.remove("stationRule");
-        return new Game(factory.withJohnsonV(json.treeToValue(node,World.class)),rule);
+        String gameVersion=node.path("gameVersion").asString(null);
+        node.remove("gameVersion");node.remove("stationRule");
+        return new Game(factory.withJohnsonV(json.treeToValue(node,World.class)),rule,gameVersion);
     }
     private static ResponseStatusException denied(){return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"需要该局对应的访问密钥");}
 }
