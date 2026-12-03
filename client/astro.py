@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""原星观测台 Agent 客户端。每个运行使用一个工作目录，文本从本地文件提交。"""
+"""长夜月 · 原星观测台 Agent 客户端。每个运行使用一个工作目录，文本从本地文件提交。"""
 
 import argparse
 from contextlib import contextmanager

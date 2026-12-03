@@ -520,11 +520,9 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     draw.rectangle((34, 25, 40, 73), fill=TEAL)
     names = [field(job, "agentName"), field(job, "stationName")]
     has_identity = bool(field(job, "harness") or field(job, "model"))
-    eyebrow = (
-        "   /   ".join(["天球观测回放", *(v for v in names if v)])
-        if has_identity
-        else "天球观测回放"
-    )
+    eyebrow = "长夜月 · 原星观测台   /   天球观测回放"
+    if has_identity:
+        eyebrow = "   /   ".join([eyebrow, *(v for v in names if v)])
     draw.text(
         (54, 22), fitted(eyebrow, font(15), 690), font=font(15), fill=TEAL, anchor="lt"
     )

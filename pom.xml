@@ -10,7 +10,7 @@
   <groupId>moe.pentyum.evernight.agent.astro</groupId>
   <artifactId>observatory</artifactId>
   <version>1.1.2</version>
-  <name>原星观测台</name>
+  <name>长夜月 · 原星观测台</name>
   <properties><java.version>21</java.version></properties>
   <dependencies>
     <dependency><groupId>moe.pentyum.evernight.agent</groupId><artifactId>evernight-video</artifactId><version>0.1.0</version></dependency>
