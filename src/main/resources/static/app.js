@@ -8,7 +8,7 @@ document.addEventListener('alpine:init',()=>{
   tabs:[{id:'sky',label:'天球',glyph:'✧'},{id:'orbit',label:'恒星系',glyph:'◎'},{id:'galaxy',label:'银河',glyph:'⊹'}],
   mode:'sky',panel:'',keys:null,world:null,scene:null,station:null,profile:null,focus:'bary',focusName:'整个恒星系',
   t:0,lat:28,lon:0,step:3600,grid:true,playing:false,position:{x:0,y:0,z:0},picked:null,hud:'',visibleCount:0,
-  busy:false,ready:false,submitting:false,status:'正在连接观测服务',error:'',dialogError:'',copied:false,agentBase:location.origin,
+  busy:false,ready:false,submitting:false,status:'正在连接观测服务',error:'',dialogError:'',copied:false,
   fixedSite:false,query:'',matches:[],searchHint:'',selected:null,selectedRef:'',...matchRuleForm(),rules:null,popVersion:0,systems:0,regenConfirm:false,editKey:'',stationChoice:'',edit:{},
   ruleFields:[['minPlanets','行星数下限',1],['maxPlanets','行星数上限',1],['maxMoons','每颗最多卫星',1],['spacing','轨道间距倍数',.01],['eMax','偏心率上限',.01],['giantFraction','巨行星概率',.01],['binaryFraction','模拟双星概率',.01],['albedoMin','几何反照率下限',.01],['albedoMax','几何反照率上限',.01],['tiltMax','轴倾角上限 / °',1],['spinMinDays','自转最短 / 天',.01],['spinMaxDays','自转最长 / 天',.01]],
   editFields:[['aKm','半长轴 / km'],['e','偏心率'],['inc','轨道倾角 / °'],['node','升交点 / °'],['peri','近心点幅角 / °'],['mean','初始平近点角 / °'],['spinDays','有符号自转 / 天'],['tilt','轴倾角 / °'],['spinNode','自转轴节点 / °'],['phase','本初子午线相位 / °'],['precessionYears','轴进动 / 年（0 关闭）'],['albedo','几何反照率'],['bond','Bond 反照率'],['greenhouse','温室增温 / K'],['radiusKm','半径 / km'],['massEarth','质量 / 地球质量']],
@@ -38,7 +38,7 @@ document.addEventListener('alpine:init',()=>{
   async newWorld(initial=false){if(!initial && !this.landingValid())return;this.submitting=true;this.dialogError='';this.stopPlay();
    try{const keys=await this.api(initial?'/worlds?preview=true':'/worlds',{method:'POST',owner:false,data:initial?{area:'any',target:'any'}:this.filters});this.keys=keys;this.t=0;this.ready=false;await this.loadWorld();this.panel='';}
    catch(e){if(initial)throw e;if(e.message.includes('行星目录已更新'))this.landingRangeChanged();this.dialogError=e.message;}finally{this.submitting=false;}},
-  async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;this.agentBase=agentServiceBase(rawWorld);this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
+  async loadWorld(restore=false){rawWorld=await this.api('/world');this.world=rawWorld;this.station=rawWorld.bodies.find(b=>b.key===rawWorld.stationKey);
    this.fixedSite=rawWorld.stationRule.movementMode==='fixed';
    if(this.fixedSite||!restore){this.lat=rawWorld.stationRule.lat;this.lon=rawWorld.stationRule.lon;}
    this.scene=null;this.profile=null;this.selectedRef='';this.selected=null;this.matches=[];this.query='';visibleRefs={};selectionStamp++;searchStamp++;
@@ -74,7 +74,7 @@ document.addEventListener('alpine:init',()=>{
   async openPopulation(){this.stopPlay();try{let p=await this.api('/population');this.rules=p.rules;this.popVersion=p.version;this.systems=p.systems;this.panel='population';}catch(e){this.error=e.message;}},
   async regenerate(){this.submitting=true;try{let p=await this.api('/population/regenerate',{method:'POST',data:this.rules});this.popVersion=p.version;this.systems=p.systems;this.regenConfirm=false;this.panel='';this.status='已发布行星目录 v'+p.version;}catch(e){this.dialogError=e.message;}finally{this.submitting=false;}},
   openPrompt(){this.stopPlay();this.panel='prompt';},
-  promptText(){if(!this.keys)return '';return observationPrompt(this.agentBase.trim(),this.keys.agentKey);},
+  promptText(){if(!this.keys)return '';return observationPrompt(this.keys.agentKey);},
   goObserver(){
    if(this.keys)sessionStorage.setItem('astro-blind-key',this.keys.agentKey);
    const form=document.createElement('form');form.method='post';form.action='/logout';document.body.append(form);form.submit();

@@ -1,6 +1,6 @@
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
- let viewer,snapshot,rows=[],stream,poll,active=true,ticket=0,listVersion=0,rosterVersion=0,invitation=null,config={},fallback=false;
+ let viewer,snapshot,rows=[],stream,poll,active=true,ticket=0,listVersion=0,rosterVersion=0,invitation=null,fallback=false;
  async function get(path,options={}){
   const r=await fetch(path,{cache:'no-store',...options});
   if(r.status===401)location.replace('/spectator/login?next=watch');
@@ -28,7 +28,7 @@ document.addEventListener('alpine:init',()=>{
    try{
     const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:x=>this.hud=x,pick:x=>this.pick(x.id,false),focus:k=>{this.focus=k;this.draw();}});
-    config=await get('/api/observe/endpoint');this.adminLogin=config.adminLoginAvailable;const view=new URLSearchParams(location.search).has('resume')?JSON.parse(sessionStorage.getItem('astro-watch-switch')||'null'):null;
+    this.adminLogin=(await get('/api/observe/endpoint')).adminLoginAvailable;const view=new URLSearchParams(location.search).has('resume')?JSON.parse(sessionStorage.getItem('astro-watch-switch')||'null'):null;
     await this.refreshList(view?.gameId||sessionStorage.getItem('astro-watch-game'));
     if(view){await this.restoreView(view);history.replaceState(null,'','/watch');}
    }catch(e){this.error=e.message;}finally{this.initializing=false;}
@@ -223,7 +223,7 @@ document.addEventListener('alpine:init',()=>{
    try{
     const key=invitation||(await get('/api/watch/games/'+id+'/invite',{method:'POST'})).agentKey;
     if(id!==this.gameId)return;
-    invitation=key;this.prompt=observationPrompt(agentServiceBase(config),key);
+    invitation=key;this.prompt=observationPrompt(key);
     try{await navigator.clipboard.writeText(this.prompt);this.copied=true;}
     catch{this.copied=false;this.$nextTick(()=>{this.$refs.prompt.focus();this.$refs.prompt.select();});}
    }catch(e){if(id===this.gameId)this.error=e.message;}finally{this.inviting=false;}

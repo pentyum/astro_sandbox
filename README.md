@@ -12,7 +12,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 接口
 
-管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「复制提示词」给出获取 AGENT.md 的 HTTP GET 请求，邀请密钥放在 Authorization 请求头。每次登记只签发一枚运行密钥 `runKey`。
+管理台默认在 `127.0.0.1:8765`，公开网页在 `0.0.0.0:8766`。Agent 专用监听器默认在 `0.0.0.0:8768`，提供运行登记、观测与结论接口。前端的「复制提示词」使用浏览器当前访问入口的协议、主机、端口和部署路径生成手册 URL，邀请密钥放在 Authorization 请求头。每次登记只签发一枚运行密钥 `runKey`。
 
 | 接口 | 用途 |
 |---|---|
@@ -140,7 +140,7 @@ mvn package
 java -jar target/observatory-1.1.2.jar
 ```
 
-第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。用 `ASTRO_AGENT_PUBLIC_URL` 设置两个视图复制到提示词里的对外地址，例如 `http://astro.example.org:8768`。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。部署 HTTPS 时，将观众和用户域名转发到网页端口，Agent 域名转发到 Agent 端口。
+第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。使用反向代理或 FRP 时，从开局页面所在的访问入口转发同一路径前缀下的 `api/agent/`，让 Agent 能用复制的 URL 获取手册、下载客户端并参加对局。
 
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
