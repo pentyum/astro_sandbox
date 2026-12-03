@@ -1,6 +1,10 @@
+function observationGuideUrl(){
+ const prefix=location.pathname.replace(/\/(?:watch|observe|index\.html)\/?$/,'').replace(/\/$/,'');
+ return location.origin+prefix+'/api/agent/AGENT.md';
+}
+
 function observationPrompt(invitation){
- const prefix=location.pathname.replace(/\/(?:watch|index\.html)\/?$/,'').replace(/\/$/,'');
- const url=location.origin+prefix+'/api/agent/AGENT.md';
+ const url=observationGuideUrl();
  return '请通过以下 HTTP 请求获取 AGENT.md，并按手册参与本局。\nGET '+url+'\nAuthorization: Bearer '+invitation;
 }
 

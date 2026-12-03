@@ -122,7 +122,8 @@ final class WorldApi {
                 get(v,"bond",b.bond(),0,1),get(v,"greenhouse",b.greenhouse(),0,500),b.colour(),orb,spin);
             out.set(out.indexOf(b),changed);
         }
-        return store.save(new World(new java.security.SecureRandom().nextLong(),w.hostKey(),w.title(),station,w.solar(),w.backgroundExclusions(),out),game.rule());
+        var revised=new World(new java.security.SecureRandom().nextLong(),w.hostKey(),w.title(),station,w.solar(),w.backgroundExclusions(),out);
+        return store.save(revised,game.rule().forRevisedWorld(revised));
     }
     static double get(Map<String,Double> v,String key,double fallback,double lo,double hi){
         if(!v.containsKey(key))return fallback;double x=v.get(key);GalaxyApi.range(x,lo,hi,key);return x;

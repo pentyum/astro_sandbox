@@ -52,7 +52,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户可直接在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。访客在同一浏览器补登观众后可继续同一局的真值回放。退出本局会移除本次运行授权；退出登录会清除整个浏览器会话。
 
-网页顶部在品牌名旁显示当前平台版本。开局规则「允许联网搜索」默认开启，Agent 从登记和状态回执的 `stationRule.allowWebSearch` 读取该设置，由 Agent 或其 Harness 执行。
+网页顶部在品牌名旁显示当前平台版本。新局默认勾选「告知开局限定范围」，登记和状态回执在 `stationRule.landingScope` 中返回创建者选择的 `area`、`target`、`realOnly`。手动指定的落点名称和编号始终保密。关闭此规则或读取缺少原始筛选记录的旧局时，回执省略范围。开局规则「允许联网搜索」默认开启，Agent 从登记和状态回执的 `stationRule.allowWebSearch` 读取该设置，由 Agent 或其 Harness 执行。
 
 观众可以在页首切换到观测者视角。跟随 Agent 时显示它最近一次收到的匿名星表，首次观测前显示等待状态。两个视角共用同一页面、天球画布和时间地点控件。切换时保留天球朝向和缩放，浏览器的前进、后退也可切回原视角。在选中对局的自由浏览中切换到观测者视角，也会保留当前天体和时刻，只显示匿名测量。观测者在地球杭州自由浏览时右栏显示「地球」，在对局内显示「未知天体」。
 
@@ -62,7 +62,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 观众和管理员可在范围选项下方指定开局天体，留空时仍先随机选恒星系，再从该系随机选符合条件的落点。候选不超过 30 个时直接列出，超过 30 个时输入至少两个字符后匹配天体名、母天体或恒星系；每次最多展示 50 个结果。切换范围会清除原选择。已登录的开局者可通过 `GET /api/watch/landings?area=solar&target=moon&realOnly=true` 查询，从结果中取 `id` 作为开局请求的 `landing` 对象（含 `generation`、`hostKey`、`bodyKey`）。服务端按同一范围复核，并检查所选目录版本。
 
-新局默认允许移动至任意经纬度，并告知起始经纬度。创建接口分别通过 `movementMode` 和 `revealStartCoordinates` 选择规则。
+新局默认允许移动至任意经纬度，并隐藏起始经纬度。创建接口分别通过 `movementMode` 和 `revealStartCoordinates` 选择规则。
 
 | 站点移动方式 | `movementMode` | Agent 的观测请求 |
 |---|---|---|
@@ -74,7 +74,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 「允许白天进行观测」对应 `allowDaylightObservation`，新局默认关闭。服务在计算本次 Agent 星表前，按目标时刻和目标站点逐一检查本恒星系的母恒星。任一恒星在地平线上方仍有可见亮面就拒绝观测，包括偏食、环食及日出日落的亮边。地平线和多个前景天体可共同遮挡亮面。打开开关后可在白天获取正常星表。历史对局沿用创建时允许白天观测的规则，已保存星表仍可重读。
 
-每步 Agent 观测选一个波段 `band`（G、BP、RP、V，默认 G）。开局时可设置 `fluxNoisePercent`（0–100%，默认 1%），它指定该波段 2 等源在 60 秒参考曝光下的相对通量标准差。每步可指定曝光秒数，模型对整段曝光积分，并对源的光子计数和一次读出分别建模。四个波段各以本波段 2 等源归一。60 秒默认设置给出 6.00 等的 5σ 深度，设为 0.5% 或 2% 时分别为 6.77 等和 5.20 等。`photometricNoise` 只控制是否独立抽取高斯噪声，关闭时仍执行灵敏度阈值。模型方程、实测星等筛选与临界源的统计偏差见 [Agent 手册](AGENT.md#坐标与测光约定)。噪声方差的构成参考 [ESO 的 CCD 信噪比说明](https://www.eso.org/observing/etc/doc/helpfors.html)。
+每步 Agent 观测选一个波段 `band`（G、BP、RP、V，默认 G）。开局时可设置 `fluxNoisePercent`（0–100%，默认 1%），它指定该波段 2 等源在 60 秒参考曝光下的相对通量标准差。每步可指定曝光秒数，模型对整段曝光积分，并对源的光子计数和一次读出分别建模。四个波段各以本波段 2 等源归一。60 秒默认设置给出 6.00 等的 5σ 深度，设为 0.5% 或 2% 时分别为 6.77 等和 5.20 等。`photometricNoise` 新局默认开启，只控制是否独立抽取高斯噪声，关闭时仍执行灵敏度阈值。模型方程、实测星等筛选与临界源的统计偏差见 [Agent 手册](AGENT.md#坐标与测光约定)。噪声方差的构成参考 [ESO 的 CCD 信噪比说明](https://www.eso.org/observing/etc/doc/helpfors.html)。
 
 Agent 通过 `exposureSeconds` 或客户端 `--exposure-seconds` 指定 0.001–3600 秒，默认 60 秒。快门从 `t` 开始，站点固定，天区按恒星时跟踪。数值积分处理地平线、食、反射和视场变化，再对平均线性通量抽样。复盘使用当步保存的读数，已检出目标的真值帧保存对应的积分光度。运行的曝光成本 `totalExposureSeconds` 由 MySQL 对该 Agent 已提交的观测步骤按毫秒精度求和。旧档中未计时的观测单列为 `unmeteredObservations`。比较时同时保留结论准确度和累计秒数，不为两者预设兑换系数。
 
@@ -142,7 +142,7 @@ mvn package
 java -jar target/observatory-1.1.3.jar
 ```
 
-第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 为交给用户的外部网页根地址。使用反向代理或 FRP 时，从开局页面所在的访问入口转发同一路径前缀下的 `api/agent/`，让 Agent 能用复制的 URL 获取手册、下载客户端并参加对局。
+第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。管理端口和绑定地址由 `ASTRO_PORT`、`ASTRO_BIND` 配置。远程 Agent 连接服务器可达的网卡地址和 `ASTRO_AGENT_PORT`。可用 `ASTRO_AGENT_BIND` 指定监听网卡。公开网页使用 `ASTRO_WEB_PORT` 和 `ASTRO_WEB_BIND`，`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。直连 Agent 专用端口时，复盘地址切换到同主机的网页端口。使用反向代理或 FRP 时，从开局页面所在的访问入口转发同一路径前缀下的 `api/agent/`，让 Agent 能用复制的 URL 获取手册、下载客户端并参加对局。
 
 星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
@@ -161,7 +161,7 @@ Gaia DR4 首批增补使用近邻星动力学表自带的 DR3 编号与文献光
 
 管理员口令保存在 `~/.config/astro-observatory/admin-password`，可用 `ASTRO_ADMIN_PASSWORD_FILE` 指定口令文件。升级时，服务会将旧的默认文件 `player-password` 改名并沿用原口令；已有的 `admin-password` 优先。浏览器会话空闲 8 小时后失效。管理入口与公开网页独立监听。
 
-新局可勾选「观测时间不可倒退」，默认关闭。管理员开局 `POST /api/worlds` 和已登录观众开局 `POST /api/watch/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。既有对局默认关闭此规则。
+新局默认勾选「观测时间不可倒退」。管理员开局 `POST /api/worlds` 和已登录观众开局 `POST /api/watch/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。已有对局沿用保存的设置。
 
 历史对局沿用创建时保存的站点规则，原来的固定站点对应 `fixed`，允许改动站点对应 `coordinates`。历史对局继续告知起始经纬度。
 

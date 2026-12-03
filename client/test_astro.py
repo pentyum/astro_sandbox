@@ -34,6 +34,7 @@ class ClientTest(unittest.TestCase):
                 self.wfile.write(payload)
 
             def do_POST(self):
+                test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
                 action = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path == "/api/agent/runs" and self.headers["Authorization"] == "Bearer demo-invite":
                     self.answer(200, {"runKey": "demo-run", "replayUrl": "/replay", **action})
@@ -55,6 +56,7 @@ class ClientTest(unittest.TestCase):
                 self.answer(200, test.replies[key])
 
             def do_GET(self):
+                test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
                 if self.headers["Authorization"] == "Bearer demo-run" and self.path in ("/api/agent/run", "/api/agent/catalog"):
                     self.answer(200, {"runKey": "demo-run", "steps": len(test.replies)})
                 else:

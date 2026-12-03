@@ -12,6 +12,7 @@ test('the invitation resolves the handbook on the entry used by the browser', ()
     ['http://[::1]:25123/watch', 'http://[::1]:25123/api/agent/AGENT.md'],
     ['https://sky.example/index.html', 'https://sky.example/api/agent/AGENT.md'],
     ['https://sky.example:9443/astro/watch/?resume=1#sky', 'https://sky.example:9443/astro/api/agent/AGENT.md'],
+    ['https://sky.example:9443/astro/observe?from=watch', 'https://sky.example:9443/astro/api/agent/AGENT.md'],
     ['https://sky.example/astro/', 'https://sky.example/astro/api/agent/AGENT.md'],
   ]) {
     const context = vm.createContext({location: new URL(page)});

@@ -87,14 +87,16 @@ class WorldStore {
         }
     }
     record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly,
-                     boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch){
+                     boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch,
+                     boolean revealLandingScope,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                     Population.LandingScope landingScope){
         @com.fasterxml.jackson.annotation.JsonProperty
         public double limitingMag(){return CatalogDetector.limitingMagnitude(fluxNoisePercent);}
     }
     record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,
-                       boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch) {
+                       boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch,boolean revealLandingScope,Population.LandingScope landingScope) {
         StationRule(Movement mode,double lat,double lon,boolean forward,boolean reveal,boolean daylight,boolean noise,double sigma){
-            this(mode,lat,lon,forward,reveal,daylight,noise,sigma,true);
+            this(mode,lat,lon,forward,reveal,daylight,noise,sigma,true,false,null);
         }
         StationRule(Movement mode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,boolean allowDaylightObservation){
             this(mode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,false,ObservationRules.FLUX_SIGMA.defaultValue());
@@ -105,7 +107,14 @@ class WorldStore {
         boolean allowStationMove(){return movementMode!=Movement.fixed;}
         AgentRule forAgent(){
             return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,
-                    timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent,allowWebSearch);
+                    timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent,allowWebSearch,
+                    revealLandingScope && landingScope!=null,revealLandingScope?landingScope:null);
+        }
+        StationRule forRevisedWorld(World revised){
+            if(landingScope==null||landingScope.includes(revised.solar(),revised.station().kind(),revised.station().real()))return this;
+            // A manually revised landing outside the original filters was selected without those constraints.
+            return new StationRule(movementMode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,
+                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,new Population.LandingScope(null,null,false));
         }
         Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,double radiusKm){
             if(move!=null){
@@ -200,6 +209,7 @@ class WorldStore {
             if(!rules.has("movementMode"))rules.put("movementMode",rules.path("allowStationMove").asBoolean(true)?"coordinates":"fixed");
             if(!rules.has("revealStartCoordinates"))rules.put("revealStartCoordinates",true);
             if(!rules.has("allowDaylightObservation"))rules.put("allowDaylightObservation",true); // Games created before the daylight rule.
+            if(!rules.has("revealLandingScope"))rules.put("revealLandingScope",false); // Earlier games did not save their filters.
             if(!rules.has("allowWebSearch"))rules.put("allowWebSearch",true);
             if(!rules.has("photometricNoise"))rules.put("photometricNoise",false);
             if(!rules.has("fluxNoisePercent"))rules.put("fluxNoisePercent",ObservationRules.FLUX_SIGMA.defaultValue());

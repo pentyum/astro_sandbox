@@ -186,7 +186,9 @@ class RunJournalTest {
     }
 
     @Test void daylightRuleAppliesAtRequestedTimeAndSiteBeforeSavingAnyChanges(){
-        var options=new WorldFactory.Options("solar","planet",true,null,null,null,null,true,true);
+        var options=json.readValue("""
+                {"area":"solar","target":"planet","realOnly":true,"timeForwardOnly":true,"revealStartCoordinates":true}
+                """,WorldFactory.Options.class);
         var solar=population.draw(options);
         var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
         var rule=ObservationRules.startingAt(options,0,0);
@@ -212,11 +214,12 @@ class RunJournalTest {
         var other=journal.register("Bearer "+allowed.agentKey(),REG_IP,new RunJournal.Registration("日间","test","test"));
         assertNotNull(journal.submit("Bearer "+other.get("runKey"),STEP_IP,null,observation("白天",0d,null)).observation());
 
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation','$.stationRule.allowWebSearch') WHERE owner_hash=?",
+        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation','$.stationRule.allowWebSearch','$.stationRule.revealLandingScope','$.stationRule.landingScope') WHERE owner_hash=?",
                 worlds.inviteOwner(keys.agentKey()));
         var old=(WorldStore.AgentRule)journal.status(token).get("stationRule");
         assertTrue(old.allowDaylightObservation());
         assertTrue(old.allowWebSearch());
+        assertFalse(old.revealLandingScope());assertNull(old.landingScope());
     }
 
     @Test void aStationOnAMoonCanObserveDuringLocalMiddayTotality(){

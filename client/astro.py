@@ -57,6 +57,7 @@ def call(api, path, token, body=None, key=None):
     data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8") if body is not None else None
     req = request.Request(api + "/" + path, data=data)
     req.add_unredirected_header("Authorization", "Bearer " + token)
+    req.add_unredirected_header("X-Astro-Guide-URL", api + "/AGENT.md")
     if data is not None:
         req.add_header("Content-Type", "application/json")
     if key:

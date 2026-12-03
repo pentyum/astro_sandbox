@@ -46,6 +46,7 @@ class GameLifecycleTest {
         assertEquals(WorldStore.Movement.surface,rule.movementMode());
         assertNull(rule.lat());assertNull(rule.lon());
         assertFalse(rule.allowWebSearch());
+        assertEquals(new Population.LandingScope("solar","moon",false),rule.landingScope());
         assertEquals(rule,store.invite(id).get("stationRule"));
         var agent=journal.register("Bearer "+opened.get("agentKey"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
         assertEquals(rule,agent.get("stationRule"));
@@ -53,6 +54,30 @@ class GameLifecycleTest {
         journal.closeGame(id,(String)opened.get("gamePassword"),"127.0.0.1");
         var end=journal.agentTimeline((String)agent.get("runId"),0).steps().getFirst();
         assertEquals("game_end",end.type());assertNull(end.lat());assertNull(end.lon());
+    }
+    @Test void onlyTheConfiguredScopeSurvivesOpeningAndJoiningANamedLanding(){
+        var selected=population.search("solar","moon",true,"ganymede").items().getFirst().id();
+        var input=json.createObjectNode();
+        input.set("landing",json.valueToTree(selected));
+        var identity=new RunJournal.Registration("观测者","test","test");
+        for(boolean disclose:new boolean[]{true,false}){
+            if(!disclose)input.put("revealLandingScope",false).put("revealStartCoordinates",true)
+                    .put("timeForwardOnly",false).put("photometricNoise",false);
+            var opts=json.treeToValue(input,WorldFactory.Options.class);
+            var room=store.open(population.draw(opts),store.newRule(opts));
+            var registered=journal.register("Bearer "+room.keys().agentKey(),"127.0.0.1",identity);
+            var rule=(WorldStore.AgentRule)registered.get("stationRule");
+            assertEquals(rule,journal.status("Bearer "+registered.get("runKey")).get("stationRule"));
+            assertEquals(disclose,rule.revealLandingScope());
+            var fields=json.valueToTree(rule);
+            if(disclose){
+                assertEquals(json.readTree("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false}"),fields.get("landingScope"));
+            }else assertFalse(fields.has("landingScope"));
+            assertFalse(fields.toString().contains("ganymede"));
+            if(disclose){assertNull(rule.lat());assertNull(rule.lon());}
+            else{assertNotNull(rule.lat());assertNotNull(rule.lon());}
+            assertEquals(disclose,rule.timeForwardOnly());assertEquals(disclose,rule.photometricNoise());
+        }
     }
     @Test void endingOneGameSealsItsInvitesAndActiveRunsOnly(){
         var options=new WorldFactory.Options("solar","moon",true,null,null,null,null,false,true);

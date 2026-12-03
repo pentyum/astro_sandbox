@@ -94,15 +94,20 @@ final class Population {
         }
     }
     record LandingPage(int total,int matches,int minimumCharacters,List<Landing> items){}
-    record Range(String area,String target,boolean realOnly,String host){
-        boolean includes(Landing l){
-            return (!realOnly||l.real) && (target.equals("any")||target.equals(l.kind))
-                    && (area.equals("any")||l.solar==area.equals("solar")) && (host==null||host.equals(l.id.hostKey));
+    record LandingScope(String area,String target,boolean realOnly){
+        LandingScope {
+            area=WorldFactory.valid(area,"any","any","solar","extra");
+            target=WorldFactory.valid(target,"any","any","moon","planet");
         }
-    }
-    private Range range(String area,String target,boolean real,String host){
-        return new Range(WorldFactory.valid(area,"any","any","solar","extra"),
-                WorldFactory.valid(target,"any","any","moon","planet"),real,host==null||host.isBlank()?null:factory.canonical(host));
+        static LandingScope from(WorldFactory.Options options){
+            return options==null?new LandingScope(null,null,false):
+                    new LandingScope(options.area(),options.target(),Boolean.TRUE.equals(options.realOnly()));
+        }
+        boolean includes(boolean solar,String kind,boolean real){
+            return (!realOnly||real) && (target.equals("any")||target.equals(kind))
+                    && (area.equals("any")||solar==area.equals("solar"));
+        }
+        boolean includes(Landing landing){return includes(landing.solar,landing.kind,landing.real);}
     }
     private long indexedVersion=-1;
     private List<Landing> landings=List.of();
@@ -126,7 +131,7 @@ final class Population {
         return landings;
     }
     LandingPage search(String area,String target,boolean real,String query){
-        var range=range(area,target,real,null);
+        var range=new LandingScope(area,target,real);
         String q=query.strip().toLowerCase(Locale.ROOT);
         if(q.length()>200)throw WorldFactory.bad("搜索词过长");
         var allowed=catalogue(Objects.requireNonNull(active(false))).stream().filter(range::includes).toList();
@@ -137,9 +142,10 @@ final class Population {
     }
     World draw(WorldFactory.Options o){
         if(o==null)o=new WorldFactory.Options(null,null,false,null,null,null,null,null,null);
-        var range=range(o.area(),o.target(),Boolean.TRUE.equals(o.realOnly()),o.host());
+        var range=LandingScope.from(o);
+        String host=o.host()==null||o.host().isBlank()?null:factory.canonical(o.host());
         long version=Objects.requireNonNull(active(false));
-        var allowed=catalogue(version).stream().filter(range::includes).toList();
+        var allowed=catalogue(version).stream().filter(range::includes).filter(l->host==null||host.equals(l.id.hostKey)).toList();
         Landing selected;
         var requested=o.landing();
         if(requested!=null){
