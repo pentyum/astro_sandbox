@@ -164,6 +164,12 @@ final class ReplaySpeech {
         }
         return new ReplayVideo.Voice(provider,preset,trusted);
     }
+    String cacheIdentity(ReplayVideo.Voice voice,double durationFactor){
+        String asset=MELO.equals(voice.provider())?LOCAL:
+                (TtsProvider.VOLCENGINE.equals(voice.provider())?cloud:backends.provider(voice.provider())).cacheIdentity(
+                        new TtsProvider.Request(voice.endpoint(),voice.preset(),"",durationFactor,"narrator"));
+        return json.writeValueAsString(List.of(voice.provider(),voice.preset(),voice.endpoint(),asset));
+    }
     void workerEnvironment(Map<String,String> env){
         env.put("EVERNIGHT_TTS_DIRECTORY",directory.toString());
         env.remove("VOLCENGINE_TTS_API_KEY");

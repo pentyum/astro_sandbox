@@ -73,3 +73,13 @@ test('a manual role change while reading the job wins over entry detection', asy
   assert.equal(page.videoDraft.provider,'qwen3-tts');
   assert.deepEqual(requests,['video','cosyvoice','auto']);
 });
+
+test('video progress counts actual work and reserves 100% for the published movie',()=>{
+  const {page}=archive(()=>({}));
+  assert.equal(page.progressPercent({status:'queued'}),0);
+  assert.equal(page.progressPercent({status:'rendering'}),null);
+  for(const [stage,completed,expected] of [['audio',2,18],['video',2,63],['mux',0,90]]){
+    assert.equal(page.progressPercent({status:'rendering',progress:{stage,completed,total:5}}),expected);
+  }
+  assert.equal(page.progressPercent({status:'ready'}),100);
+});

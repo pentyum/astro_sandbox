@@ -47,6 +47,7 @@ final class TargetIndex {
         Target t=new Target("body:"+b.key(),label,designation,b.real()?kind:b.origin().equals("generated")?"模拟"+kind:"自定义"+kind);
         return entry(t,-40,alias,b.key(),b.name(),host==null?"":host.terms,b.key().equals("moon")&&w.solar()?"月亮|Moon|Luna":"");
     }
+    Target star(String key){return byKey.get(key).target;}
     Target get(World w,String ref){
         if(ref.startsWith("star:")){
             Entry e=byKey.get(ref.substring(5));

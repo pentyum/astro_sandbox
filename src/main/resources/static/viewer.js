@@ -102,7 +102,8 @@ export class Viewer {
  observationReadings(row){
   if(!row)return [];
   const bands=[['G',row.mag_g],['BP',row.mag_bp],['RP',row.mag_rp],['Johnson V',row.mag_v]].filter(([,v])=>Number.isFinite(v));
-  const rows=[['方位角',degrees(row.az_deg)],['地平高度角',degrees(row.alt_deg)],
+  const coords=Number.isFinite(row.l_deg)&&Number.isFinite(row.b_deg)?this.galacticReadings(row.l_deg,row.b_deg):[['方位角',degrees(row.az_deg)],['地平高度角',degrees(row.alt_deg)]];
+  const rows=[...coords,
    ['视星等',bands.map(([band,v])=>band+' '+v.toFixed(3)).join(' · ')||'缺测'],
    ['视向速度',velocityText(row.radial_velocity_kms)],['光谱型',row.spectral_type||'缺测']];
   if(Number.isFinite(row.angular_diameter_arcsec))rows.push(['角直径',Number(row.angular_diameter_arcsec.toPrecision(4))+'″']);

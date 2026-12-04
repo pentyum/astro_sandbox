@@ -77,8 +77,10 @@ final class RunJournal {
     private final JdbcTemplate db;private final JsonMapper json;private final TransactionTemplate tx;
     private final WorldStore store;private final Sky sky;private final TargetIndex names;
     private final org.springframework.context.ApplicationEventPublisher publisher;
+    private final ReplayFiles files;
     private final SecureRandom random=new SecureRandom();
-    RunJournal(JdbcTemplate db,JsonMapper json,TransactionTemplate tx,WorldStore store,Sky sky,TargetIndex names,org.springframework.context.ApplicationEventPublisher publisher){
+    RunJournal(JdbcTemplate db,JsonMapper json,TransactionTemplate tx,WorldStore store,Sky sky,TargetIndex names,ReplayFiles files,org.springframework.context.ApplicationEventPublisher publisher){
+        this.files=files;
         this.publisher=publisher;
         this.db=db;this.json=json;this.tx=tx;this.store=store;this.sky=sky;this.names=names;
         db.execute("""
@@ -320,7 +322,13 @@ final class RunJournal {
         });
     }
     private static double pick(Double v,double fallback){return v==null?fallback:v;}
-    private static final Pattern MENTION=Pattern.compile("(?:(?:第\\s*)?(\\d+)\\s*步(?:的|中)?[\\s:：/·-]*)?(?:[#＃]\\s*(\\d+)|(?:编号|序号)\\s*[#＃]?\\s*(\\d+)|(?:第\\s*)?(\\d+)\\s*号(?:天体|目标|星)?)");
+    // Shared with the replay renderer, which locates the spoken number in the original text.
+    private static final Pattern MENTION=loadMentionPattern();
+    private static Pattern loadMentionPattern(){
+        try(var in=RunJournal.class.getResourceAsStream("/citation-pattern.txt")){
+            return Pattern.compile(new String(Objects.requireNonNull(in).readAllBytes(),StandardCharsets.UTF_8).strip());
+        }catch(IOException ex){throw new UncheckedIOException(ex);}
+    }
     private List<Reference> resolve(String run,Event last,List<Citation> supplied,String words){
         LinkedHashSet<Citation> keys=new LinkedHashSet<>();
         if(supplied!=null)for(Citation c:supplied){if(c==null)throw WorldFactory.bad("无效的目标引用");keys.add(c);}
@@ -357,9 +365,14 @@ final class RunJournal {
         var args=new ArrayList<Object>(List.of(q,q,q,q,q));
         if(userId!=null){condition+=" AND ra.user_id=?";args.add(userId);}
         args.add(page*30);
-        var items=db.queryForList("SELECT r.id,ac.username,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,m.elapsedObservationSeconds,finished,archived,r.created_at AS createdAt,r.updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run r JOIN observatory_run_account ra ON ra.run_id=r.id JOIN observatory_account ac ON ac.id=ra.user_id LEFT JOIN observatory_run_identity h ON h.run_id=r.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id WHERE "+condition+
+        var items=db.queryForList("SELECT r.id,ac.username,COALESCE(v.bytes,0) AS movieBytes,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,m.elapsedObservationSeconds,finished,archived,r.created_at AS createdAt,r.updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run r JOIN observatory_run_account ra ON ra.run_id=r.id JOIN observatory_account ac ON ac.id=ra.user_id LEFT JOIN observatory_run_identity h ON h.run_id=r.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id LEFT JOIN observatory_video v ON v.run_id=r.id WHERE "+condition+
                 " ORDER BY r.updated_at DESC,r.id LIMIT 31 OFFSET ?",args.toArray());
-        return Map.of("items",items.subList(0,Math.min(30,items.size())),"more",items.size()>30,"page",page);
+        var visible=items.subList(0,Math.min(30,items.size()));
+        for(var item:visible){
+            long bytes=((Number)item.remove("movieBytes")).longValue();
+            item.put("hasVideo",files.publishedBytes((String)item.get("id"),bytes)>0);
+        }
+        return Map.of("items",visible,"more",items.size()>30,"page",page);
     }
     Reply savedReply(String id,int step){
         var result=db.queryForList("SELECT response FROM observatory_step WHERE run_id=? AND step_no=?",byte[].class,id,step);
@@ -410,6 +423,9 @@ final class RunJournal {
         var events=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? ORDER BY step_no",String.class,id).stream().map(v->json.readValue(v,Event.class)).toList();
         var details=new LinkedHashMap<String,Object>(Map.of("id",id,"agentName",row.get("agent_name"),"harness",row.get("harness"),"model",row.get("model"),"worldTitle",world.title(),"stationName",world.station().name(),"finished",row.get("finished"),"archived",row.get("archived")));
         details.put("gameVersion",game.gameVersion());
+        details.put("stationRule",game.rule());
+        var family=moe.pentyum.evernight.agent.interaction.AgentModels.identify((String)row.get("model"));
+        if(family!=null)details.put("modelFamily",family.key());
         details.put("registrationIp",row.get("registration_ip"));
         cost(id).putInto(details);
         return new GodView.Snapshot<>(Collections.unmodifiableMap(details),events);

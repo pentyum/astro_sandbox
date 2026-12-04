@@ -4,7 +4,7 @@ document.addEventListener('alpine:init',()=>{
   cleanup(Alpine.addScopeToNode(element,evaluate(expression)));
  }).before('bind');
  Alpine.data('skyPage',()=>{
-  let viewer,shown=null,pending=false,closed=false;
+  let managementRequest,viewer,shown=null,pending=false,closed=false;
   const title=document.title, saved='astro-watch-switch';
   const watchPath=()=>location.pathname.replace(/\/$/,'').endsWith('/watch');
   const linkedObserver=()=>new URLSearchParams(location.search).get('from')==='watch';
@@ -13,9 +13,10 @@ document.addEventListener('alpine:init',()=>{
    try{return JSON.parse(sessionStorage.getItem(saved)||'null');}catch{return null;}
   }
   return {
-   watch:spectatorSky(),observer:observerSky(),god:watchPath(),canWatch:false,admin:false,switching:true,error:'',
+   watch:spectatorSky(),observer:observerSky(),tools:null,toolsError:'',god:watchPath(),canWatch:false,admin:false,switching:true,error:'',
    get sky(){return this.god?this.watch:this.observer;},
    get heading(){
+    if(this.god && this.watch.mode==='galaxy')return '银道巡览';
     if(this.god)return this.watch.run?'实时观测':this.watch.station?this.watch.station+'星空':'正在载入星空';
     return this.observer.stationLabel==='地球'?'地球星空':'地面天球';
    },
@@ -32,7 +33,35 @@ document.addEventListener('alpine:init',()=>{
       focus:key=>{if(this.god){this.watch.focus=key;this.watch.draw();}}
      });
      this.switching=false;await this.applyRoute();
+     const url=new URL(location.href), old=url.searchParams.get('manage');
+     const archive=url.searchParams.get('archive');
+     if(archive||old){
+      const source=archive?{type:'archive',id:archive}:{type:old,id:url.searchParams.get('id')};
+      for(const key of ['archive','manage','id','lat','lon','t'])url.searchParams.delete(key);
+      history.replaceState(null,'',url);
+      if(this.admin && this.god)await this.openTools(source);
+     }
     }catch(e){this.error=e.message;this.switching=false;}
+   },
+   async openTools(source){
+    if(!this.admin||!this.god||this.switching||this.$refs.management.open)return;
+    source=source||(this.watch.gameId?{type:'game',id:this.watch.gameId}:{type:'earth'});
+    const request=new AbortController();
+    managementRequest=request;
+    this.toolsError='';this.$refs.management.showModal();
+    try{
+     const {managementTools}=await import('/management-tools.js');
+     if(request.signal.aborted)return;
+     this.tools=managementTools(request.signal,async game=>{
+      this.closeTools(true);
+      await this.watch.selectOpenedGame(game);
+     });
+     await this.tools.load(source);
+    }catch(e){if(!request.signal.aborted)this.toolsError=e.message;}
+   },
+   closeTools(saved=false){
+    if(this.tools?.submitting&&!saved)return;
+    managementRequest?.abort();this.$refs.management.close();this.tools=null;
    },
    togglePerspective(){
     if(this.switching||!this.canWatch)return;
@@ -53,6 +82,7 @@ document.addEventListener('alpine:init',()=>{
       pending=false;
       let god=watchPath();
       if(shown===god)continue;
+      if(this.$refs.management.open)this.closeTools(true);
       const response=await fetch('/api/account/session',{cache:'no-store'});
       if(!response.ok)throw Error('无法确认当前视角权限');
       const identity=await response.json();
@@ -83,7 +113,7 @@ document.addEventListener('alpine:init',()=>{
     }catch(e){this.error=e.message;}
     finally{this.switching=false;}
    },
-   destroy(){closed=true;this.watch.pause();this.observer.pause();viewer?.resize.disconnect();}
+   destroy(){closed=true;managementRequest?.abort();this.watch.pause();this.observer.pause();viewer?.resize.disconnect();}
   };
  });
 });

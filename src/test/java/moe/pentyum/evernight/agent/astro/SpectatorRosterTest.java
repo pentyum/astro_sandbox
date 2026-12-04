@@ -21,6 +21,16 @@ class SpectatorRosterTest {
     @Autowired SpectatorApi spectator;
     @Autowired tools.jackson.databind.json.JsonMapper json;
 
+    @Autowired GalaxyApi galaxy;
+    @Test void galacticSurveyMeasuresSourcesFromTheChosenPosition(){
+        var result=(java.util.Map<?,?>)galaxy.survey(1,0,0,0);
+        var sources=(java.util.List<?>)result.get("sources");
+        var sun=sources.stream().map(GalaxyApi.GalacticRow.class::cast).filter(row->row.id().equals("SUN")).findFirst().orElseThrow();
+        assertEquals("太阳",sun.display_name());
+        assertEquals(180,sun.l_deg(),0.001);
+        assertEquals(1,galaxy.target("SUN",1,0,0,0).distance_pc(),0.001);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->galaxy.survey(8,8,0,0));
+    }
     @Test void guestPreviewUsesAgentMeasurementsAndSnapshotLocalNumbers(){
         var initial=spectator.preview(0d,null,null,CatalogDetector.Band.G);
         assertEquals(SpectatorApi.HANGZHOU_LAT,initial.lat());

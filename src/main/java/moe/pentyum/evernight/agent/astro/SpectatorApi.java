@@ -66,6 +66,17 @@ class SpectatorApi {
         int step=steps.get(0);
         return new LiveObservation(step,step>after&&step>0?journal.savedReply(run,step).observation():null);
     }
+    @PostMapping("/api/admin/games/{id}/world")
+    WorldStore.Keys manageGame(@PathVariable UUID id){return worlds.store.manageGame(id);}
+    @PostMapping("/api/admin/earth/world")
+    WorldStore.Keys manageEarth(jakarta.servlet.http.HttpSession session){
+        var keys=(WorldStore.Keys)session.getAttribute("earthManagement");
+        if(keys==null){
+            keys=worlds.store.save(earth.world(),earth.rule());
+            session.setAttribute("earthManagement",keys);
+        }
+        return keys;
+    }
     @GetMapping("/api/watch/earth")
     Object earth(@RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
         return browse(null,"earth",t,lat,lon);

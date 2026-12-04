@@ -6,8 +6,8 @@
 <script defer src="/speech-admin.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="voiceLibrary">
 <header class="mast speech-mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div>
-<nav class="archive-buttons" aria-label="管理导航"><a class="view-link" href="/">管理台</a><a class="view-link" href="/archives">观测存档</a></nav></header>
-<main class="speech-admin"><div class="page-title"><h1>音色管理</h1><a class="view-link" href="/archives#speech-settings">管理配音服务</a></div>
+<nav class="title-actions" aria-label="主导航"><a href="/watch">上帝视角</a><a href="/archives">观测存档</a></nav></header>
+<main class="speech-admin"><div class="page-title"><h1>音色管理</h1><div class="title-actions"><a href="/archives#speech-settings">管理配音服务</a></div></div>
 <div class="voice-columns">
 <section class="sidecard"><h2>导入音色</h2>
 <form @submit.prevent="upload($event.target)" x-ref="uploadForm"><fieldset :disabled="busy">
@@ -37,4 +37,9 @@
 <ul class="voice-list"><template x-for="v in filtered()" :key="v.id"><li><div class="voice-heading"><div><b x-text="v.name"></b><span class="note" x-text="v.id"></span></div>
 <button :disabled="busy" x-text="v.hidden?'启用':'隐藏'" @click="toggleCloud(v)"></button></div></li></template></ul>
 <p class="note" x-show="cloud && !filtered().length">没有匹配的音色。</p></details>
+<section class="sidecard" aria-labelledby="speech-cache-heading"><h2 id="speech-cache-heading">配音缓存</h2>
+<p class="note" x-show="cacheUsage" x-text="cacheUsage?cacheUsage.entries+' 段录音 · 音频 '+sizeLabel(cacheUsage.audioBytes)+' · 磁盘占用 '+sizeLabel(cacheUsage.diskBytes):''"></p>
+<div class="archive-buttons"><button type="button" :disabled="cacheBusy" @click="refreshCache()">刷新占用</button>
+<button type="button" :disabled="cacheBusy || !cacheUsage?.entries" @click="clearCache()">清空配音缓存</button></div>
+<p role="alert" class="dialog-error" x-text="cacheError"></p></section>
 </main></body></html>

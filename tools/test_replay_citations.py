@@ -1,0 +1,60 @@
+import unittest
+from render_replay import movement_narration, page_intervals, storyboard
+
+
+def observation(step, lat, lon, stars, **kw):
+    return dict(step=step, type="observation", t=300 * step, lat=lat, lon=lon, az=0, alt=50,
+                radius=25, stars=stars, **kw)
+
+
+class ReplayCitationsTest(unittest.TestCase):
+    def test_spoken_order_pages_and_sky_identity(self):
+        a = dict(ref="A", name="甲", az=0, alt=51, number=7)
+        b = dict(ref="B", name="乙", az=179, alt=50, number=8)
+        c = dict(ref="C", name="丙", az=1, alt=52, number=9)
+        refs = [dict(step=1, **star) for star in (b, c, a)]
+        prefix = "我们先测量这颗星的亮度，再决定下一步。" * 15
+        steps = [observation(1, 0, 10, [a, b, c]),
+                 observation(2, -10, -30, [dict(a, number=8, az=2)],
+                             thought=prefix + "先看编号7，然后看第1步的＃8和7号天体。",
+                             reason="复核序号7。", references=refs)]
+        pages, _ = storyboard(dict(steps=steps, stationRule=dict(lat=0, lon=10)))
+        pages = [p for p in pages if p.step == 2]
+        self.assertEqual((pages[0].heading, pages[0].speaker, pages[0].speech),
+                         ("观测站移动", "narrator", "观测者将观测站移动到了南纬10度，西经30度。"))
+        self.assertTrue(all(p.heading != "引用回看" for p in pages))
+        self.assertTrue(all(p.speaker == "observer" for p in pages[1:]))
+        cues = [cue for page in pages for cue in page.cues]
+        self.assertEqual([(c.focus.number, c.sky.step, c.focus.az) for c in cues],
+                         [("7", 2, 2), ("8", 1, 179), ("7", 2, 2), ("7", 2, 2)])
+        for page in pages:
+            for cue in page.cues:
+                self.assertTrue(page.speech[cue.offset:].startswith(cue.focus.number))
+        p = next(p for p in pages if len(p.cues) == 3)
+        intervals = list(page_intervals(p, [1, 2, 3], 150, 30))
+        self.assertEqual([(a, b) for a, b, _ in intervals], [(0, 36), (36, 66), (66, 96), (96, 150)])
+        self.assertTrue(all(view.camera.span == p.camera.span for _, _, view in intervals))
+        self.assertEqual(intervals[1][2].camera, p.camera)
+        self.assertEqual(intervals[2][2].camera.az, 179)
+
+    def test_number_scope_is_the_preceding_exposure_even_on_a_new_observation(self):
+        first = dict(ref="A", name="甲", number=3, az=2, alt=40)
+        second = dict(ref="B", name="乙", number=3, az=8, alt=45)
+        refs = [dict(step=i, **s) for i, s in enumerate((first, second), 1)]
+        steps = [observation(1, 20, 25, [first]), observation(2, 20, 25, [second]),
+                 observation(3, 20, 25, [], text="先看第1步#3，再复核编号3。", references=refs)]
+        pages, _ = storyboard(dict(steps=steps))
+        cues = [c for p in pages for c in p.cues]
+        self.assertEqual([(c.focus.name, c.sky.step) for c in cues], [("甲", 1), ("乙", 2)])
+        self.assertFalse(any(p.heading == "观测站移动" for p in pages))
+
+    def test_surface_distance_precedes_coordinate_inference_and_only_observations_announce(self):
+        steps = [observation(1, 0, 30, [], move=dict(bearingDeg=90, distanceKm=12.5)),
+                 dict(type="note", step=2, text="继续测量。", lat=0, lon=30),
+                 observation(3, 0, 30, [], move=dict(bearingDeg=90, distanceKm=0))]
+        pages, _ = storyboard(dict(steps=steps, stationRule=dict(lat=0, lon=29)))
+        self.assertEqual([p.speech for p in pages if p.heading == "观测站移动"],
+                         ["观测者将观测站向正东方向移动了12.5千米。"])
+        self.assertEqual(movement_narration(None, dict(move=dict(bearingDeg=-12.5, distanceKm=1))),
+                         "观测者将观测站向北偏西12.5度方向移动了1千米。")
+        self.assertIsNone(movement_narration((12, -0.1), dict(lat=12, lon=359.9)))

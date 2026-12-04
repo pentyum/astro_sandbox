@@ -26,11 +26,22 @@ class WebRolesTest {
             assertEquals(204,status(url,"GET",new Accounts.User(1,"admin",true),null));
         }
         assertEquals(403,status("/api/archives/"+RUN+"/video","POST",other,null));
-        for(String url:new String[]{"/api/admin/users","/admin/voices","/api/admin/tts/voices","/api/admin/tts/voices/file","/api/population/regenerate"}){
+        assertEquals(401,status("/api/admin/tts/cache","GET",null,null));
+        assertEquals(403,status("/api/admin/tts/cache","DELETE",owner,null));
+        for(String url:new String[]{"/api/admin/users","/admin/voices","/api/admin/tts/cache","/api/admin/tts/voices","/api/admin/tts/voices/file","/api/population/regenerate"}){
             assertEquals(403,status(url,"GET",owner,null));
         }
-        assertEquals(401,status("/api/watch/games","GET",null,null));
-        assertEquals(204,status("/api/watch/games","GET",owner,null));
+        for(String path:new String[]{"/api/admin/earth/world","/api/admin/games/"+RUN+"/world","/api/admin/games/revise"}){
+            assertEquals(403,status(path,"POST",owner,null));
+            assertEquals(401,status(path,"POST",null,null));
+            assertEquals(204,status(path,"POST",new Accounts.User(1,"admin",true),null));
+        }
+        for(String path:new String[]{"/api/watch/games","/api/watch/galactic","/api/watch/galactic/target"}){
+            assertEquals(401,status(path,"GET",null,null));
+            assertEquals(204,status(path,"GET",owner,null));
+            assertEquals(403,status(path,"GET",owner,"agent"));
+        }
+        assertEquals(403,status("/management-tools.js","GET",owner,null));
         assertEquals(204,status("/api/account/tts","GET",owner,null));
         assertEquals(403,status("/api/account/keys","GET",owner,"agent"));
     }

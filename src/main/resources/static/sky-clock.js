@@ -24,6 +24,11 @@ function formatDuration(seconds){
  return parts.filter(([amount])=>amount>0).map(([amount,unit])=>amount+' '+unit).join(' ');
 }
 
+function formatObservationTime(seconds){
+ if(!Number.isFinite(seconds))return '—';
+ return (seconds<0?'−':'')+formatDuration(Math.abs(seconds));
+}
+
 // Free browsing applies a time immediately. In an Agent run it is a draft until
 // an observation with a thought and reason is submitted. Live clocks are read-only.
 function skySiteControls(){

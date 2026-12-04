@@ -2,25 +2,34 @@
 
 import argparse
 import array
+from decimal import Decimal
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import threading
+from contextlib import contextmanager
 import wave
 from xml.etree import ElementTree
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+from replay_layout import paginate
+from replay_speech import HZ, audio_segments, spoken_text
+from replay_media import run as media_run
+
+MENTION = re.compile((Path(__file__).resolve().parents[1] / "src/main/resources/citation-pattern.txt").read_text().strip(), re.ASCII)
+LEAD_SAMPLES = round(0.18 * HZ)
 
 SIZE = (1280, 720)
 MAP = (790, 546)
 ORIGIN = (34, 100)
 CENTER = (MAP[0] / 2, MAP[1] / 2)
-HZ = 44100
 BG = "#08131c"
 CARD = "#10202b"
 INK = "#edf4f4"
@@ -67,39 +76,6 @@ def fitted(value, face, width):
         else:
             hi = m - 1
     return text[:lo] + "…"
-
-
-def wrap(text, width, face):
-    """Preserve all content, including manual breaks and long unbroken strings."""
-    lines = []
-    for paragraph in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if not paragraph:
-            lines.append("")
-        while paragraph:
-            lo, hi = 1, min(180, len(paragraph))
-            while lo < hi:
-                m = (lo + hi + 1) // 2
-                if face.getlength(paragraph[:m]) <= width:
-                    lo = m
-                else:
-                    hi = m - 1
-            cut = lo
-            if (
-                cut < len(paragraph)
-                and paragraph[cut].isascii()
-                and paragraph[cut - 1].isalnum()
-            ):
-                last_space = paragraph.rfind(" ", max(0, cut // 2), cut)
-                if last_space >= 0:
-                    cut = last_space + 1
-            if (
-                1 < cut < len(paragraph)
-                and paragraph[cut] in "，。；：、！？）】》”：；,.!?;)]"
-            ):
-                cut -= 1
-            lines.append(paragraph[:cut])
-            paragraph = paragraph[cut:]
-    return lines
 
 
 def numeric(value, default=None):
@@ -236,6 +212,13 @@ class Focus:
     time: object
 
 
+@dataclass(frozen=True, slots=True)
+class Cue:
+    offset: int
+    sky: Sky
+    focus: Focus
+
+
 @dataclass(slots=True)
 class Page:
     step: int
@@ -250,6 +233,41 @@ class Page:
     page_no: int = 1
     pages: int = 1
     speaker: str = "observer"
+    cues: tuple[Cue, ...] = ()
+
+
+def rule_narration(rule):
+    if not rule:
+        return "本局规则未记录。"
+    sentences = []
+    scope = rule.get("landingScope")
+    if scope:
+        area = {"solar": "太阳系内", "extra": "太阳系外", "any": "所有恒星系"}[scope["area"]]
+        kind = {"any": "行星或卫星", "planet": "行星", "moon": "卫星"}[scope["target"]]
+        sources = "仅限真实天体" if scope["realOnly"] else "可以包含随机生成的" + kind
+        sentences.append(f"开局范围为{area}的{kind}，{sources}。")
+        if scope.get("catalogueStarsOnly"):
+            sentences.append("恒星均来自观测星表。")
+    else:
+        sentences.append("开局范围未记录。")
+    flags = (
+        ("revealLandingScope", "向观测者告知开局范围。", "对观测者隐藏开局范围。"),
+        ("revealStartCoordinates", "公开起始经纬度。", "隐藏起始经纬度。"),
+        ("timeForwardOnly", "观测时间可以保持或向前推进。", "观测时间可以前进或后退。"),
+        ("allowWebSearch", "允许联网搜索。", "禁止联网搜索。"),
+        ("allowDaylightObservation", "允许白天观测。", "只有所有母恒星都已落下或亮面被完全遮住时，才允许观测。"),
+        ("photometricNoise", "启用随机测光误差。", "关闭随机测光误差。"),
+    )
+    movement = {"fixed": "观测站固定。", "surface": "可以按方向和地表距离移动。",
+                "coordinates": "可以移动到任意经纬度。"}
+    if rule.get("movementMode") in movement:
+        sentences.append(movement[rule["movementMode"]])
+    for key, on, off in flags:
+        if key in rule:
+            sentences.append(on if rule[key] else off)
+    if rule.get("fluxNoisePercent") is not None:
+        sentences.append(f"二等源曝光六十秒时，参考通量标准差为百分之{rule['fluxNoisePercent']:g}。")
+    return "本局规则。" + "".join(sentences)
 
 
 def opening_pages(job, sky):
@@ -263,13 +281,14 @@ def opening_pages(job, sky):
         introduction = f"本局观测者运行在{harness}中，模型名未记录。"
     else:
         introduction = "本局未记录观测者的运行框架和模型名。"
-    lines = wrap("欢迎收看长夜月原星观测台，" + introduction, 346, font(23))
-    count = math.ceil(len(lines) / 8)
+    sections = [("观测者介绍", "欢迎收看长夜月原星观测台，" + introduction),
+                ("本局规则", rule_narration(job.get("stationRule")))]
     pages = []
-    for number in range(count):
-        block = lines[8 * number : 8 * (number + 1)]
-        pages.append(Page(0, 0, "opening", "观测者介绍", block, "".join(block), sky,
-                          sky_camera(sky), None, number + 1, count, speaker="narrator"))
+    for heading, text in sections:
+        for block in paginate(text, font(23)):
+            pages.append(Page(0, 0, "opening", heading, block.lines, block.text, sky, sky_camera(sky), None, speaker="narrator"))
+    for number, page in enumerate(pages, 1):
+        page.page_no, page.pages = number, len(pages)
     return pages
 
 
@@ -282,81 +301,120 @@ def storyboard(job):
     skies = {}
     result = []
     last_sky = None
+    previous_site = station_site(job.get("stationRule") or {})
     for index, row in enumerate(entries, 1):
         step = int(row.get("step", index))
         kind = field(row, "type")
+        previous_step = last_sky.step if last_sky else None
+        movement = None
         if kind == "observation":
+            movement = movement_narration(previous_site, row)
+            previous_site = station_site(row)
             last_sky = read_sky(row, step)
             skies[step] = last_sky
-        result.extend(step_pages(row, step, index, kind, last_sky, skies))
+        result.extend(step_pages(row, step, index, kind, last_sky, skies, previous_step, movement))
     return opening_pages(job, result[0].sky if result else None) + result, len(entries)
 
 
-def step_pages(row, step, index, kind, last_sky, skies):
+def station_site(row):
+    lat, lon = numeric(row.get("lat")), numeric(row.get("lon"))
+    return (lat, math.remainder(lon, 360)) if lat is not None and lon is not None else None
+
+
+def spoken_number(value):
+    # Keep small nonzero moves audible, without reading floating-point artifacts.
+    n = Decimal(format(value, ".8g")).normalize()
+    if n and abs(n.adjusted()) > 10:
+        exponent = n.adjusted()
+        power = ("负" if exponent < 0 else "") + str(abs(exponent))
+        return f"{n.scaleb(-exponent):f}乘以十的{power}次方"
+    return format(n, "f")
+
+
+def movement_narration(previous, row):
+    move = row.get("move") or {}
+    bearing, distance = numeric(move.get("bearingDeg")), numeric(move.get("distanceKm"))
+    if move:
+        if bearing is None or distance is None or distance <= 0:
+            return None
+        bearing %= 360
+        if bearing % 45 == 0:
+            direction = ("正北", "东北", "正东", "东南", "正南", "西南", "正西", "西北")[int(bearing // 45)]
+        else:
+            meridian = "北" if bearing < 90 or bearing > 270 else "南"
+            side = "东" if bearing < 180 else "西"
+            angle = min(bearing, abs(bearing - 180), 360 - bearing)
+            direction = meridian + "偏" + side + spoken_number(angle) + "度"
+        return f"观测者将观测站向{direction}方向移动了{spoken_number(distance)}千米。"
+    target = station_site(row)
+    if target is None or previous is None:
+        return None
+    lat, lon = target
+    if abs(lat - previous[0]) <= 1e-9 and (abs(lat) == 90 or abs(math.remainder(lon - previous[1], 360)) <= 1e-9):
+        return None
+    latitude = ("北纬" if lat >= 0 else "南纬") + spoken_number(abs(lat)) + "度"
+    longitude = ("东经" if lon >= 0 else "西经") + spoken_number(abs(lon)) + "度"
+    return f"观测者将观测站移动到了{latitude}，{longitude}。"
+
+
+def cited_targets(row, last_sky, skies):
+    targets = {}
+    for raw in row.get("references") or []:
+        source_step, number, ref = raw.get("step"), field(raw, "number"), field(raw, "ref")
+        source = skies.get(source_step)
+        if source is None or not number:
+            continue
+        # An object can receive a different number in every exposure. Only its identity
+        # carries across frames. Use its archived position if absent from the current sky.
+        current = last_sky.indexed.get(("ref", ref)) if last_sky and ref else None
+        if current and current.alt >= 0:
+            sky, a, h, name = last_sky, current.az, current.alt, current.name
+        else:
+            star = source.indexed.get(("ref", ref)) or source.indexed.get(("number", number))
+            sky, a, h = source, numeric(raw.get("az"), star.az if star else None), numeric(raw.get("alt"), star.alt if star else None)
+            name = star.name if star else ""
+        if a is not None and h is not None:
+            focus = Focus(source_step, number, field(raw, "name") or name or ref or "未命名天体", a, h, sky.meta.get("t"))
+            targets[(source_step, number)] = (sky, focus)
+    return targets
+
+
+def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, movement=None):
     pages = []
     title = TYPES.get(kind, "记录")
+    camera = sky_camera(last_sky)
+    targets = cited_targets(row, last_sky, skies)
 
-    def add_pages(heading, body, sky, camera, focus=None):
-        lines = wrap(body, 346, font(23))
-        for offset in range(0, len(lines), 8):
-            block = lines[offset : offset + 8]
-            # Recombining lines preserves English words and chemical/source identifiers.
-            spoken = "".join(block).strip() or heading
-            if offset == 0:
-                spoken = heading + "。" + spoken
+    def add_pages(heading, body):
+        body = body.replace("\r\n", "\n").replace("\r", "\n")
+        mentions = []
+        for match in MENTION.finditer(body):
+            group = next(i for i in (2, 3, 4) if match[i] is not None)
+            source_step = int(match[1]) if match[1] else previous_step
+            target = targets.get((source_step, str(int(match[group]))))
+            if target:
+                mentions.append((match.start(group), target))
+        cursor = 0
+        for number, block in enumerate(paginate(body, font(23))):
+            text = block.text.strip()
+            start = body.index(text, cursor)
+            cursor = start + len(text)
+            prefix = heading + "。" if number == 0 else ""
             if not pages:
-                spoken = f"第{step}步，{title}。" + spoken
-            pages.append(
-                Page(step, index, kind, heading, block, spoken, sky, camera, focus)
-            )
+                prefix = f"第{step}步，{title}。" + prefix
+            cues = tuple(Cue(len(prefix) + pos - start, *target) for pos, target in mentions if start <= pos < cursor)
+            pages.append(Page(step, index, kind, heading, block.lines, prefix + text, last_sky, camera, None, cues=cues))
 
-    fields = (("thought", "思路"), ("reason", "理由"), ("text", title + "内容"))
-    for key, heading in fields:
-        content = field(row, key)
-        if content:
-            add_pages(heading, content, last_sky, sky_camera(last_sky))
-    if not pages and (kind == "observation" or not row.get("references")):
-        if kind == "observation":
-            content = (
-                f"方位角 {fmt(last_sky.az)}°，高度角 {fmt(last_sky.alt)}°，"
-                f"查询半径 {fmt(last_sky.radius)}°。"
-            )
-        else:
-            content = "这一步没有文字记录。"
-        add_pages(title, content, last_sky, sky_camera(last_sky))
-    for raw in row.get("references") or []:
-        source_step = int(raw.get("step") or (last_sky.step if last_sky else step))
-        source = skies.get(source_step)
-        number, ref = field(raw, "number"), field(raw, "ref")
-        star = (
-            (source.indexed.get(("ref", ref)) or source.indexed.get(("number", number)))
-            if source
-            else None
-        )
-        a = numeric(raw.get("az"), star.az if star else None)
-        h = numeric(raw.get("alt"), star.alt if star else None)
-        name = field(raw, "name") or (star.name if star else "") or ref or "未命名天体"
-        number = number or (star.number if star else "")
-        focus = Focus(
-            source_step,
-            number,
-            name,
-            a,
-            h,
-            raw.get("t", source.meta.get("t") if source else None),
-        )
-        description = (
-            f"第 {source_step} 步"
-            + (f"的 {number} 号天体" if number else "的天体")
-            + f"\n{name}"
-        )
-        camera = sky_camera(source)
-        if a is not None and h is not None:
-            camera = Camera(a % 360, h, max(4, min(18, camera.span * 0.55)))
-            description += f"\n方位角 {fmt(a, 2)}°\n高度角 {fmt(h, 2)}°"
-        else:
-            description += "\n该条引用缺少坐标。"
-        add_pages("引用回看", description, source, camera, focus)
+    for key, heading in (("thought", "思路"), ("reason", "理由"), ("text", title + "内容")):
+        if content := field(row, key):
+            add_pages(heading, content)
+    if not pages:
+        content = (f"方位角 {fmt(last_sky.az)}°，高度角 {fmt(last_sky.alt)}°，查询半径 {fmt(last_sky.radius)}°。"
+                   if kind == "observation" else "这一步没有文字记录。")
+        add_pages(title, content)
+    if movement:
+        pages[:0] = [Page(step, index, kind, "观测站移动", block.lines, block.text, last_sky, camera, None, speaker="narrator")
+                     for block in paginate(movement, font(23))]
     for n, page in enumerate(pages, 1):
         page.page_no, page.pages = n, len(pages)
     return pages
@@ -517,9 +575,12 @@ def sky_image(sky, camera, focus, labels=True, opening=False):
             )
         if labels:
             text = (f"#{focus.number} " if focus.number else "") + focus.name
+            face = font(17, "bold")
+            text = fitted(text, face, 205)
+            label_x = x + 26 if x + 26 + face.getlength(text) <= MAP[0] - 6 else x - 26 - face.getlength(text)
             draw.text(
-                (x + 26, y - 8),
-                fitted(text, font(17, "bold"), 205),
+                (label_x, y - 8),
+                text,
                 font=font(17, "bold"),
                 fill=GOLD,
                 anchor="lt",
@@ -529,7 +590,55 @@ def sky_image(sky, camera, focus, labels=True, opening=False):
     return im
 
 
+def observation_time(seconds):
+    value = numeric(seconds)
+    if value is None:
+        return "—"
+    sign = "−" if value < 0 else ""
+    if 0 < abs(value) < .001:
+        return sign + "不足 1 毫秒"
+    millis = math.floor(abs(value) * 1000 + .5)
+    if 0 < millis < 1000:
+        return f"{sign}{millis} 毫秒"
+    days, rest = divmod(millis, 86400000)
+    hours, rest = divmod(rest, 3600000)
+    minutes, rest = divmod(rest, 60000)
+    parts = [f"{n} {label}" for n, label in [(days, "天"), (hours, "小时"), (minutes, "分钟")] if n]
+    if rest or not parts:
+        parts.append(f"{format(rest / 1000, '.3f').rstrip('0').rstrip('.')} 秒")
+    return sign + " ".join(parts)
+
+
+ICON_DIR = Path(__file__).resolve().parents[1] / "src/main/resources/static/vendor/model-icons"
+
+
+@lru_cache(maxsize=64)
+def model_icon(family, model):
+    key = "zai" if family == "glm" else family
+    if not key:
+        # Older standalone manifests only contain the reported model name.
+        name = model.lower()
+        key = next((k for k in ("openai", "claude", "qwen", "gemini", "gemma", "deepseek", "doubao", "kimi",
+                                "meta", "mimo", "stepfun", "minimax", "hunyuan", "mistral", "grok") if k in name), "")
+        if not key and ("gpt" in name or "codex" in name):
+            key = "openai"
+        if not key and "glm" in name:
+            key = "zai"
+    badge = Image.new("RGBA", (48, 48))
+    draw = ImageDraw.Draw(badge)
+    draw.rounded_rectangle((0, 0, 47, 47), radius=9, fill="#172530")
+    if key.isascii() and key.isalpha() and (ICON_DIR / (key + ".png")).is_file():
+        with Image.open(ICON_DIR / (key + ".png")) as image:
+            logo = image.convert("RGBA").resize((38, 38), Image.Resampling.LANCZOS)
+        badge.alpha_composite(logo, (5, 5))
+    else:
+        initials = "".join(c for c in model.split("/")[-1] if c.isalnum())[:2].upper() or "?"
+        draw.text((24, 23), initials, font=font(19, "bold"), fill=INK, anchor="mm")
+    return badge
+
+
 def overlay(page, job, steps, serial, total, sky_canvas):
+    sx, sy, sw, sh = 844, 100, 402, 546
     im = Image.new("RGB", SIZE, BG)
     draw = ImageDraw.Draw(im)
     title = field(job, "worldTitle") or "天文观测回放"
@@ -556,22 +665,26 @@ def overlay(page, job, steps, serial, total, sky_canvas):
         subtitle = "   /   ".join([subtitle, *(v for v in names if v)])
     draw.text((54, 65), fitted(subtitle, font(14), 690), font=font(14), fill=MUTED, anchor="lt")
     if has_identity:
+        badge = model_icon(field(job, "modelFamily"), field(job, "model"))
+        im.paste(badge, (sx, 22), badge)
+        label_x, value_x = sx + 58, sx + 128
+        value_width = sx + sw - value_x
         for label, key, y in (("Harness", "harness", 24), ("模型", "model", 51)):
             value = " ".join(field(job, key).splitlines()) or "未登记"
-            draw.text((773, y + 1), label, font=font(15), fill=MUTED, anchor="lt")
+            draw.text((label_x, y + 1), label, font=font(15), fill=MUTED, anchor="lt")
             face = next(
                 (
                     font(size)
                     for size in (18, 17, 16)
-                    if font(size).getlength(value) <= 370
+                    if font(size).getlength(value) <= value_width
                 ),
                 font(15),
             )
-            caption = fitted(value, face, 370)
+            caption = fitted(value, face, value_width)
             if caption != value:
                 suffix = value[-10:]
-                caption = fitted(value, face, 370 - face.getlength(suffix)) + suffix
-            draw.text((857, y), caption, font=face, fill=INK, anchor="lt")
+                caption = fitted(value, face, value_width - face.getlength(suffix)) + suffix
+            draw.text((value_x, y), caption, font=face, fill=INK, anchor="lt")
     else:
         who = "  /  ".join(v for v in names if v)
         draw.text(
@@ -586,7 +699,7 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     x0, y0 = ORIGIN
     draw.rectangle((x0, y0, x0 + MAP[0] - 1, y0 + MAP[1] - 1), outline="#2b4351")
     left_label = (
-        f"引用位置  ·  第 {page.focus.step} 步"
+        f"第 {page.sky.step} 步天球  ·  引用第 {page.focus.step} 步 #{page.focus.number}"
         if page.focus
         else f"天球  ·  第 {page.sky.step} 步观测"
         if page.sky
@@ -609,7 +722,7 @@ def overlay(page, job, steps, serial, total, sky_canvas):
             if page.focus and page.focus.time is not None
             else page.sky.meta.get("t")
         )
-        top = f"观测时刻  {fmt(time_value, 2)} s"
+        top = f"观测时刻  {observation_time(time_value)}"
         draw.text(
             (x0 + MAP[0] - 15, y0 + 23),
             top,
@@ -630,8 +743,7 @@ def overlay(page, job, steps, serial, total, sky_canvas):
             fill="#c2e0dc",
             anchor="lt",
         )
-    opening = page.speaker == "narrator"
-    sx, sy, sw, sh = 844, 100, 402, 546
+    opening = page.kind == "opening"
     draw.rounded_rectangle(
         (sx, sy, sx + sw, sy + sh), radius=9, fill=CARD, outline="#29404a"
     )
@@ -644,7 +756,7 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     )
     draw.text(
         (sx + sw - 26, sy + 29),
-        "旁白" if opening else TYPES.get(page.kind, "记录"),
+        "旁白" if page.speaker == "narrator" else TYPES.get(page.kind, "记录"),
         font=font(17),
         fill=MUTED,
         anchor="rt",
@@ -681,40 +793,45 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     return im
 
 
-def synthesis_speed(settings):
-    # Both media CLI commands take speed; old replay manifests already stored it.
-    factor = settings.get("durationFactor")
-    value = factor if factor is not None else settings.get("speechSpeed", 1.0)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.5 <= value <= 2:
-        raise ValueError("配音倍率须在 0.5 至 2 倍之间")
-    return 1.0 / factor if factor is not None else value
+class RenderProgress:
+    def __init__(self, total):
+        value = os.environ.get("ASTRO_VIDEO_PROGRESS_FILE")
+        self.path = Path(value) if value else None
+        self.total = total
 
+    def report(self, stage, completed):
+        if self.path is None:
+            return
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"stage": stage, "completed": completed, "total": self.total}), encoding="utf-8")
+        os.replace(temporary, self.path)
 
-def audio_segments(pages, work, settings):
-    batches = {}
-    outputs = []
-    narrator = settings.get("narrator") or settings
-    for i, page in enumerate(pages):
-        voice = narrator if page.speaker == "narrator" else settings
-        provider = voice.get("provider", "melo")
-        key = (provider, voice.get("preset", "melo:default"), voice.get("endpoint", ""))
-        path = work / f"voice-{i:05}.wav"
-        outputs.append(path)
-        text = page.speech.replace("°", "度") if any(ch.isalnum() for ch in page.speech) else "本页记录为符号，请参阅画面。"
-        batches.setdefault(key, []).append({"text": text, "output": str(path)})
+    @contextmanager
+    def audio(self, pages, duration_factor, on_ready=None):
+        if self.path is None:
+            yield
+            return
+        self.report("audio", 0)
+        stopped = threading.Event()
 
-    speed = str(synthesis_speed(settings))
-    for i, ((provider, preset, endpoint), manifest) in enumerate(batches.items()):
-        out = work / f"speech-{i}.json"
-        out.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-        if provider == "melo":
-            script = Path(__file__).with_name("narrate.py")
-            args = ["--manifest", str(out), "--speed", speed]
-        else:
-            script = Path(__file__).with_name("replay_media.py")
-            args = ["tts-manifest", provider, preset, endpoint, speed, str(out)]
-        subprocess.run([sys.executable, str(script), *args], check=True)
-    return outputs
+        def monitor():
+            pending = set(range(len(pages)))
+            while pending and not stopped.wait(1):
+                finished = {i for i in pending if pages[i].ready(duration_factor)}
+                if finished:
+                    if on_ready:
+                        for index in finished:
+                            on_ready(index)
+                    pending.difference_update(finished)
+                    self.report("audio", self.total - len(pending))
+
+        thread = threading.Thread(target=monitor, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stopped.set()
+            thread.join()
 
 
 def append_audio(voice, destination, page, fps):
@@ -735,7 +852,7 @@ def append_audio(voice, destination, page, fps):
         samples.byteswap()
     if not any(samples):
         raise ValueError("旁白 WAV 为静音")
-    lead = round(0.18 * HZ)
+    lead = LEAD_SAMPLES
     seconds = max(
         (len(samples) + lead) / HZ + 0.33, 2.2, sum(len(s) for s in page.lines) / 15
     )
@@ -801,8 +918,42 @@ def select_hardware_encoder(fps):
     raise RuntimeError("没有可用的 H.264 硬件编码器：\n" + reason)
 
 
-def video_clip(work, page, previous, job, steps, serial, total, frames, fps, transition_seconds, encoder):
-    path = work / f"scene-{serial:05}.mp4"
+def speech_cue_times(pages, voices, work):
+    indices = [i for i, page in enumerate(pages) if page.cues]
+    if not indices:
+        return {}
+    manifest, output = work / "speech-cues.json", work / "cue-times.json"
+    rows = [{"wav": str(voices[i]), "text": spoken_text(pages[i].speech),
+             "offsets": [cue.offset for cue in pages[i].cues]} for i in indices]
+    manifest.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    media_run("speech-cues", manifest, output)
+    results = json.loads(output.read_text())
+    return {i: result["seconds"] for i, result in zip(indices, results, strict=True)}
+
+
+def page_intervals(page, seconds, frames, fps):
+    # Keep the observer's field of view. Pan only if the target or reticle
+    # would be clipped by the viewport, title, or coordinate strip.
+    state = page
+    start = 0
+    count = len(page.cues)
+    if count >= frames:
+        raise ValueError("引用数超过此页可用的视频帧数")
+    for i, (cue, t) in enumerate(zip(page.cues, seconds, strict=True)):
+        frame = max(start + 1, min(frames - count + i, math.ceil((t + LEAD_SAMPLES / HZ) * fps - 1e-9)))
+        yield start, frame, state
+        camera = state.camera
+        focus = cue.focus
+        point = Projection(camera).point(direction(focus.az, focus.alt))
+        if not point or not (30 <= point[0] <= MAP[0] - 30 and 73 <= point[1] <= MAP[1] - 63):
+            camera = Camera(focus.az, focus.alt, page.camera.span)
+        state = replace(page, camera=camera, sky=cue.sky, focus=focus)
+        start = frame
+    yield start, frames, state
+
+
+def video_clip(work, page, previous, job, steps, serial, total, frames, fps, transition_seconds, encoder, part=0):
+    path = work / f"scene-{serial:05}-{part:03}.mp4"
     move = previous is not None and (
         previous.camera != page.camera
         or previous.sky is not page.sky
@@ -820,14 +971,14 @@ def video_clip(work, page, previous, job, steps, serial, total, frames, fps, tra
                     previous.camera.blend(page.camera, smooth) if shift else page.camera
                 )
                 cur = sky_image(
-                    page.sky, camera, page.focus, labels=(not shift or k == shift), opening=page.speaker == "narrator"
+                    page.sky, camera, page.focus, labels=(not shift or k == shift), opening=page.kind == "opening"
                 )
                 if (
                     shift
                     and (previous.sky is not page.sky or previous.focus != page.focus)
                     and k < shift
                 ):
-                    old = sky_image(previous.sky, camera, previous.focus, labels=False, opening=previous.speaker == "narrator")
+                    old = sky_image(previous.sky, camera, previous.focus, labels=False, opening=previous.kind == "opening")
                     cur = Image.blend(old, cur, smooth)
                 frame = overlay(page, job, steps, serial, total, cur)
                 proc.stdin.write(frame.tobytes())
@@ -867,7 +1018,10 @@ def render(input_file, output_file, fps):
         work = Path(temp).resolve()
         encoder = select_hardware_encoder(fps)
         print(f"H.264 硬件编码：{encoder}，{fps} fps", flush=True)
-        voices = audio_segments(pages, work, settings)
+        progress = RenderProgress(len(pages))
+        voices = audio_segments(pages, work, settings, progress, job.get("speechCacheIdentities"))
+        cue_times = speech_cue_times(pages, voices, work)
+        progress.report("video", 0)
         clips = []
         with (work / "track.pcm").open("wb") as track:
             previous = None
@@ -875,17 +1029,21 @@ def render(input_file, output_file, fps):
                 # The movie and concatenated PCM track use the same exact integer frame clock.
                 size = append_audio(voice, track, page, fps)
                 frames = size // (HZ // fps)
-                path = video_clip(
-                    work, page, previous, job, steps, i, len(pages), frames, fps, transition_seconds, encoder
-                )
-                clips.append("file '" + path.name + "'")
-                previous = page
-                label = "开场旁白" if page.speaker == "narrator" else f"第 {page.step} 步"
+                if previous and previous.focus:
+                    previous = replace(previous, focus=None)
+                for part, (start, end, state) in enumerate(page_intervals(page, cue_times.get(i, ()), frames, fps)):
+                    path = video_clip(work, state, previous, job, steps, i, len(pages), end - start, fps,
+                                      transition_seconds if part == 0 else 0, encoder, part)
+                    clips.extend([f"file '{path.name}'", f"duration {(end - start) / fps:.9f}"])
+                    previous = state
+                progress.report("video", i + 1)
+                label = "开场旁白" if page.kind == "opening" else f"第 {page.step} 步"
                 print(f"片段 {i + 1}/{len(pages)}：{label}", flush=True)
         playlist = work / "scenes.ffconcat"
         playlist.write_text(
             "ffconcat version 1.0\n" + "\n".join(clips) + "\n", encoding="utf-8"
         )
+        progress.report("mux", 0)
         movie = work / "movie.mp4"
         subprocess.run([sys.executable, str(Path(__file__).with_name("replay_media.py")),
                         "mux", str(playlist), str(work / "track.pcm"), str(HZ), str(movie)], check=True)

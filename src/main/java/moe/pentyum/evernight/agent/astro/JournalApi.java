@@ -84,9 +84,15 @@ final class JournalApi {
     RunJournal.RunIdentity editIdentity(@PathVariable UUID id,@RequestBody RunJournal.RunIdentity changes){
         return journal.editIdentity(id.toString(),changes);
     }
-    @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id){return video.status(id.toString()).forWeb();}
+    @GetMapping("/api/video-queue") Object videoQueue(HttpServletRequest req){return video.queueFor(Accounts.require(req));}
+    @DeleteMapping("/api/video-queue/{task}") Object cancelVideo(@PathVariable UUID task,HttpServletRequest req){
+        video.cancel(task,Accounts.require(req));return Map.of("accepted",true);
+    }
+    @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id,HttpServletRequest req){
+        return video.status(id.toString()).forWeb(Accounts.require(req));
+    }
     @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean regenerate,
-            @RequestBody(required=false) ReplayVideo.Settings settings,HttpServletRequest req){return video.queue(id.toString(),regenerate,settings,Accounts.require(req).id()).forWeb();}
+            @RequestBody(required=false) ReplayVideo.Settings settings,HttpServletRequest req){var user=Accounts.require(req);return video.queue(id.toString(),regenerate,settings,user.id()).forWeb(user);}
     @GetMapping(value="/api/archives/{id}/movie",produces="video/mp4")
     ResponseEntity<Resource> movie(@PathVariable UUID id){
         return ResponseEntity.ok().header("Content-Disposition","inline; filename=\"observation-"+id+".mp4\"").body(new FileSystemResource(video.movie(id.toString())));

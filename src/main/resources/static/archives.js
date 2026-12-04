@@ -1,8 +1,9 @@
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
- let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,videoTimer,progressTimer,advance;
+ let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,videoTimer,progressTimer,advance,queueTimer,queueVersion=0;
  const voiceVersions={narrator:0,observer:0};
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const pendingVideo=status=>['queued','rendering','cancelling','other'].includes(status);
  const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'};
  async function request(path,options={},base="/api/archives"){
   const r=await fetch(base+path,{credentials:'same-origin',cache:'no-store',...options});
@@ -26,6 +27,7 @@ document.addEventListener('alpine:init',()=>{
   });
  }
  Alpine.data('journalBrowser',()=>({
+  queueItems:[],queueError:'',queueLoaded:false,cancellingTask:'',
   identityDraft:null,tab:'replay',videoDraft:null,videoError:'',videoSubmitting:false,movieUrl:'',
   voiceRoles:['narrator','observer'],voiceChoices:{},serviceDraft:null,serviceSaving:false,
   admin:false,users:[],ownerFilter:'',blind:false,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
@@ -42,7 +44,7 @@ document.addEventListener('alpine:init',()=>{
     if(id)await this.open(id,this.blind?null:0);
    }catch(e){this.error=e.message;}
   },
-  destroy(){ticket++;openVersion++;videoVersion++;clearTimeout(progressTimer);clearTimeout(videoTimer);clearTimeout(advance);viewer?.resize.disconnect();},
+  destroy(){this.stopQueue();ticket++;openVersion++;videoVersion++;clearTimeout(progressTimer);clearTimeout(videoTimer);clearTimeout(advance);viewer?.resize.disconnect();},
   focusTab(tab){document.getElementById('tab-'+tab)?.focus();this.selectTab(tab);},
   selectTab(tab){
    if(this.blind || !this.data || this.tab===tab)return;
@@ -167,13 +169,9 @@ document.addEventListener('alpine:init',()=>{
   },
   togglePlay(){if(this.playing){this.stop();return;}this.playing=true;this.show(this.index+1>=this.data.steps.length?0:this.index);},
   described(){const e=this.current;return e?[['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['假设或目的',e.thought],['选择理由',e.reason],[this.kind(e.type)==='观测'?'观测备注':this.kind(e.type),e.text]].filter(x=>x[1]):[];},
-  async manageWorld(){
-   try{
-    const r=await fetch('/api/admin/archives/'+this.selectedId+'/world',{method:'POST'});
-    if(!r.ok)throw Error('无法打开管理台');
-    localStorage.setItem('astro-observatory-session-v1',JSON.stringify({keys:await r.json(),t:this.current?.t||0,lat:this.current?.lat||0,lon:this.current?.lon||0}));
-    location.assign('/');
-   }catch(e){this.error=e.message;}
+  manageWorld(){
+   if(!this.admin||!this.selectedId)return;
+   location.assign('/watch?archive='+encodeURIComponent(this.selectedId));
   },
   async toggleArchive(){const id=this.selectedId;try{const r=await request('/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({archived:!this.data.archived})});if(id===this.selectedId)this.data.archived=r.archived;await this.list();}catch(e){this.error=e.message;}},
   editIdentity(){
@@ -229,7 +227,7 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){draft.notice='';draft.error=e.message;}
    finally{this.serviceSaving=false;}
   },
-  roleLabel(role){return role==='narrator'?'开场旁白':'观测者';},
+  roleLabel(role){return role==='narrator'?'旁白':'观测者';},
   voiceSettings(role){return role==='narrator'?this.videoDraft?.narrator:this.videoDraft;},
   voiceGroups(role){
    const choices=this.voiceChoices[role];
@@ -263,7 +261,7 @@ document.addEventListener('alpine:init',()=>{
     }
    }));
   },
-  get videoPending(){return this.videoSubmitting || ['queued','rendering'].includes(this.video.status);},
+  get videoPending(){return this.videoSubmitting || pendingVideo(this.video.status);},
   async pollVideo(id,{detectEngine=false}={}){
    if(this.blind || this.tab!=='video' || this.selectedId!==id)return;
    const version=++videoVersion;
@@ -272,13 +270,15 @@ document.addEventListener('alpine:init',()=>{
    clearTimeout(videoTimer);
    try{const job=await request('/'+id+'/video');if(version!==videoVersion)return;
     this.video=job;
+    const row=this.runs.find(r=>r.id===id);if(row)row.hasVideo=job.bytes>0;
     this.videoError='';
     const fresh=!this.videoDraft;
-    const pending=['queued','rendering'].includes(job.status);
+    const pending=pendingVideo(job.status);
     const changed=pending && !fresh && (this.videoDraft.provider!==job.settings.provider ||
       this.videoDraft.narrator.provider!==job.settings.narrator.provider);
-    if(fresh || pending)this.videoDraft={...job.settings,narrator:{...job.settings.narrator}};
-    if(detectEngine || fresh || changed){
+    if(job.status==='other'){this.videoDraft=null;this.voiceChoices={};}
+    else if(fresh || pending)this.videoDraft={...job.settings,narrator:{...job.settings.narrator}};
+    if(job.status!=='other' && (detectEngine || fresh || changed || !pending && !this.voicesReady)){
      if(pending)this.loadVoices();
      else this.loadVoices(null,'auto',entryVoiceVersions);
     }
@@ -287,8 +287,11 @@ document.addEventListener('alpine:init',()=>{
      const url='/api/archives/'+id+'/movie?v='+encodeURIComponent(revision);
      if(this.movieUrl!==url){this.movieUrl=url;this.$refs.movie.src=url;}
     }
-    if(['queued','rendering'].includes(job.status))videoTimer=setTimeout(()=>this.pollVideo(id),2200);
-   }catch(e){if(version===videoVersion)this.videoError=e.message;}
+    if(!job.bytes && this.movieUrl){
+     this.movieUrl='';this.$refs.movie?.removeAttribute('src');this.$refs.movie?.load();
+    }
+    if(pendingVideo(job.status))videoTimer=setTimeout(()=>this.pollVideo(id),2200);
+   }catch(e){if(version===videoVersion){this.videoError=e.message;if(this.videoPending)videoTimer=setTimeout(()=>this.pollVideo(id),3000);}}
   },
   async videoStart(){
    if(this.blind || this.tab!=='video' || !this.data?.finished || !this.voicesReady || this.videoPending)return;
@@ -304,6 +307,48 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(version===openVersion)this.videoError=e.message;}
    finally{if(version===openVersion)this.videoSubmitting=false;}
   },
-  videoMessage(){return ({none:this.data?.finished?'尚未生成视频':'运行结束后可生成视频',queued:'已排队',rendering:'正在生成配音及画面',failed:this.video.error,ready:'已就绪 · '+(this.video.bytes/1048576).toFixed(1)+' MiB'})[this.video.status]||'';}
+  openQueue(){
+   this.queueItems=[];this.queueLoaded=false;this.queueError='';
+   this.$refs.queue.showModal();this.refreshQueue();
+  },
+  stopQueue(){queueVersion++;clearTimeout(queueTimer);},
+  async refreshQueue(){
+   this.stopQueue();const version=queueVersion;
+   try{
+    const items=await request('',{},'/api/video-queue');
+    if(version!==queueVersion)return;
+    this.queueItems=items;this.queueLoaded=true;this.queueError='';
+   }catch(e){if(version===queueVersion)this.queueError=e.message;}
+   finally{if(version===queueVersion && this.$refs.queue?.open)queueTimer=setTimeout(()=>this.refreshQueue(),2000);}
+  },
+  async cancelVideo(taskId,fromQueue=false){
+   if(!taskId||this.cancellingTask)return;
+   this.cancellingTask=taskId;
+   try{
+    await request('/'+encodeURIComponent(taskId),{method:'DELETE'},'/api/video-queue');
+    if(this.$refs.queue?.open)await this.refreshQueue();
+    if(this.tab==='video'&&this.selectedId)await this.pollVideo(this.selectedId);
+   }catch(e){if(fromQueue)this.queueError=e.message;else this.videoError=e.message;}
+   finally{this.cancellingTask='';}
+  },
+  progressPercent(job){
+   if(job.status==='ready')return 100;
+   if(job.status==='queued')return 0;
+   const p=job.progress;
+   if(!p?.total)return null;
+   // One unit per voice segment, one per rendered scene and one for the published MP4.
+   const done=p.stage==='audio'?p.completed:p.stage==='video'?p.total+p.completed:2*p.total;
+   return Math.min(99,Math.floor(100*done/(2*p.total+1)));
+  },
+  progressText(job){
+   if(job.status==='ready')return '生成完成';
+   if(job.status==='queued')return '等待生成';
+   if(job.status==='cancelling')return '正在取消';
+   const p=job.progress;
+   if(!p)return '正在准备回放';
+   if(p.stage==='mux')return '正在封装 MP4';
+   return (p.stage==='audio'?'配音':'渲染分镜')+' · '+p.completed+' / '+p.total+' 段';
+  },
+  videoMessage(){return ({none:this.data?.finished?'尚未生成视频':'运行结束后可生成视频',queued:'已排队',rendering:'生成中',cancelling:'正在取消',cancelled:'已取消，可重新生成',other:'其他用户任务',failed:this.video.error,ready:'已就绪 · '+(this.video.bytes/1048576).toFixed(1)+' MiB'})[this.video.status]||'';}
  }));
 });

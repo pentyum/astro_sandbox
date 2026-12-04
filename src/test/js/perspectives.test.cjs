@@ -60,3 +60,34 @@ test('a late live observation cannot repaint the sky after returning to spectato
   await pending;
   assert.equal(draws,0);
 });
+
+test('leaving the galactic survey cancels its pending catalogue and restores the horizon camera',async()=>{
+  const scripts=path.resolve(__dirname,'../../main/resources/static');
+  let listReply,surveyReply,surveySignal;
+  const context=vm.createContext({
+    fetch:(url,options)=>new Promise(resolve=>{
+      if(url==='/api/watch/games'){listReply=resolve;return;}
+      assert.match(url,/^\/api\/watch\/galactic\?/);
+      surveyReply=resolve;surveySignal=options.signal;
+    }),
+    sessionStorage:{getItem(){return null;}},AbortController,URLSearchParams,
+    clearTimeout(){},clearInterval(){},setTimeout:()=>1,
+    matchRuleForm:()=>({}),matchInvitation:()=>({clearInvitation(){}})
+  });
+  for(const file of ['sky-clock.js','watch.js']){
+    vm.runInContext(fs.readFileSync(path.join(scripts,file),'utf8'),context);
+  }
+  const sky=vm.runInContext('spectatorSky()',context);
+  const frames=[];
+  const viewer={az:123,alt:45,fov:34,set(mode,rows){frames.push(rows);},pointAt(az,alt){Object.assign(this,{az,alt});}};
+  const entering=sky.enter(viewer,null);
+  const loading=sky.switchMode('galaxy');
+  sky.switchMode('sky');
+  assert.equal(surveySignal.aborted,true);
+  assert.deepEqual([viewer.az,viewer.alt,viewer.fov],[123,45,34]);
+  surveyReply({ok:true,json:async()=>({sources:[{id:'obsolete'}]})});
+  await loading;
+  assert.equal(sky.galaxyCount,0);
+  assert(!frames.some(rows=>rows.length));
+  sky.pause();listReply({ok:true,json:async()=>[]});await entering;
+});

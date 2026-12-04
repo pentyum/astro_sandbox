@@ -30,6 +30,22 @@ class AccountHttpTest {
     @Autowired Population population;
     @Autowired JsonMapper json;
 
+    @Test void homeUsesTheSameWatchPageForBothAccountRoles()throws Exception{
+        var api=MockMvcBuilders.standaloneSetup(login).addFilters(permissions.isolateAgent(env,journal)).build();
+        for(String path:new String[]{"/","/index.html"}){
+            api.perform(get(path)).andExpect(status().isSeeOther()).andExpect(redirectedUrl("/observe"));
+            for(boolean admin:new boolean[]{false,true}){
+                var request=new MockHttpServletRequest();
+                Accounts.signIn(request,new Accounts.User(admin?1:2,"tester",admin));
+                var session=(MockHttpSession)request.getSession();
+                api.perform(get(path).session(session)).andExpect(status().isSeeOther()).andExpect(redirectedUrl("/watch"));
+                api.perform(get("/watch").session(session)).andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("x-data=\"skyPage\"")));
+            }
+        }
+        api.perform(get("/watch")).andExpect(redirectedUrl("/login"));
+    }
+
     @Test void invitationToAgentToPersonalArchive(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
         var isolated=new org.springframework.mock.env.MockEnvironment().withProperty("ASTRO_TTS_LIBRARY",dir.toString());
         var speech=new ReplaySpeechApi(new ReplaySpeech(isolated,json));
@@ -62,6 +78,29 @@ class AccountHttpTest {
         var otherReq=new MockHttpServletRequest();Accounts.signIn(otherReq,other);var otherSession=(MockHttpSession)otherReq.getSession();
         api.perform(get("/api/archives").session(otherSession).param("userId",String.valueOf(uid))).andExpect(jsonPath("$.items.length()").value(0));
         api.perform(get("/api/archives/"+id+"/movie").session(otherSession)).andExpect(status().isForbidden());
+        String jobReply=api.perform(post("/api/archives/"+id+"/video").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("queued")).andReturn().getResponse().getContentAsString();
+        String task=json.readTree(jobReply).get("taskId").asString();
+        api.perform(get("/api/video-queue")).andExpect(status().isUnauthorized());
+        api.perform(get("/api/video-queue").session(owner)).andExpect(jsonPath("$[?(@.taskId == '"+task+"')].runId").value(org.hamcrest.Matchers.hasItem(id)));
+        api.perform(get("/api/video-queue").session(admin)).andExpect(jsonPath("$[?(@.taskId == '"+task+"')].username").value(org.hamcrest.Matchers.hasItem(Accounts.current(owner).username())));
+        var hidden=json.readTree(api.perform(get("/api/video-queue").session(otherSession)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        assertTrue(hidden.size()>0);
+        for(var item:hidden){assertEquals(json.readTree("{\"other\":true}"),item);}
+        api.perform(delete("/api/video-queue/"+task).session(otherSession)).andExpect(status().isNotFound());
+        api.perform(delete("/api/video-queue/"+task).session(owner)).andExpect(status().isOk());
+        api.perform(get("/api/archives/"+id+"/video").session(owner)).andExpect(jsonPath("$.status").value("cancelled"));
+        var again=api.perform(post("/api/archives/"+id+"/video").session(owner)).andExpect(status().isOk()).andReturn();
+        String retry=json.readTree(again.getResponse().getContentAsByteArray()).get("taskId").asString();
+        assertNotEquals(task,retry);
+        api.perform(delete("/api/video-queue/"+task).session(admin)).andExpect(status().isNotFound());
+        api.perform(delete("/api/video-queue/"+retry).session(admin)).andExpect(status().isOk());
+        var adminJob=api.perform(post("/api/archives/"+id+"/video").session(admin)).andExpect(status().isOk()).andReturn();
+        String adminTask=json.readTree(adminJob.getResponse().getContentAsByteArray()).get("taskId").asString();
+        api.perform(get("/api/archives/"+id+"/video").session(owner)).andExpect(jsonPath("$.status").value("other"))
+                .andExpect(jsonPath("$.taskId").doesNotExist()).andExpect(jsonPath("$.progress").doesNotExist());
+        api.perform(delete("/api/video-queue/"+adminTask).session(owner)).andExpect(status().isNotFound());
+        api.perform(delete("/api/video-queue/"+adminTask).session(admin)).andExpect(status().isOk());
         api.perform(delete("/api/account/keys/"+key.id()).session(owner)).andExpect(status().isOk());
         api.perform(get("/api/agent/run").header("Authorization","Bearer "+secret).header("X-Astro-Run",id)).andExpect(status().isUnauthorized());
         api.perform(get("/api/archives/"+id).session(owner)).andExpect(status().isOk());

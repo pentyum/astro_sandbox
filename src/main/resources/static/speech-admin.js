@@ -30,7 +30,24 @@ document.addEventListener('alpine:init', () => {
   Alpine.data('voiceLibrary', () => ({
     entries: [], mode: 'import', loaded: false, busy: false, error: '', notice: '',
     editing: '', reference: '', preview: '', audioUrl: '', cloud: null, search: '', filter: 'visible',
-    async init() { await operation(this, () => this.reload()); },
+    cacheUsage: null, cacheBusy: false, cacheError: '',
+    async init() { await Promise.all([operation(this, () => this.reload()), this.refreshCache()]); },
+    sizeLabel(bytes) {
+      const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+      let unit = 0;
+      while (bytes >= 1024 && unit < units.length-1) { bytes /= 1024; unit++; }
+      return bytes.toLocaleString('zh-CN', {maximumFractionDigits: 2}) + ' ' + units[unit];
+    },
+    async refreshCache(method='GET') {
+      if (this.cacheBusy) return;
+      this.cacheBusy=true; this.cacheError='';
+      try { this.cacheUsage=await request(api+'/cache', {method}); }
+      catch (error) { this.cacheError=error.message; }
+      finally { this.cacheBusy=false; }
+    },
+    clearCache() {
+      if (window.confirm('清空所有账号的配音缓存？以后使用这些录音时需要重新合成。')) return this.refreshCache('DELETE');
+    },
     async reload() { this.entries = await request(voices); this.loaded = true; },
     async upload(form) {
       await operation(this, async () => {

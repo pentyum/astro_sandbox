@@ -40,7 +40,12 @@ class WorldStore {
     public Keys manageRun(String id){
         var found=jdbc.queryForList("SELECT owner_hash FROM observatory_run WHERE id=?",byte[].class,id);
         if(found.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"运行不存在");
-        byte[] owner=found.get(0);String invitation=token();
+        return managementKeys(found.get(0));
+    }
+    @Transactional
+    public Keys manageGame(UUID id){return managementKeys(room(id.toString(),false).owner());}
+    private Keys managementKeys(byte[] owner){
+        String invitation=token();
         jdbc.update("INSERT INTO observatory_world_invite(invite_hash,owner_hash) VALUES(?,?)",digest(invitation),owner);
         return grant(owner,invitation);
     }

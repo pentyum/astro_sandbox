@@ -56,7 +56,15 @@ final class GameLobbyApi {
         return open(opts,req,res,true);
     }
     private Object open(WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res,boolean admin){
-        var game=store.open(population.draw(opts),store.newRule(opts));
+        return opened(store.open(population.draw(opts),store.newRule(opts)),req,res,admin);
+    }
+    @PostMapping("/api/admin/games/revise")
+    Object openRevision(@RequestHeader("X-Owner-Key") String owner,@RequestBody WorldApi.Revision revision,
+                        HttpServletRequest req,HttpServletResponse res){
+        var revised=WorldApi.revised(store.ownerGame(owner),revision);
+        return opened(store.open(revised.world(),revised.rule()),req,res,true);
+    }
+    private Object opened(WorldStore.Opening game,HttpServletRequest req,HttpServletResponse res,boolean admin){
         remember(req,res,game.gameId(),game.gamePassword(),Duration.ofDays(180));
         var result=new LinkedHashMap<String,Object>();
         result.put("gameId",game.gameId());result.put("gamePassword",game.gamePassword());

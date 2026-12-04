@@ -15,6 +15,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
     private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie|/voices)?");
+    private static final Pattern CANCEL_VIDEO=Pattern.compile("/api/video-queue/"+UUID_PATH);
     private static final Pattern KEY_ACTION=Pattern.compile("/api/account/keys/"+UUID_PATH+"(?:/secret|/default)?");
     private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");
     private static final Pattern GAME_RUNS=Pattern.compile("/api/watch/games/"+UUID_PATH+"/runs");
@@ -23,7 +24,7 @@ class AgentListener {
     private static final Set<String> PUBLIC_READ=Set.of("/login","/signup.js","/spectator/login","/observe","/replay","/replay-key","/api/account/session",
         "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
-    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/preview","/api/watch/sky","/api/watch/target");
+    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/galactic","/api/watch/galactic/target","/api/watch/preview","/api/watch/sky","/api/watch/target");
     private static void redirect(HttpServletResponse res,String to){
         res.setStatus(303);res.setHeader("Location",to);
     }
@@ -51,11 +52,11 @@ class AgentListener {
                         &&(sessionExit||login||user!=null);
                     if(!same.equals(origin)&&!origin.equals(publicOrigin)&&!sameOriginBrowser){res.setStatus(403);return;}
                 }
-                if(read&&path.equals("/")&&!admin){redirect(res,user==null?"/observe":"/watch");return;}
+                if(read&&(path.equals("/")||path.equals("/index.html"))){redirect(res,user==null?"/observe":"/watch");return;}
                 boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
-                    ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/search-picker.js","/api/archives","/api/account/tts").contains(path)))
+                    ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts").contains(path)))
                     ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/observe/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
-                    ||KEY_ACTION.matcher(path).matches();
+                    ||("DELETE".equals(method)&&CANCEL_VIDEO.matcher(path).matches())||KEY_ACTION.matcher(path).matches();
                 Matcher archive=ARCHIVE.matcher(path);
                 boolean archiveAccess=false;
                 if(user!=null&&!admin&&archive.matches()&&(read||post&&"/video".equals(archive.group(2)))){
@@ -65,9 +66,9 @@ class AgentListener {
                 if(agentRoute||admin||login||sessionExit||read&&PUBLIC_READ.contains(path)||user!=null&&(memberRoute||archiveAccess)){
                     chain.doFilter(req,res);return;
                 }
-                if(read&&user==null&&Set.of("/archives","/account","/watch","/admin/voices","/index.html").contains(path)){
+                if(read&&user==null&&Set.of("/archives","/account","/watch","/admin/voices").contains(path)){
                     String run=req.getParameter("run");
-                    String target=path.equals("/index.html")?"/":path;
+                    String target=path;
                     if(path.equals("/archives")&&run!=null&&run.matches(UUID_PATH))target+="?run="+run;
                     req.getSession(true).setAttribute("afterLogin",target);redirect(res,"/login");return;
                 }

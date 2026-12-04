@@ -91,6 +91,23 @@ class GameLifecycleTest {
             assertEquals(disclose,rule.timeForwardOnly());assertEquals(disclose,rule.photometricNoise());
         }
     }
+    @Test void managementEditsOpenAnIndependentGameFromTheSelectedWorld(){
+        var source=store.open(population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false)),
+                new WorldStore.StationRule(true,30,120,false));
+        var keys=store.manageGame(java.util.UUID.fromString(source.gameId()));
+        var before=store.owner(keys.ownerKey());
+        var req=new org.springframework.mock.web.MockHttpServletRequest();
+        var res=new org.springframework.mock.web.MockHttpServletResponse();
+        var result=(java.util.Map<?,?>)lobby.openRevision(keys.ownerKey(),new WorldApi.Revision("moon","moon",java.util.Map.of("albedo",0.45)),req,res);
+        String id=(String)result.get("gameId");
+        assertNotEquals(source.gameId(),id);
+        assertEquals("moon",store.owner((String)result.get("ownerKey")).stationKey());
+        assertTrue(store.adminMatch((String)result.get("ownerKey")).listedOrPlayed());
+        assertTrue(store.room(id,false).accepts((String)result.get("gamePassword")));
+        assertTrue(res.getHeader("Set-Cookie").contains(id));
+        assertEquals(before,store.owner(keys.ownerKey()));
+    }
+
     @Test void endingOneGameSealsItsInvitesAndActiveRunsOnly(){
         var options=new WorldFactory.Options("solar","moon",true,null,null,null,null,false,true);
         var rule=store.newRule(options);

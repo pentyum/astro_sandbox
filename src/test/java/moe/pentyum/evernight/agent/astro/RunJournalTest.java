@@ -22,6 +22,7 @@ class RunJournalTest {
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @Autowired tools.jackson.databind.json.JsonMapper json;
     @Autowired ReplayVideo videos;
+    @Autowired ReplayFiles files;
     @Autowired org.springframework.boot.info.BuildProperties build;
 
     @Autowired Accounts accounts;
@@ -45,11 +46,19 @@ class RunJournalTest {
         videos.writeManifest(id,file);
         var manifest=json.readTree(file.toFile());
         assertEquals("0.9.0",manifest.get("gameVersion").asString());
+        assertEquals(json.valueToTree(worlds.runWorld(owner).rule()),manifest.get("stationRule"));
+        assertEquals(manifest.get("speechCacheIdentities").get("observer"),manifest.get("speechCacheIdentities").get("narrator"));
         assertEquals(build.getVersion(),manifest.get("renderVersion").asString());
         assertEquals(json.valueToTree(ReplayVideo.Settings.DEFAULT),manifest.get("settings"));
         db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.gameVersion') WHERE owner_hash=?",owner);
         videos.writeManifest(id,file);
         assertTrue(json.readTree(file.toFile()).get("gameVersion").isNull());
+        var movie=files.movie(id);
+        var hasVideo=(java.util.function.BooleanSupplier)()->{
+            var matches=(List<?>)journal.list("all",id,0,1L).get("items");
+            return Boolean.TRUE.equals(((Map<?,?>)matches.getFirst()).get("hasVideo"));
+        };
+        assertFalse(hasVideo.getAsBoolean());
         videos.queue(id,false,null);
         db.update("UPDATE observatory_video SET state='ready' WHERE run_id=?",id);
         assertEquals("ready",videos.queue(id,false,null).status());
@@ -63,7 +72,18 @@ class RunJournalTest {
         videos.writeManifest(id,file);
         assertEquals(json.valueToTree(settings),json.readTree(file.toFile()).get("settings"));
         db.update("UPDATE observatory_video SET state='failed' WHERE run_id=?",id);
-        assertEquals(settings,videos.queue(id,false,null).settings());
+        var retried=videos.queue(id,false,null);
+        assertEquals(settings,retried.settings());
+        db.update("UPDATE observatory_video SET state='rendering',bytes=2048 WHERE task_id=?",retried.taskId());
+        assertFalse(hasVideo.getAsBoolean());
+        java.nio.file.Files.write(movie,new byte[2048]);
+        assertTrue(hasVideo.getAsBoolean());
+        videos.cancel(UUID.fromString(retried.taskId()),new Accounts.User(1,"admin",true));
+        assertEquals("cancelling",videos.queue(id,true,null).status());
+        assertEquals(2048,videos.status(id).bytes());
+        assertTrue(hasVideo.getAsBoolean());
+        java.nio.file.Files.delete(movie);
+        assertFalse(hasVideo.getAsBoolean());
         assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(4,20,0.85)));
         assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(1,24,0.85)));
         assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(1,20,-2)));
