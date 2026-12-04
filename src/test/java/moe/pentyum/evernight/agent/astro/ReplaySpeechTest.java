@@ -37,6 +37,20 @@ class ReplaySpeechTest {
         assertFalse(speech.options("cosyvoice").available());
     }
 
+    @Test void savedSpeedIsConvertedOnceAndNewJobsUseDurationFactor(){
+        var json=JsonMapper.builder().build();
+        var legacy=json.readValue("{\"speechSpeed\":1.25,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
+        assertEquals(0.8,legacy.durationFactor());
+        var stored=json.valueToTree(legacy);
+        assertEquals(0.8,stored.get("durationFactor").asDouble());
+        assertFalse(stored.has("speechSpeed"));
+        assertEquals(legacy,json.treeToValue(stored,ReplayVideo.Settings.class));
+        var current=json.readValue("{\"durationFactor\":2,\"speechSpeed\":2,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
+        assertEquals(2.0,current.durationFactor());
+        var invalid=json.readValue("{\"durationFactor\":0,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
+        assertThrows(ResponseStatusException.class,invalid::validate);
+    }
+
     @Test void migratesUniqueLegacyAddressAndRespectsExplicitDisable(@TempDir Path dir)throws Exception{
         var settings=Files.createDirectories(dir.resolve(".settings"));
         Files.writeString(settings.resolve("qwen3-tts.url"),"http://localhost:7860/");

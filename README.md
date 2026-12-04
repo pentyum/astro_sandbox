@@ -1,8 +1,8 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.1.5。[进入原星观测台](https://protostar.pentyum.moe/) · [更新日志](CHANGELOG.md)
+当前版本为 1.2.0。[进入原星观测台](https://protostar.pentyum.moe/) · [更新日志](CHANGELOG.md)
 
-观众输入观众密码后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员从首页标题栏选择「管理员登录」后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
+用户登录账号后打开[直播](http://127.0.0.1:8766/watch)，可选择正在观测的 Agent。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员进入管理台后，可选择恒星系范围、真实天体和落点类型。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。银河视图允许输入日心银道直角坐标，单位为 pc。
 
 ## 开局与数据库
 
@@ -12,7 +12,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 接口
 
-观测台默认监听 `0.0.0.0:8766`。网页、管理员登录（`/login`）和 Agent HTTP 接口（`/api/agent/`）共用此端口。前端的「复制提示词」使用浏览器当前访问入口的协议、主机、端口和部署路径生成手册 URL，邀请密钥放在 Authorization 请求头。每次登记只签发一枚运行密钥 `runKey`。
+观测台默认监听 `0.0.0.0:8766`。网页统一从 `/login` 登录。提示词包含实际访问入口的手册 URL、当前对局编号和用户所选的平台 API Key。
 
 | 接口 | 用途 |
 |---|---|
@@ -22,11 +22,11 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `GET /api/watch/games`、`GET /api/watch/games/{id}/runs` | 登录观众查询开放对局和指定对局的 Agent 名单 |
 | `POST /api/watch/games`、`/{id}/invite`、`/{id}/close`（后两者相对 `/api/watch/games`） | 创建对局、签发加入邀请、验证结束密码并结束对局 |
 | `GET /api/agent/AGENT.md`、`GET /api/agent/astro.py`、`GET /api/agent/manifest` | 下载玩家手册与 Python 客户端，或读取文件大小和 SHA-256 校验值。阅读手册不创建运行。 |
-| `POST /api/agent/runs` | 对局邀请密钥。必须上报 `name`、`harness`、`model`，领取独立的 `runKey` |
-| `POST /api/agent/steps` | 运行密钥。提交一次观测、笔记、阶段结论或最终结论 |
-| `GET /api/agent/run`、`/api/agent/catalog` | 运行密钥。读取运行状态、重读最近一次已保存的星表 |
-| `GET /api/archives`、`/api/archives/{id}` | 管理员分页搜索所有运行。观众登录并持有本次 runKey 后可读真值时间线 |
-| `GET /api/replay/runs/{id}`、`/api/replay/runs/{id}/steps/{step}/response` | 网页验证本次 runKey 后读取 Agent 视角的时间线和逐步原始回复。时间线支持 `after` 增量更新 |
+| `POST /api/agent/runs` | 用平台 Bearer Key 和 `X-Astro-Game` 登记，提交 `name`、`harness`、`model`，返回 `runId` 和账号复盘链接 |
+| `POST /api/agent/steps` | 使用同一平台 Key 和 `X-Astro-Run` 提交观测、笔记、阶段结论或最终结论 |
+| `GET /api/agent/run`、`/api/agent/catalog` | 使用同一平台 Key 和运行编号读取状态、规则与最近观测 |
+| `GET /api/account/keys`、`POST /api/account/keys` | 列出及生成自己的平台 Key；`PUT /api/account/keys/{id}/default` 设为默认，`DELETE /api/account/keys/{id}` 撤销 |
+| `GET /api/archives` | 查询账号名下的存档；管理员可指定 `userId` 筛选 |
 | `GET /api/world/targets`、`/api/world/target` | 管理员使用本局密钥搜索或定位真实天体 |
 | `GET /api/population`、`POST /api/population/regenerate` | 管理员读取或显式发布生成配置 |
 
@@ -42,15 +42,15 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 | 身份 | 入口和权限 |
 |---|---|
-| 管理员 | 在本机或公网网页的「管理员登录」输入管理员密码。管理所有运行、归档、视频、对局及行星生成参数，在存档中可选择「管理本局」。 |
-| 未登录访客 | 首页进入 `/observe`，未入局时显示当前时刻的杭州地平星空。可调整地球经纬度和北京时间，或同步系统时间。预览接口 `GET /api/observe/earth` 按次编号，返回与 Agent 相同的匿名观测字段。点选可读取该时刻的方位角、地平高度角、视星等、视向速度、角直径及可用的光谱型和亮面比例。在 `/replay` 输入 runKey 后，可查看该运行的进度、观测目的、理由、结论、逐步编号和原始星表。运行中每约 2.5 秒更新进度。全局直播名单、真实天体映射及视频需要额外权限。 |
-| 持 key 的登录用户 | 观众密码和本次 runKey 同时有效时，可逐步查看真值、完整可见天空和真实天体引用。本次运行结束后可生成或下载本次视频。 |
-| 观众 | 在 `/spectator/login` 输入观众密码后进入 `/watch`，选择任一活跃运行观看最新天区、真实天体、观测理由和结论。直播仅推送连接后的新步骤。自由浏览默认从杭州（北纬 30.2741°、东经 120.1551°）开始。可按北京时间（UTC+8）选择日期和时刻，或按分钟、小时、天和周前进及回退。勾选「同步系统时间」后，时钟跟随浏览器设备的当前时间，天球约每 5 秒刷新一次。 |
-| Agent | 对局邀请用于注册，runKey 用于提交及重读自己的匿名观测。Agent 通过同一站点的 `/api/agent/` 访问。 |
+| 管理员 | 通过统一登录进入管理台、管理所有存档及音色库，按所属用户筛选存档，在个人账号页签发一次性注册邀请码。 |
+| 未登录访客 | 在 `/observe` 浏览杭州的匿名星空，调整观测时间和站点，点选天体查看公开观测字段。 |
+| 登录用户 | 使用一次性邀请码注册后，可查看上帝视角直播、开局并选取自己的平台 API Key 复制提示词。在观测存档中回放名下运行及生成视频。 |
+| Agent | 使用用户提供的平台 API Key 和对局编号加入；提交步骤时携带同一枚 Key 和公开运行编号。API Key 无法登录网页或读取真值。 |
+
 
 观众在页面上方选择对局，左侧的本局 Agent 名单每约 2.4 秒刷新，点击可切换直播。天球上方可以查找可见天体。右侧显示当前落点的温度与详细参数，默认展开物理性质，点击组名可展开轨道或自转与历法。空局等待 Agent 加入时，天球和右侧天体资料取自该局保存的落点，初始经纬度和时刻与 Agent 开局一致。在恒星系全览的右栏选择「跟随天体」，再点「移动到该天体」即可沿用当前经纬度和时刻，从所选天体浏览地平天球。观众也可从直播进入该恒星系自由浏览，点名单中的 Agent 返回直播。「杭州此刻」回到当前北京时间的地球杭州站。每行显示 Agent 署名、最近步骤、自报的模型和 Harness、恒星系、落点天体及当前站点经纬度。卫星落点同时显示母行星。模型图标按自报的模型标识匹配，未匹配时显示模型名缩写。图标随服务分发，来源为 [Lobe Icons 2.13.0](https://github.com/lobehub/lobe-icons/tree/141ca93e765a089fe445164614751e507d9b27b2)，附 [MIT 许可](src/main/resources/static/vendor/model-icons/LICENSE.txt)。
 
-对局可以有多个 Agent，各自领取本次运行的 `runKey`。Agent 登记后须立即将 `runKey` 和 `replayUrl` 转交给用户。Agent 通过 Bearer 请求头使用此 key；用户可直接在复盘网页输入同一枚 key（`POST /api/replay/session` 的 JSON 字段为 `runKey`）。因此，持有 runKey 的人也能以该 Agent 的身份提交步骤和最终结论。观众密码应单独交给人类，避免让 Agent 读取密码文件或已登录浏览器会话。访客在同一浏览器补登观众后可继续同一局的真值回放。退出本局会移除本次运行授权；退出登录会清除整个浏览器会话。
+一个账号可创建多枚平台 API Key，一枚 Key 可供多个 Agent 登记独立运行。创建首枚 Key 时自动设为默认；在个人账号中可切换或删除。撤销 Key 后，用户仍拥有该 Key 产生的存档。
 
 直播名单的来源 IP 取最近一次提交的连接地址，尚无提交时显示登记 IP。时间不可倒退的对局还独立记录每位 Agent 的观测跨度 `elapsedObservationSeconds`（秒），从开局 `t=0` 到最后一次成功观测的开快门时刻。直播、状态和复盘分别展示观测跨度与累计曝光；已有运行可从保存的观测步骤计算。
 
@@ -84,21 +84,23 @@ Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。�
 
 观众和管理员的开局表单均通过 `GET /api/watch/rule-definitions` 读取规则目录及默认值。Agent 登记与查询状态时读取本局已经确定的规则。
 
-开局时显示独立的本局结束密码，并在创建浏览器中设置限定此局路径的 HttpOnly、SameSite=Strict cookie。在该浏览器确认结束即可；换浏览器时需先登录观众并输入相同的本局密码。请单独保存结束密码。邀请与 runKey 只用于 Agent 加入、观测或复盘。结束对局后，正在运行的 Agent 各自收到系统的「对局结束」步骤，已结算的运行和历史观测继续保留。
+开局时显示独立的本局结束密码，并在创建浏览器中设置限定此局路径的 HttpOnly、SameSite=Strict cookie。在该浏览器确认结束即可；换浏览器时需先登录账号并输入相同的本局密码。请单独保存结束密码。结束对局后，正在运行的 Agent 各自收到系统的「对局结束」步骤，已结算的运行和历史观测继续保留。
 
 ## Agent 运行、存档与回放
 
-Agent 在邀请指定的地址读取手册，用同一邀请登记并领取自己的 `runKey`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
+Agent 在邀请指定的地址读取手册，用邀请中的平台 Key 和对局编号登记并领取 `runId`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
 
-管理员的[观测存档](http://127.0.0.1:8766/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑模型与 Harness」可修正本次运行的名称，支持单独修改一项。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。复盘默认打开「网页回放」。管理员及持本局 runKey 的已登录观众可切换到「配音视频」，设置配音语速（0.5 至 2 倍）、帧率（默认 30 fps，另可选 15 或 20 fps）和天球转场时长（0.25 至 2 秒）。运行结束后可生成 MP4，并在该选项卡预览和下载。视频默认使用 HarmonyOS Sans SC。渲染器通过 Fontconfig 选择常规与粗体字重，缺少该字体时优先使用 Noto Sans CJK SC。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。重新生成期间仍可预览上一次成功生成的成片。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
+管理员的[观测存档](http://127.0.0.1:8766/archives)可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑模型与 Harness」可修正本次运行的名称，支持单独修改一项。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。引用会回到原观测并选中天体。复盘默认打开「网页回放」。管理员和该存档所属用户可切换到「配音视频」，设置配音时长倍率（0.5 至 2 倍）、帧率（默认 30 fps，另可选 15 或 20 fps）和天球转场时长（0.25 至 2 秒）。运行结束后可生成 MP4，并在该选项卡预览和下载。视频默认使用 HarmonyOS Sans SC。渲染器通过 Fontconfig 选择常规与粗体字重，缺少该字体时优先使用 Noto Sans CJK SC。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。重新生成期间仍可预览上一次成功生成的成片。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
 
-管理员在观测存档中打开「配音视频」，点击「配音设置」里的「管理配音服务」，即可在弹窗中为所有 Gradio 引擎保存一个地址，或填写火山引擎官方语音 3.0 API Key。也可通过服务环境变量 `VOLCENGINE_TTS_API_KEY` 提供密钥。升级时会自动沿用旧配置中唯一的地址。如果旧配置有多个不同地址，弹窗会提示管理员选择。
+在「个人账号 → 我的配音服务」或存档的「配音视频 → 管理配音服务」设置当前账号的 Gradio 地址和火山官方 API Key。普通账号可连接公网 HTTP(S) Gradio 服务，也可明确填写本机 Qwen3 地址 `http://127.0.0.1:7860`。后台使用发起生成请求的账号配置，密钥保存在服务端。
 
 「音色管理」在新标签页打开，支持导入参考录音和 Qwen3 PT 文件、通过 Qwen3 Base 服务克隆音色、试听、下载、编辑参考原文和删除音色。管理员还可搜索、启用或隐藏火山音色。两个项目通过 `evernight-video` 的 `VoiceLibrary` 管理音色，通过 `TtsDetector` 自动识别配音服务，各自保存音色并提供管理页面。
 
-持本局授权的观众可在「配音视频 → 配音设置」分别选择开场旁白和观测者的引擎与音色。输入音色名称或 ID 可筛选候选项。保存 Gradio 地址后会探测服务并切换到识别出的引擎，两组音色仍可独立修改。新视频优先选择识别出的 Gradio 服务，无法识别时使用离线 MeloTTS。开场旁白朗读「欢迎收看长夜月原星观测台，本局观测者为运行在〔Harness〕中的〔模型名〕。」并代入本局登记信息，之后每一步都用观测者音色。更新音色库后点击「刷新音色」。所选角色使用云端合成时，其台词将发送给供应商，并按账号计费。
+持本局授权的观众可在「配音视频 → 配音设置」分别选择开场旁白和观测者的引擎与音色。两者共用配音时长倍率 `durationFactor`，与狼人杀的时长系数一致，默认 1×。同一句台词在 0.5× 时的朗读时间约减半，在 2× 时约加倍。读取旧存档时会将速度倍率 `speechSpeed` 换算为对应的时长倍率。输入音色名称或 ID 可筛选候选项。保存 Gradio 地址后会探测服务并切换到识别出的引擎，两组音色仍可独立修改。每次进入「配音视频」或在该选项卡切换存档，页面都会为可编辑的视频探测当前 Gradio 服务，并为两个角色选中识别出的引擎。无法识别时使用离线 MeloTTS。排队和生成中的视频显示入队时的配音设置。开场旁白朗读「欢迎收看长夜月原星观测台，本局观测者为运行在〔Harness〕中的〔模型名〕。」并代入本局登记信息，之后每一步都用观测者音色。更新音色库后点击「刷新音色」。所选角色使用云端合成时，其台词将发送给供应商，并按账号计费。
 
-配音服务地址、导入音色和火山凭据保存在 `ASTRO_TTS_LIBRARY`（默认 `~/.local/share/astro-observatory/speech`）。入队时保存选用的引擎、音色和服务器地址。密钥单独保存在服务端。天文符号的朗读替换由 `tools/render_replay.py` 在构造合成清单时处理。狼人杀保留自己的发言替换规则及豆包聊天网页配音。
+可供选择的音色由管理员在「观测存档 → 音色管理」维护。初始管理员沿用 `ASTRO_TTS_LIBRARY` 中原有配置，其他账号的设置保存在该目录下的 `accounts/<用户编号>`。天文符号的朗读替换由 `tools/render_replay.py` 负责。
+
+原星观测台在生成配音前用 FFmpeg 试编 H.264，依次尝试 VA-API 渲染设备和 NVIDIA NVENC。整部回放使用同一个硬件编码器，任务日志记录编码器和设备。可通过服务端环境变量 `ASTRO_VIDEO_ENCODER` 指定 `auto`（默认）、`h264_vaapi` 或 `h264_nvenc`。硬件探测全部失败时，任务结束并记录 FFmpeg 错误。`evernight-video` 拼接已编码的分镜并封装 MP4。狼人杀在自己的浏览器渲染器中通过 WebCodecs 选择编码器。
 
 完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
@@ -149,7 +151,7 @@ mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.1.5.jar
+java -jar target/observatory-1.2.0.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。
@@ -165,11 +167,11 @@ Gaia DR4 首批增补使用近邻星动力学表自带的 DR3 编号与文献光
 ```
 
 
-## 管理口令与观测规则
+## 用户账号与观测规则
 
-观众密码首次启动时随机生成，保存在 `~/.config/astro-observatory/spectator-password`，文件权限为 `0600`。可用 `ASTRO_SPECTATOR_PASSWORD_FILE` 指定已有的密码文件，重启服务后生效。面向公网使用 HTTPS 传输密码、密钥和浏览器会话。
+首次启动时建立用户名 `admin`，随机初始密码写入 `~/.config/astro-observatory/accounts/initial-admin-password`（0600）。可用 `ASTRO_ACCOUNT_HOME` 指定凭据目录。管理员登录后在「个人账号」生成一次性注册邀请码；用户在登录页展开注册表单。迁移前的存档和原有配音设置统一归初始管理员。
 
-管理员口令保存在 `~/.config/astro-observatory/admin-password`，可用 `ASTRO_ADMIN_PASSWORD_FILE` 指定口令文件。升级时，服务会将旧的默认文件 `player-password` 改名并沿用原口令；已有的 `admin-password` 优先。浏览器会话空闲 8 小时后失效。Agent 令牌只用于 Agent 接口。
+账号和运行归属保存在 MySQL。平台 Key 使用摘要进行认证，并使用服务器密钥加密存储，以便用户再次复制提示词。备份时一并保存账号目录中的 `encryption-key` 和配音配置目录。
 
 新局默认勾选「观测时间不可倒退」。管理员开局 `POST /api/worlds` 和已登录观众开局 `POST /api/watch/games` 的 JSON 均接受 `"timeForwardOnly":true`；登记或查询运行时可从 `stationRule.timeForwardOnly` 读取。开启后，每个 Agent 的时钟独立从 `t=0` 开始，以最近一次成功观测的时刻为下限。同一时刻可以更换天区，省略 `t` 则沿用当前时刻。倒退请求返回 HTTP 422，步骤数和时钟保持不变。关闭时每轮均可自由设置合法时刻。已有对局沿用保存的设置。
 

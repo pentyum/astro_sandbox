@@ -7,11 +7,11 @@
 <script defer src="/protocol.js"></script><script defer src="/station-facts.js"></script><script defer src="/app.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script>
 </head><body x-data="observatory" @keydown.escape.window="panel=''; picked=null">
 <header class="mast"><div class="brand"><span class="mark" aria-hidden="true">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div>
-<div class="head-actions"><a class="view-link" href="/watch">观众直播</a><a class="view-link" href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button class="primary" :disabled="initializing || submitting" @click="panel='new';prepareGameForm()">＋ 新开一局</button><form method="post" action="/logout"><button>退出登录</button></form></div></header>
+<div class="head-actions"><a class="view-link" href="/account">个人账号</a><a class="view-link" href="/watch">观众直播</a><a class="view-link archive-link" href="/archives">观测存档</a><button class="outline" @click="goObserver()">观测者视图</button><button class="primary" :disabled="initializing || submitting" @click="panel='new';prepareGameForm()">＋ 新开一局</button><form method="post" action="/logout"><button>退出登录</button></form></div></header>
 <main><section class="lobby-bar" x-show="currentMatch" x-cloak aria-label="当前对局">
 <div>当前对局 <strong x-text="world?.title"></strong> · <span :title="currentMatch?.id" x-text="currentMatch?.id.slice(0,8)"></span></div>
 <span class="note" x-show="currentMatch && !currentMatch.open">已结束</span>
-<div x-show="gameId"><button @click="copyInvite()" :disabled="inviting" x-text="copied?'已复制提示词':'复制提示词'"></button></div></section>
+<div x-show="gameId"><label>平台 API Key<select x-init="loadPlatformKeys()" @focus="loadPlatformKeys()" x-model="platformKey" @change="clearInvitation()"><template x-for="k in platformKeys" :key="k.id"><option :value="k.id" :selected="platformKey===k.id" x-text="k.name+(k.isDefault?'（默认）':'')"></option></template></select></label><button @click="copyInvite()" :disabled="inviting" x-text="copied?'已复制提示词':'复制提示词'"></button></div></section>
 <section class="sidecard lobby-secret" x-cloak x-show="gameId && keys?.gamePassword"><label>本局结束密码<input type="password" readonly :value="keys?.gamePassword" @focus="$event.target.select()"></label><p class="note">本浏览器已记住密码。</p></section>
 <div x-html="inviteDetails"></div>
 <div class="page-title"><div><p class="eyebrow">管理工作台</p><h1 x-text="mode==='sky'?'地面天球':mode==='orbit'?'恒星系全览':'银道巡览'"></h1></div>

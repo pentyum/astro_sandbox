@@ -24,13 +24,22 @@ class RunJournalTest {
     @Autowired ReplayVideo videos;
     @Autowired org.springframework.boot.info.BuildProperties build;
 
+    @Autowired Accounts accounts;
+    private String testBearer;
+    private java.util.Map<String,Object> register(String invitation,String ip,RunJournal.Registration registration){
+        if(testBearer==null){
+            var key=accounts.createKey(1,"测试");
+            testBearer="Bearer "+accounts.secret(1,key.id());
+        }
+        return journal.register(worlds.inviteOwner(RunJournal.bearer(invitation)),accounts.agent(testBearer),ip,registration);
+    }
     @Test void manifestKeepsTheOpeningVersionWhenRenderedWithANewerBuild(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
         var invite=invitation();
         byte[] owner=worlds.inviteOwner(invite.substring(7));
         assertEquals(build.getVersion(),worlds.runWorld(owner).gameVersion());
-        var joined=journal.register(invite,REG_IP,new RunJournal.Registration("巡天","HTTP","test"));
+        var joined=register(invite,REG_IP,new RunJournal.Registration("巡天","HTTP","test"));
         String id=(String)joined.get("runId");
-        journal.submit("Bearer "+joined.get("runKey"),STEP_IP,null,statement("final","完成"));
+        journal.submit((String)joined.get("runId"),STEP_IP,null,statement("final","完成"));
         db.update("UPDATE observatory_world SET settings=JSON_SET(settings,'$.gameVersion','0.9.0') WHERE owner_hash=?",owner);
         var file=temp.resolve("replay.json");
         videos.writeManifest(id,file);
@@ -74,8 +83,8 @@ class RunJournalTest {
     @Test void exposureBenchmarkCountsAcceptedShutterTimeForEachRunExactlyOnce() throws Exception {
         var reg=new RunJournal.Registration("巡天","test","test");
         var invite=invitation();
-        var a=journal.register(invite,REG_IP,reg);String key="Bearer "+a.get("runKey"),id=(String)a.get("runId");
-        var b=journal.register(invite,REG_IP,reg);String other="Bearer "+b.get("runKey");
+        var a=register(invite,REG_IP,reg);String key=(String)a.get("runId"),id=(String)a.get("runId");
+        var b=register(invite,REG_IP,reg);String other=(String)b.get("runId");
         String template="""
                 {"type":"observation","thought":"计时","reason":"曝光测试","mag":-30,"radius":0.01,"exposureSeconds":%s}
                 """;
@@ -83,7 +92,7 @@ class RunJournalTest {
         var second=json.readValue(template.formatted("0.250"),RunJournal.Action.class);
         var api=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(journalApi).build();
         api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/agent/steps")
-                .header("Authorization",key).header("Idempotency-Key","one").contentType("application/json")
+                .header("Authorization",testBearer).header("X-Astro-Run",id).header("Idempotency-Key","one").contentType("application/json")
                 .content(template.formatted("0.125")))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalExposureSeconds").value(.125))
@@ -113,9 +122,9 @@ class RunJournalTest {
     @Test void forwardOnlyBenchmarkUsesEachRunsLastAcceptedShutterStart(){
         String invite=invitation(true);
         var registration=new RunJournal.Registration("跨度测试","test","test");
-        var a=journal.register(invite,REG_IP,registration);
-        var b=journal.register(invite,REG_IP,registration);
-        String token="Bearer "+a.get("runKey"),id=(String)a.get("runId");
+        var a=register(invite,REG_IP,registration);
+        var b=register(invite,REG_IP,registration);
+        String token=(String)a.get("runId"),id=(String)a.get("runId");
         assertEquals(0d,a.get("elapsedObservationSeconds"));
         var first=observation("首次观测",900.25,null);
         var later=observation("复测",2400.5,null);
@@ -129,8 +138,8 @@ class RunJournalTest {
         assertEquals(2400.5,journal.status(token).get("elapsedObservationSeconds"));
         assertEquals(2400.5,journal.archive(id).get("elapsedObservationSeconds"));
         assertEquals(2400.5,journal.agentTimeline(id,3).elapsedObservationSeconds());
-        assertEquals(0d,journal.status("Bearer "+b.get("runKey")).get("elapsedObservationSeconds"));
-        assertNull(journal.register(invitation(false),REG_IP,registration).get("elapsedObservationSeconds"));
+        assertEquals(0d,journal.status((String)b.get("runId")).get("elapsedObservationSeconds"));
+        assertNull(register(invitation(false),REG_IP,registration).get("elapsedObservationSeconds"));
     }
 
     @Test void johnsonVIsTheOnlyReportedBandAndMissingPhotometryDoesNotBecomeAReading(){
@@ -140,8 +149,8 @@ class RunJournalTest {
         var world=population.draw(json.treeToValue(opt,WorldFactory.Options.class));
         assertEquals(Bands.SUN_V,world.body("primary").absV());
         var invite=worlds.save(world,new WorldStore.StationRule(WorldStore.Movement.fixed,30,120,false,true,true));
-        var reg=journal.register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("V","test","model"));
-        String token="Bearer "+reg.get("runKey");
+        var reg=register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("V","test","model"));
+        String token=(String)reg.get("runId");
         var action=json.readValue("{\"type\":\"observation\",\"thought\":\"test\",\"reason\":\"V only\",\"band\":\"V\",\"exposureSeconds\":60}",RunJournal.Action.class);
         var reply=journal.submit(token,STEP_IP,"V",action);
         assertEquals(CatalogDetector.Band.V,reply.observation().band());
@@ -166,10 +175,10 @@ class RunJournalTest {
                 {"area":"solar","target":"planet","photometricNoise":true,"fluxNoisePercent":2.5,"allowDaylightObservation":true}
                 """,WorldFactory.Options.class);
         var keys=worlds.save(population.draw(options),ObservationRules.startingAt(options,20,10));
-        var registered=journal.register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("测光","test","test"));
+        var registered=register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("测光","test","test"));
         var rule=(WorldStore.AgentRule)registered.get("stationRule");
         assertTrue(rule.photometricNoise());assertEquals(2.5,rule.fluxNoisePercent());
-        String id=(String)registered.get("runId"),token="Bearer "+registered.get("runKey");
+        String id=(String)registered.get("runId"),token=(String)registered.get("runId");
         var request=new RunJournal.Action("observation","测颜色","同站同刻复测",null,0d,null,null,null,null,180d,8d,null,null,CatalogDetector.Band.RP);
         var first=journal.submit(token,STEP_IP,"first",request);
         var second=journal.submit(token,STEP_IP,"second",request);
@@ -204,8 +213,8 @@ class RunJournalTest {
         assertFalse(old.photometricNoise());assertEquals(1,old.fluxNoisePercent());
     }
     @Test void multilineTextSurvivesJsonSubmissionAndBothReplayViews() {
-        var run=journal.register(invitation(),REG_IP,new RunJournal.Registration("巡天","astro.py","model"));
-        String id=(String)run.get("runId"),token="Bearer "+run.get("runKey");
+        var run=register(invitation(),REG_IP,new RunJournal.Registration("巡天","astro.py","model"));
+        String id=(String)run.get("runId"),token=(String)run.get("runId");
         String thought="测量方位变化。\n\n比较两个时刻。", reason="第一行。\n第二行。";
         var fields=Map.of("type","observation","thought",thought,"reason",reason);
         var observation=json.readValue(json.writeValueAsString(fields),RunJournal.Action.class);
@@ -232,8 +241,8 @@ class RunJournalTest {
         assertFalse(rule.allowDaylightObservation());
         assertTrue(rule.allowWebSearch());
         var keys=worlds.save(earth,rule);
-        var reg=journal.register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("昼夜","test","test"));
-        String token="Bearer "+reg.get("runKey");
+        var reg=register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("昼夜","test","test"));
+        String token=(String)reg.get("runId");
         assertEquals(rule.forAgent(),reg.get("stationRule"));
         // Find a daytime longitude at the epoch; the opposite site is in darkness.
         double sun=sky.locate(sky.context(earth,0,0,0),"body:primary").alt_deg();
@@ -248,8 +257,8 @@ class RunJournalTest {
         assertEquals(baseline,journal.submit(token,STEP_IP,"night",observation("首次夜测",0d,night)));
         var enabled=json.readValue("{\"allowDaylightObservation\":true}",WorldFactory.Options.class);
         var allowed=worlds.save(earth,ObservationRules.startingAt(enabled,0,day));
-        var other=journal.register("Bearer "+allowed.agentKey(),REG_IP,new RunJournal.Registration("日间","test","test"));
-        assertNotNull(journal.submit("Bearer "+other.get("runKey"),STEP_IP,null,observation("白天",0d,null)).observation());
+        var other=register("Bearer "+allowed.agentKey(),REG_IP,new RunJournal.Registration("日间","test","test"));
+        assertNotNull(journal.submit((String)other.get("runId"),STEP_IP,null,observation("白天",0d,null)).observation());
 
         db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation','$.stationRule.allowWebSearch','$.stationRule.revealLandingScope','$.stationRule.landingScope') WHERE owner_hash=?",
                 worlds.inviteOwner(keys.agentKey()));
@@ -336,8 +345,8 @@ class RunJournalTest {
         var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
         var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
         var invite=worlds.save(earth,new WorldStore.StationRule(WorldStore.Movement.coordinates,0,0,false,true,true));
-        var registered=journal.register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("测量","测试","测试"));
-        String id=(String)registered.get("runId"),token="Bearer "+registered.get("runKey");
+        var registered=register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("测量","测试","测试"));
+        String id=(String)registered.get("runId"),token=(String)registered.get("runId");
         var action=new RunJournal.Action("observation","测量天体运动","全天基准",null,0d,null,null,null,null,180d,6d,null);
         var reply=journal.submit(token,STEP_IP,"rv",action);
         var sources=reply.observation().sources();
@@ -364,30 +373,24 @@ class RunJournalTest {
     }
     @Test void registrationRequiresBothFieldsAndIsSearchable() {
         String invite=invitation();
-        assertThrows(ResponseStatusException.class,()->journal.register(invite,REG_IP,new RunJournal.Registration("试验",null,"模型")));
-        assertThrows(ResponseStatusException.class,()->journal.register(invite,REG_IP,new RunJournal.Registration("试验","框架"," ")));
-        var registered=journal.register(invite,REG_IP,new RunJournal.Registration("同名","框架甲","模型甲"));
-        var other=journal.register(invite,REG_IP,new RunJournal.Registration("同名","框架乙","模型乙"));
+        assertThrows(ResponseStatusException.class,()->register(invite,REG_IP,new RunJournal.Registration("试验",null,"模型")));
+        assertThrows(ResponseStatusException.class,()->register(invite,REG_IP,new RunJournal.Registration("试验","框架"," ")));
+        var registered=register(invite,REG_IP,new RunJournal.Registration("同名","框架甲","模型甲"));
+        var other=register(invite,REG_IP,new RunJournal.Registration("同名","框架乙","模型乙"));
         assertNotEquals(registered.get("runId"),other.get("runId"));
-        String runKey=(String)registered.get("runKey");
-        assertNotEquals(runKey,other.get("runKey"));
-        assertEquals(registered.get("runId"),journal.redeem(runKey));
-        assertEquals(runKey,journal.status("Bearer "+runKey).get("runKey"));
-        assertFalse(registered.containsKey("sessionKey"));
-        assertThrows(ResponseStatusException.class,()->journal.redeem("replay_"+"A".repeat(43)));
-        assertThrows(ResponseStatusException.class,()->journal.redeem(invite));
+        assertFalse(registered.containsKey("runKey"));
         String id=(String)registered.get("runId");
-        var result=(List<?>)journal.list("all","模型甲",0).get("items");
+        var result=(List<?>)journal.list("all","模型甲",0,null).get("items");
         assertTrue(result.stream().anyMatch(obj->id.equals(((Map<?,?>)obj).get("id"))));
         assertEquals("框架甲",journal.archive(id).get("harness"));
         assertEquals(REG_IP,journal.archive(id).get("registrationIp"));
         assertFalse(registered.containsKey("registrationIp"));
-        assertEquals("模型乙",journal.status("Bearer "+other.get("runKey")).get("model"));
+        assertEquals("模型乙",journal.status((String)other.get("runId")).get("model"));
         assertThrows(ResponseStatusException.class,()->journal.status(invite));
     }
     @Test void adminCanCorrectIdentityAfterFilingAndFillMissingLegacyNames(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)throws Exception {
-        var run=journal.register(invitation(),REG_IP,new RunJournal.Registration("巡天","旧框架","旧模型"));
-        String id=(String)run.get("runId"),auth="Bearer "+run.get("runKey");
+        var run=register(invitation(),REG_IP,new RunJournal.Registration("巡天","旧框架","旧模型"));
+        String id=(String)run.get("runId"),auth=(String)run.get("runId");
         journal.submit(auth,STEP_IP,null,statement("final","完成"));
         journal.file(id,true);
         var uuid=UUID.fromString(id);
@@ -401,7 +404,7 @@ class RunJournalTest {
         assertEquals(REG_IP,journal.archive(id).get("registrationIp"));
         assertEquals("修正模型",journal.agentTimeline(id,0).model());
         assertEquals("修正框架",journal.status(auth).get("harness"));
-        var hits=(List<?>)journal.list("archived","修正框架",0).get("items");
+        var hits=(List<?>)journal.list("archived","修正框架",0,null).get("items");
         assertTrue(hits.stream().anyMatch(hit->id.equals(((Map<?,?>)hit).get("id"))));
         var file=temp.resolve("manifest.json");
         videos.writeManifest(id,file);
@@ -418,8 +421,8 @@ class RunJournalTest {
     @Test void forwardOnlyObservationsUseEachRunsLastAcceptedTime() {
         var reg=new RunJournal.Registration("巡天","test harness","test model");
         String invite=invitation(true);
-        String a="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
-        String b="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
+        String a=(String)register(invite,REG_IP,reg).get("runId");
+        String b=(String)register(invite,REG_IP,reg).get("runId");
         assertEquals(422,assertThrows(ResponseStatusException.class,
                 ()->journal.submit(a,STEP_IP,null,observation("开局前",-1d,null))).getStatusCode().value());
         var first=observation("首测",0d,null);
@@ -434,7 +437,7 @@ class RunJournalTest {
         assertEquals(5,journal.status(a).get("steps"));
         assertEquals(12.5,journal.latest(a).t_seconds());
         assertEquals(2d,journal.submit(b,STEP_IP,null,observation("另一条时间线",2d,null)).observation().t_seconds());
-        String free="Bearer "+journal.register(invitation(false),REG_IP,reg).get("runKey");
+        String free=(String)register(invitation(false),REG_IP,reg).get("runId");
         journal.submit(free,STEP_IP,null,observation("基准",4d,null));
         assertEquals(-2d,journal.submit(free,STEP_IP,null,observation("历史时刻",-2d,null)).observation().t_seconds());
     }
@@ -450,8 +453,8 @@ class RunJournalTest {
                 var rule=new WorldStore.StationRule(mode,0,145,false,reveal,true);
                 var keys=worlds.save(moon,rule);
                 String invite="Bearer "+keys.agentKey();
-                var registered=journal.register(invite,REG_IP,reg);
-                String token="Bearer "+registered.get("runKey"),id=(String)registered.get("runId");
+                var registered=register(invite,REG_IP,reg);
+                String token=(String)registered.get("runId"),id=(String)registered.get("runId");
                 assertEquals(rule.forAgent(),registered.get("stationRule"));
                 assertEquals(reveal?145d:null,rule.forAgent().lon());
                 assertEquals(rule.forAgent(),journal.status(token).get("stationRule"));
@@ -486,7 +489,7 @@ class RunJournalTest {
                         assertNull(journal.latest(token).station_lat_deg());
                     }
                 }
-                String second="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
+                String second=(String)register(invite,REG_IP,reg).get("runId");
                 var baseline=journal.submit(second,STEP_IP,null,observation("独立起点",null,null)).observation();
                 assertEquals(original.station_lon_deg(),baseline.station_lon_deg());
             }
@@ -506,8 +509,8 @@ class RunJournalTest {
     @Test void capturesAreNumberedAndImmutableAndReferencesArePrivate() {
         String invite=invitation();
         var reg=new RunJournal.Registration("巡天","test harness","test model");
-        var a=journal.register(invite,REG_IP,reg);String id=(String)a.get("runId"),key="Bearer "+a.get("runKey");
-        String other="Bearer "+journal.register(invite,REG_IP,reg).get("runKey");
+        var a=register(invite,REG_IP,reg);String id=(String)a.get("runId"),key=(String)a.get("runId");
+        String other=(String)register(invite,REG_IP,reg).get("runId");
         assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,null,observation(" ",0d,null)));
         assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,null,observation("改变站点",0d,12d)));
         var first=observation("全天基准",0d,null);

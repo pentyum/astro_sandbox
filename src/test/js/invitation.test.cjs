@@ -17,7 +17,7 @@ test('the invitation resolves the handbook on the entry used by the browser', ()
   ]) {
     const context = vm.createContext({location: new URL(page)});
     vm.runInContext(protocol, context);
-    const [, request, header] = context.observationPrompt('test-invite').split('\n');
+    const [, request, header] = context.observationPrompt('test-invite','game').split('\n');
     assert.equal(request, 'GET ' + guide);
     assert.equal(header, 'Authorization: Bearer test-invite');
   }
@@ -35,6 +35,7 @@ test('only the selected open game can supply the invitation shown or copied', as
   });
   vm.runInContext(protocol, context);
   const controls = context.matchInvitation();
+  controls.platformKey='chosen';
   controls.gameId = '';
   await controls.copyInvite();
   assert.equal(pending.size, 0);
@@ -43,12 +44,12 @@ test('only the selected open game can supply the invitation shown or copied', as
   controls.clearInvitation();
   controls.gameId = 'new';
   const selected = controls.copyInvite();
-  const ok = agentKey => ({ok:true,status:200,json:async () => ({agentKey})});
+  const ok = apiKey => ({ok:true,status:200,json:async () => ({apiKey})});
   pending.get('/api/watch/games/new/invite')(ok('new-key'));
   await selected;
   pending.get('/api/watch/games/old/invite')(ok('old-key'));
   await previous;
-  assert.deepEqual(copied, [context.observationPrompt('new-key')]);
+  assert.deepEqual(copied, [context.observationPrompt('new-key','new')]);
   assert.equal(controls.prompt, copied[0]);
   const afterClose = controls.copyInvite();
   pending.get('/api/watch/games/new/invite')({ok:false,status:409});

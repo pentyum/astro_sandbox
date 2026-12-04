@@ -14,6 +14,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class GameLifecycleTest {
     @Autowired WorldStore store;@Autowired Population population;@Autowired RunJournal journal;@Autowired GameLobbyApi lobby;
     @Autowired tools.jackson.databind.json.JsonMapper json;
+    @Autowired Accounts accounts;
+    private String testBearer;
+    private java.util.Map<String,Object> register(String invitation,String ip,RunJournal.Registration registration){
+        if(testBearer==null){
+            var key=accounts.createKey(1,"测试");
+            testBearer="Bearer "+accounts.secret(1,key.id());
+        }
+        return journal.register(store.inviteOwner(RunJournal.bearer(invitation)),accounts.agent(testBearer),ip,registration);
+    }
     @Test void specifiedLandingUsesTheSameRangeAndGenerationAsThePicker(){
         var small=population.search("solar","planet",true,"");
         assertEquals(0,small.minimumCharacters());assertEquals(8,small.total());assertEquals(8,small.items().size());
@@ -51,9 +60,9 @@ class GameLifecycleTest {
         assertTrue(new Population.LandingScope("any","planet",true).allowedGeneratedLandingTypes().isEmpty());
         assertNull(json.readValue("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false}",Population.LandingScope.class).catalogueStarsOnly());
         assertEquals(rule,store.invite(id).get("stationRule"));
-        var agent=journal.register("Bearer "+opened.get("agentKey"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
+        var agent=register("Bearer "+opened.get("agentKey"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
         assertEquals(rule,agent.get("stationRule"));
-        assertEquals(rule,journal.status("Bearer "+agent.get("runKey")).get("stationRule"));
+        assertEquals(rule,journal.status((String)agent.get("runId")).get("stationRule"));
         journal.closeGame(id,(String)opened.get("gamePassword"),"127.0.0.1");
         var end=journal.agentTimeline((String)agent.get("runId"),0).steps().getFirst();
         assertEquals("game_end",end.type());assertNull(end.lat());assertNull(end.lon());
@@ -68,9 +77,9 @@ class GameLifecycleTest {
                     .put("timeForwardOnly",false).put("photometricNoise",false);
             var opts=json.treeToValue(input,WorldFactory.Options.class);
             var room=store.open(population.draw(opts),store.newRule(opts));
-            var registered=journal.register("Bearer "+room.keys().agentKey(),"127.0.0.1",identity);
+            var registered=register("Bearer "+room.keys().agentKey(),"127.0.0.1",identity);
             var rule=(WorldStore.AgentRule)registered.get("stationRule");
-            assertEquals(rule,journal.status("Bearer "+registered.get("runKey")).get("stationRule"));
+            assertEquals(rule,journal.status((String)registered.get("runId")).get("stationRule"));
             assertEquals(disclose,rule.revealLandingScope());
             var fields=json.valueToTree(rule);
             if(disclose){
@@ -91,16 +100,16 @@ class GameLifecycleTest {
         var context=store.adminMatch(first.keys().ownerKey());
         assertEquals(new WorldStore.AdminMatch(first.gameId(),true,true),context);
         var reg=new RunJournal.Registration("同名","HTTP","test");String invite="Bearer "+first.keys().agentKey();
-        var a=journal.register(invite,"127.0.0.1",reg);
+        var a=register(invite,"127.0.0.1",reg);
         String alias="Bearer "+store.invite(first.gameId()).get("agentKey");
-        var b=journal.register(alias,"127.0.0.1",reg);
-        var c=journal.register("Bearer "+second.keys().agentKey(),"127.0.0.1",reg);
+        var b=register(alias,"127.0.0.1",reg);
+        var c=register("Bearer "+second.keys().agentKey(),"127.0.0.1",reg);
         var room=store.room(first.gameId(),false);
         assertEquals(2,lobby.active(room.owner()).size());assertFalse(room.accepts(first.keys().agentKey()));
-        assertFalse(room.accepts((String)a.get("runKey")));assertFalse(room.accepts(second.gamePassword()));
+        assertFalse(room.accepts((String)a.get("runId")));assertFalse(room.accepts(second.gamePassword()));
         assertThrows(ResponseStatusException.class,()->journal.closeGame(first.gameId(),second.gamePassword(),"127.0.0.1"));
         var finalStep=new RunJournal.Action("final",null,null,"我的结论",null,null,null,null,null,null,null,null);
-        journal.submit("Bearer "+a.get("runKey"),"127.0.0.1",null,finalStep);
+        journal.submit((String)a.get("runId"),"127.0.0.1",null,finalStep);
         assertFalse(store.room(first.gameId(),false).closed());
         journal.closeGame(first.gameId(),first.gamePassword(),"127.0.0.1");
         journal.closeGame(first.gameId(),first.gamePassword(),"127.0.0.1");
@@ -108,11 +117,11 @@ class GameLifecycleTest {
         assertEquals(second.gameId(),store.adminMatch(store.adopt(second.keys().agentKey()).ownerKey()).id());
         assertEquals("final",journal.savedReply((String)a.get("runId"),1).type());
         assertEquals("game_end",journal.savedReply((String)b.get("runId"),1).type());
-        assertEquals(1,journal.status("Bearer "+b.get("runKey")).get("steps"));
-        assertThrows(ResponseStatusException.class,()->journal.submit("Bearer "+b.get("runKey"),"127.0.0.1",null,finalStep));
-        assertThrows(ResponseStatusException.class,()->journal.register(invite,"127.0.0.1",reg));
-        assertThrows(ResponseStatusException.class,()->journal.register(alias,"127.0.0.1",reg));
+        assertEquals(1,journal.status((String)b.get("runId")).get("steps"));
+        assertThrows(ResponseStatusException.class,()->journal.submit((String)b.get("runId"),"127.0.0.1",null,finalStep));
+        assertThrows(ResponseStatusException.class,()->register(invite,"127.0.0.1",reg));
+        assertThrows(ResponseStatusException.class,()->register(alias,"127.0.0.1",reg));
         assertThrows(ResponseStatusException.class,()->store.invite(first.gameId()));
-        assertEquals("active",journal.status("Bearer "+c.get("runKey")).get("status"));
+        assertEquals("active",journal.status((String)c.get("runId")).get("status"));
     }
 }

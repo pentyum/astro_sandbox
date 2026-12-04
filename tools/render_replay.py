@@ -1,4 +1,4 @@
-"""Render an observer replay JSON as a narrated H.264/AAC movie (local CPU only)."""
+"""Render an observer replay JSON as a narrated, hardware-encoded H.264/AAC movie."""
 
 import argparse
 import array
@@ -681,6 +681,15 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     return im
 
 
+def synthesis_speed(settings):
+    # Both media CLI commands take speed; old replay manifests already stored it.
+    factor = settings.get("durationFactor")
+    value = factor if factor is not None else settings.get("speechSpeed", 1.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.5 <= value <= 2:
+        raise ValueError("配音倍率须在 0.5 至 2 倍之间")
+    return 1.0 / factor if factor is not None else value
+
+
 def audio_segments(pages, work, settings):
     batches = {}
     outputs = []
@@ -694,7 +703,7 @@ def audio_segments(pages, work, settings):
         text = page.speech.replace("°", "度") if any(ch.isalnum() for ch in page.speech) else "本页记录为符号，请参阅画面。"
         batches.setdefault(key, []).append({"text": text, "output": str(path)})
 
-    speed = str(settings.get("speechSpeed", 1.0))
+    speed = str(synthesis_speed(settings))
     for i, ((provider, preset, endpoint), manifest) in enumerate(batches.items()):
         out = work / f"speech-{i}.json"
         out.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
@@ -739,7 +748,60 @@ def append_audio(voice, destination, page, fps):
     return duration_samples
 
 
-def video_clip(work, page, previous, job, steps, serial, total, frames, fps, transition_seconds):
+@dataclass(frozen=True, slots=True)
+class HardwareEncoder:
+    codec: str
+    device: Path | None = None
+
+    def command(self, fps, frames, pad_frames):
+        filters = [f"tpad=stop_mode=clone:stop={pad_frames}", "format=nv12"]
+        device_args = []
+        if self.codec == "h264_vaapi":
+            device_args = ["-vaapi_device", str(self.device)]
+            filters.append("hwupload")
+            quality = ["-qp", "22"]
+        else:
+            quality = ["-preset", "p4", "-rc", "vbr", "-cq", "22", "-b:v", "0"]
+        return [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *device_args,
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{SIZE[0]}x{SIZE[1]}",
+            "-r", str(fps), "-i", "pipe:0", "-an", "-vf", ",".join(filters),
+            "-frames:v", str(frames), "-c:v", self.codec, *quality,
+            "-profile:v", "high", "-bf", "0", "-g", str(fps * 6),
+        ]
+
+    def __str__(self):
+        return f"{self.codec} ({self.device})" if self.device else self.codec
+
+
+def select_hardware_encoder(fps):
+    requested = os.environ.get("ASTRO_VIDEO_ENCODER", "auto")
+    if requested not in {"auto", "h264_vaapi", "h264_nvenc"}:
+        raise ValueError("ASTRO_VIDEO_ENCODER 可选 auto、h264_vaapi 或 h264_nvenc")
+    candidates = []
+    if requested in {"auto", "h264_vaapi"}:
+        candidates.extend(HardwareEncoder("h264_vaapi", device) for device in sorted(Path("/dev/dri").glob("renderD*")))
+    if requested in {"auto", "h264_nvenc"}:
+        candidates.append(HardwareEncoder("h264_nvenc"))
+
+    # Exercise the real frame size, pixel conversion and padding before starting TTS.
+    frame = bytes(SIZE[0] * SIZE[1] * 3)
+    errors = []
+    for encoder in candidates:
+        try:
+            result = subprocess.run(encoder.command(fps, 2, 1) + ["-f", "null", "-"],
+                                    input=frame, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+        except subprocess.TimeoutExpired:
+            errors.append(f"{encoder}: 探测超时")
+            continue
+        if result.returncode == 0:
+            return encoder
+        errors.append(f"{encoder}: {result.stderr.decode(errors='replace').strip()}")
+    reason = "\n".join(errors) or "找不到 VA-API 渲染设备 /dev/dri/renderD*"
+    raise RuntimeError("没有可用的 H.264 硬件编码器：\n" + reason)
+
+
+def video_clip(work, page, previous, job, steps, serial, total, frames, fps, transition_seconds, encoder):
     path = work / f"scene-{serial:05}.mp4"
     move = previous is not None and (
         previous.camera != page.camera
@@ -747,40 +809,7 @@ def video_clip(work, page, previous, job, steps, serial, total, frames, fps, tra
         or previous.focus != page.focus
     )
     shift = min(frames - 1, round(transition_seconds * fps)) if move else 0
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        "1280x720",
-        "-r",
-        str(fps),
-        "-i",
-        "pipe:0",
-        "-an",
-        "-vf",
-        f"tpad=stop_mode=clone:stop={frames - shift - 1},format=yuv420p",
-        "-frames:v",
-        str(frames),
-        "-c:v",
-        "libx264",
-        "-threads",
-        "3",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "22",
-        "-g",
-        str(fps * 6),
-        str(path),
-    ]
+    cmd = encoder.command(fps, frames, frames - shift - 1) + [str(path)]
     with tempfile.TemporaryFile() as errors:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errors)
         try:
@@ -823,10 +852,9 @@ def render(input_file, output_file, fps):
     fps = settings.get("fps", 30) if fps is None else fps
     if not isinstance(fps, int) or fps <= 0 or HZ % fps:
         raise ValueError("帧速率须为能整除 44100 的正整数")
-    speech_speed = settings.get("speechSpeed", 1.0)
     transition_seconds = settings.get("transitionSeconds", 0.85)
-    if not (0.5 <= speech_speed <= 2 and 0.25 <= transition_seconds <= 2):
-        raise ValueError("无效的旁白语速或转场时长")
+    if not 0.25 <= transition_seconds <= 2:
+        raise ValueError("无效的转场时长")
     if not field(job, "renderVersion"):
         # Standalone renders can also read manifests written before version stamping.
         pom = Path(__file__).resolve().parents[1] / "pom.xml"
@@ -837,6 +865,8 @@ def render(input_file, output_file, fps):
     output_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".replay-", dir=output_file.parent) as temp:
         work = Path(temp).resolve()
+        encoder = select_hardware_encoder(fps)
+        print(f"H.264 硬件编码：{encoder}，{fps} fps", flush=True)
         voices = audio_segments(pages, work, settings)
         clips = []
         with (work / "track.pcm").open("wb") as track:
@@ -846,7 +876,7 @@ def render(input_file, output_file, fps):
                 size = append_audio(voice, track, page, fps)
                 frames = size // (HZ // fps)
                 path = video_clip(
-                    work, page, previous, job, steps, i, len(pages), frames, fps, transition_seconds
+                    work, page, previous, job, steps, i, len(pages), frames, fps, transition_seconds, encoder
                 )
                 clips.append("file '" + path.name + "'")
                 previous = page

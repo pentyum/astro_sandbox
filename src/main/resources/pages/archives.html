@@ -1,17 +1,17 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>长夜月 · 原星观测台 v@@project.version@@ · 观测存档</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,">
 <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/sky-clock.js"></script><script defer src="/search-picker.js"></script><script defer src="/archives.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
-<body x-data="journalBrowser"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div><a class="view-link" :href="blind?'/observe':'/watch'" x-text="blind?'匿名观测':'观众直播'"></a><a class="view-link" href="/spectator/login?next=replay" x-show="blind" x-cloak>观众登录</a><a class="view-link" href="/" x-show="!personal" x-cloak>管理台</a><form x-show="personal" x-cloak method="post" action="/replay/leave"><button>退出本局</button></form><form x-show="personal && !blind" x-cloak method="post" action="/spectator/logout"><button>退出登录</button></form></header>
-<main><div class="page-title"><div><p class="eyebrow" x-text="blind?'Agent 视角':personal?'用户视角':'管理视角'"></p><h1 x-text="personal?'我的复盘':'观测存档'">观测存档</h1></div>
-<div class="archive-buttons"><template x-if="!personal"><nav class="archive-buttons" aria-label="配音管理"><a class="view-link" href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a></nav></template><button @click="reload()">刷新记录</button></div></div>
-<div class="archive-layout" :class="{personal:personal}"><aside class="sidecard" x-show="!personal" x-cloak><h3>Agent 运行记录</h3><input aria-label="搜索存档" type="search" placeholder="名称、harness、模型或编号" x-model="q" @input.debounce.250ms="page=0;list()"><select aria-label="存档状态" x-model="filter" @change="page=0;list()"><option value="all">全部记录</option><option value="active">进行中</option><option value="finished">已完成</option><option value="archived">已归档</option></select>
-<div class="run-list"><template x-for="r in runs" :key="r.id"><button :class="{active:selectedId===r.id}" @click="open(r.id)"><b x-text="r.agentName"></b><span x-text="(r.archived?'已归档':r.finished?'已完成':'进行中')+' · '+r.steps+' 步'"></span><small x-text="r.harness+' · '+r.model"></small><small x-text="'对局 '+r.gameTag+' · 运行 '+r.id.slice(0,8)"></small></button></template><p class="note" x-show="!runs.length">没有匹配的记录。</p></div><div class="archive-buttons"><button @click="page--;list()" :disabled="page===0">上一页</button><button @click="page++;list()" :disabled="!more">下一页</button></div></aside>
+<body x-data="journalBrowser"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div><nav class="archive-buttons"><a class="view-link" href="/watch">上帝视角</a><a class="view-link" href="/account">个人账号</a><a class="view-link" href="/" x-show="admin" x-cloak>管理台</a><form method="post" action="/logout"><button>退出登录</button></form></nav></header>
+<main><div class="page-title"><div><p class="eyebrow" x-text="admin?'管理视角':'个人账号'"></p><h1 x-text="admin?'观测存档':'我的存档'">观测存档</h1></div>
+<div class="archive-buttons"><template x-if="admin"><nav class="archive-buttons" aria-label="配音管理"><a class="view-link" href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a></nav></template><button @click="reload()">刷新记录</button></div></div>
+<div class="archive-layout"><aside class="sidecard"><template x-if="admin"><label>所属用户<select x-model="ownerFilter" @change="filterOwner()"><option value="">全部用户</option><template x-for="u in users" :key="u.id"><option :value="u.id" x-text="u.username"></option></template></select></label></template><h3>Agent 运行记录</h3><input aria-label="搜索存档" type="search" placeholder="名称、harness、模型或编号" x-model="q" @input.debounce.250ms="page=0;list()"><select aria-label="存档状态" x-model="filter" @change="page=0;list()"><option value="all">全部记录</option><option value="active">进行中</option><option value="finished">已完成</option><option value="archived">已归档</option></select>
+<div class="run-list"><template x-for="r in runs" :key="r.id"><button :class="{active:selectedId===r.id}" @click="open(r.id)"><b x-text="r.agentName"></b><span x-text="(r.archived?'已归档':r.finished?'已完成':'进行中')+' · '+r.steps+' 步'"></span><small x-text="(admin?r.username+' · ':'')+r.harness+' · '+r.model"></small><small x-text="'对局 '+r.gameTag+' · 运行 '+r.id.slice(0,8)"></small></button></template><p class="note" x-show="!runs.length">没有匹配的记录。</p></div><div class="archive-buttons"><button @click="page--;list()" :disabled="page===0">上一页</button><button @click="page++;list()" :disabled="!more">下一页</button></div></aside>
 <section class="archive-main" x-cloak x-show="data">
 <div class="cardhead archive-heading"><div><h2 x-text="data?.agentName"></h2><p x-show="blind" x-text="data?(data.finished?'已结束':'进行中')+' · 已提交 '+data.steps.length+' 步':''"></p><p x-show="data">累计曝光 <span x-text="formatDuration(data?.totalExposureSeconds)" :title="data && data.totalExposureSeconds+' 秒'"></span><span x-show="data?.unmeteredObservations" x-text="'（另有 '+data?.unmeteredObservations+' 次旧观测未计时）'"></span></p>
 <p x-show="data?.elapsedObservationSeconds!=null">观测跨度 <span x-text="formatDuration(data?.elapsedObservationSeconds)" :title="data && data.elapsedObservationSeconds+' 秒'"></span></p><p x-text="data?'Harness　'+data.harness+'　 /　模型　'+data.model:''"></p><p class="muted" x-show="!blind" x-text="'登记 IP　'+(data?.registrationIp||'未记录')"></p><p class="muted" x-show="!blind" x-text="(data?.worldTitle||'')+' · '+(data?.stationName||'')"></p></div>
-<div class="archive-buttons" x-show="!personal" x-cloak>
+<div class="archive-buttons" x-show="admin" x-cloak>
 <button type="button" @click="editIdentity()" :disabled="!!identityDraft">编辑模型与 Harness</button>
 <button @click="manageWorld()">管理本局</button><button @click="toggleArchive()" x-text="data?.archived?'移出归档':'归档'"></button></div></div>
-<template x-if="!personal && identityDraft"><form class="archive-identity" @submit.prevent="saveIdentity()" @keydown.escape="if(!identityDraft.saving)identityDraft=null" aria-label="编辑模型与 Harness">
+<template x-if="admin && identityDraft"><form class="archive-identity" @submit.prevent="saveIdentity()" @keydown.escape="if(!identityDraft.saving)identityDraft=null" aria-label="编辑模型与 Harness">
 <div class="twocol"><label>模型名<input x-ref="modelInput" x-model="identityDraft.model" maxlength="160" required :disabled="identityDraft.saving"></label>
 <label>Harness 名<input x-model="identityDraft.harness" maxlength="160" required :disabled="identityDraft.saving"></label></div>
 <p class="dialog-error" role="alert" x-show="identityDraft.error" x-text="identityDraft.error"></p>
@@ -40,8 +40,9 @@
 <label>音色</label><div class="preset-picker" x-data="searchPicker({label:roleLabel(role)+'音色', placeholder:'搜索名称或音色 ID', groups:()=>voiceGroups(role), value:()=>voiceSettings(role)?.preset, display:id=>voiceChoices[role]?.labels?.[id]||id, disabled:()=>videoPending||!voiceChoices[role]?.available})" @picker-select="voiceSettings(role).preset=$event.detail" x-html="markup"></div>
 <p class="note" role="status" x-text="voiceChoices[role]?.message"></p>
 </div></template></div>
-<div class="archive-buttons"><button type="button" @click="loadVoices()" :disabled="videoPending || voiceLoading">刷新音色</button><template x-if="!personal"><button type="button" aria-haspopup="dialog" @click="openSpeechSettings()" :disabled="serviceSaving">管理配音服务</button></template></div>
-<label>普通话配音语速（倍）<input type="number" min="0.5" max="2" step="any" required :disabled="videoPending" x-model.number="videoDraft.speechSpeed"></label></fieldset>
+<div class="archive-buttons"><button type="button" @click="loadVoices()" :disabled="videoPending || voiceLoading">刷新音色</button><template x-if="!blind"><button type="button" aria-haspopup="dialog" @click="openSpeechSettings()" :disabled="serviceSaving">管理配音服务</button></template></div>
+<label>配音时长倍率<input type="number" min="0.5" max="2" step="any" required :disabled="videoPending" x-model.number="videoDraft.durationFactor" aria-describedby="speech-duration-help"></label>
+<p id="speech-duration-help" class="note">1× 为原时长。原本读 10 秒的一句话，0.5× 约读 5 秒，2× 约读 20 秒。</p></fieldset>
 <fieldset :disabled="videoPending"><legend>视频设置</legend><div class="video-fields">
 <label>帧率<select x-model.number="videoDraft.fps"><option value="15">15 fps</option><option value="20">20 fps</option><option value="30">30 fps</option></select></label>
 <label>天球转场时长（秒）<input type="number" min="0.25" max="2" step="any" required x-model.number="videoDraft.transitionSeconds"></label>
@@ -50,17 +51,17 @@
 <span class="note" role="status" x-text="videoMessage()"></span></div>
 </form></template>
 <p x-show="!videoDraft && !videoError" role="status">正在读取视频设置…</p>
-<div class="archive-buttons" x-show="videoError"><p class="dialog-error" role="alert" x-text="videoError"></p><button type="button" @click="pollVideo(selectedId)">刷新视频状态</button></div>
+<div class="archive-buttons" x-show="videoError"><p class="dialog-error" role="alert" x-text="videoError"></p><button type="button" @click="pollVideo(selectedId,{detectEngine:true})">刷新视频状态</button></div>
 <figure x-show="movieUrl" class="video-preview"><figcaption><b>成片预览</b><a class="view-link" :href="movieUrl" download>下载 MP4</a></figcaption>
 <video x-ref="movie" controls playsinline preload="none" aria-label="配音视频预览"></video></figure>
 </section></template></section></div>
 
-<template x-if="!personal && serviceDraft">
+<template x-if="serviceDraft">
 <dialog class="dialog speech-settings-dialog" aria-labelledby="speech-settings-title" x-init="$el.showModal()" @close="serviceDraft=null">
 <div class="dialog-head"><h2 id="speech-settings-title">管理配音服务</h2><button type="button" autofocus aria-label="关闭" @click="$el.closest('dialog').close()">×</button></div>
 <form @submit.prevent="saveSpeechSetting('server')">
 <label>Gradio 服务地址<input type="url" x-model="serviceDraft.address" placeholder="http://127.0.0.1:7860" autocomplete="off" :disabled="!serviceDraft.loaded || serviceSaving"></label>
-<p class="note">所有 Gradio 配音引擎共用这个地址。留空保存可停用 Gradio 配音。</p>
+<p class="note">此地址和火山密钥仅用于当前账号。可以填写公网 Gradio 地址或本机 Qwen3 地址。留空保存可停用 Gradio 配音。</p>
 <p class="dialog-error" x-show="serviceDraft.choose">旧配置中有多个服务地址，请指定要使用的地址。</p>
 <button type="submit" :disabled="!serviceDraft.loaded || serviceSaving">保存地址</button></form>
 <form @submit.prevent="saveSpeechSetting('cloud-key')">

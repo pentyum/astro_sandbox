@@ -36,12 +36,14 @@ class ClientTest(unittest.TestCase):
             def do_POST(self):
                 test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
                 action = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if self.path == "/api/agent/runs" and self.headers["Authorization"] == "Bearer demo-invite":
-                    self.answer(200, {"runKey": "demo-run", "replayUrl": "/replay", **action})
+                if self.path == "/api/agent/runs" and self.headers["Authorization"] == "Bearer demo-key":
+                    test.assertEqual("demo-game",self.headers.get("X-Astro-Game"))
+                    self.answer(200, {"runId": "demo-run", "replayUrl": "/archives?run=demo-run", **action})
                     return
-                if self.path != "/api/agent/steps" or self.headers["Authorization"] != "Bearer demo-run":
+                if self.path != "/api/agent/steps" or self.headers["Authorization"] != "Bearer demo-key":
                     self.answer(401, {"error": "wrong credentials"})
                     return
+                test.assertEqual("demo-run",self.headers.get("X-Astro-Run"))
                 key = self.headers["Idempotency-Key"]
                 test.actions.append((key, action))
                 if test.reject:
@@ -57,8 +59,8 @@ class ClientTest(unittest.TestCase):
 
             def do_GET(self):
                 test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
-                if self.headers["Authorization"] == "Bearer demo-run" and self.path in ("/api/agent/run", "/api/agent/catalog"):
-                    self.answer(200, {"runKey": "demo-run", "steps": len(test.replies)})
+                if self.headers["Authorization"] == "Bearer demo-key" and self.path in ("/api/agent/run", "/api/agent/catalog"):
+                    self.answer(200, {"runId": "demo-run", "steps": len(test.replies)})
                 else:
                     self.answer(401, {})
 
@@ -80,10 +82,10 @@ class ClientTest(unittest.TestCase):
         return result.stderr
 
     def join(self):
-        joined = self.invoke("join", "--guide", self.guide, "--invite", "demo-invite", "--name", "A",
+        joined = self.invoke("join", "--guide", self.guide, "--api-key", "demo-key", "--game", "demo-game", "--name", "A",
                              "--harness", "test", "--model", "model")
-        self.assertEqual("demo-run", joined["runKey"])
-        self.assertEqual("/replay", joined["replayUrl"])
+        self.assertEqual("demo-run", joined["runId"])
+        self.assertEqual("/archives?run=demo-run", joined["replayUrl"])
 
     def test_observe_then_file_only_notes_and_conclusions(self):
         self.join()
@@ -109,7 +111,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(4, self.invoke("catalog")["steps"])
 
     def test_rejection_keeps_draft_and_uncertain_commit_retries_exact_payload(self):
-        self.invoke("resume", "--guide", self.guide, "--run-key", "demo-run")
+        self.invoke("resume", "--guide", self.guide, "--api-key", "demo-key", "--run-id", "demo-run")
         path = self.work / "note.txt"
         path.write_text(" ", encoding="utf-8")
         self.invoke("note", ok=False)

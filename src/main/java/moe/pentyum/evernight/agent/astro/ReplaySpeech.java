@@ -17,21 +17,51 @@ final class ReplaySpeech {
     record Options(String provider,boolean available,List<String> presets,Map<String,String> labels,String message){}
     record Configuration(String endpoint,String cloudKeySource,boolean needsEndpointChoice){}
     final SpeechBackends backends;
+    private final VolcengineCredentials credentials;
+    private final VolcengineTtsProvider cloud;
     private final Path directory;
     private final Path addressFile;
     private final boolean conflictingLegacyAddresses;
     private final String cloudKey;
     private final MeloSpeech melo;
 
-    ReplaySpeech(Environment env,JsonMapper json)throws IOException{
-        directory=Path.of(env.getProperty("ASTRO_TTS_LIBRARY", Path.of(System.getProperty("user.home"),
-                ".local","share","astro-observatory","speech").toString())).toAbsolutePath();
+    private final Path library;
+    private final JsonMapper json;
+    private final PublicGradio gateway;
+    private final Map<Long,ReplaySpeech> profiles=new HashMap<>();
+    ReplaySpeech(Environment env,JsonMapper json)throws IOException{this(env,json,new PublicGradio());}
+    @org.springframework.beans.factory.annotation.Autowired
+    ReplaySpeech(Environment env,JsonMapper json,PublicGradio gateway)throws IOException{
+        this(Path.of(env.getProperty("ASTRO_TTS_LIBRARY",Path.of(System.getProperty("user.home"),".local","share","astro-observatory","speech").toString())).toAbsolutePath(),
+                null,env.getProperty("VOLCENGINE_TTS_API_KEY",""),new MeloSpeech(Path.of(env.getProperty("ASTRO_TTS_HOME","/mnt/data/yaoyao/astro-catalog-import/replay-tts"))),json,gateway,null);
+    }
+    private ReplaySpeech(Path library,Path profile,String key,MeloSpeech melo,JsonMapper json,PublicGradio gateway,SpeechBackends shared)throws IOException{
+        this.library=library;this.directory=profile==null?library:profile;this.cloudKey=key;this.melo=melo;this.json=json;this.gateway=gateway;
         addressFile=directory.resolve(".settings/gradio.url");
-        conflictingLegacyAddresses=migrateEndpoint();
-        cloudKey=env.getProperty("VOLCENGINE_TTS_API_KEY","");
-        melo=new MeloSpeech(Path.of(env.getProperty("ASTRO_TTS_HOME","/mnt/data/yaoyao/astro-catalog-import/replay-tts")));
-        var config=new TtsConfig.Paths("", directory.toString(),directory.resolve(".cache").toString(),"ffmpeg");
-        backends=new SpeechBackends(config,json,new VolcengineVoices(List.of()),cloudKey);
+        if(profile!=null){
+            Files.createDirectories(addressFile.getParent());
+            for(String name:List.of("qwen3-voices","local-voices",".cache",".settings/volcengine-hidden.txt")){
+                Path link=directory.resolve(name);
+                try{Files.createSymbolicLink(link,library.resolve(name));}catch(FileAlreadyExistsException exists){
+                    if(!Files.isSymbolicLink(link)||!Files.readSymbolicLink(link).equals(library.resolve(name)))throw new IOException("音色库链接无效");
+                }
+            }
+        }
+        conflictingLegacyAddresses=profile==null&&migrateEndpoint();
+        var config=new TtsConfig.Paths("",directory.toString(),directory.resolve(".cache").toString(),"ffmpeg");
+        backends=shared==null?new SpeechBackends(config,json,new VolcengineVoices(List.of()),key):shared;
+        credentials=shared==null?backends.credentials:new VolcengineCredentials(config,key);
+        cloud=shared==null?backends.volcengine:new VolcengineTtsProvider(credentials,backends.catalog,json);
+    }
+    synchronized ReplaySpeech forUser(long id)throws IOException{
+        if(id==Accounts.INITIAL_ADMIN)return this;
+        var profile=profiles.get(id);
+        if(profile==null){profile=new ReplaySpeech(library,library.resolve("accounts").resolve(Long.toString(id)),"",melo,json,gateway,backends);profiles.put(id,profile);}
+        return profile;
+    }
+    String route(String endpoint){
+        if(directory.equals(library)||endpoint.isBlank())return endpoint;
+        try{return gateway.route(endpoint);}catch(IOException e){throw new java.io.UncheckedIOException(e);}
     }
     private boolean migrateEndpoint() throws IOException {
         if (Files.exists(addressFile)) return false;
@@ -62,9 +92,10 @@ final class ReplaySpeech {
                     throw new IllegalArgumentException();
             } catch(IllegalArgumentException invalid){throw WorldFactory.bad("请输入 HTTP(S) 服务地址，可包含部署路径");}
         }
+        address=address.replaceFirst("/+$","");
+        if(!directory.equals(library))PublicGradio.check(address);
         Files.createDirectories(addressFile.getParent());
         Path tmp=Files.createTempFile(addressFile.getParent(),"endpoint-",".tmp");
-        address=address.replaceFirst("/+$","");
         try{
             Files.writeString(tmp,address);
             Files.move(tmp,addressFile,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
@@ -72,12 +103,16 @@ final class ReplaySpeech {
         return address;
     }
     Configuration configuration()throws IOException{
-        return new Configuration(endpoint(),backends.credentials.source(),conflictingLegacyAddresses && !Files.exists(addressFile));
+        return new Configuration(endpoint(),credentials.source(),conflictingLegacyAddresses && !Files.exists(addressFile));
+    }
+    String saveCloudKey(String key){
+        new VolcengineKeyVerifier(credentials,backends.catalog).testKey(key,true);
+        return credentials.source();
     }
     record Detection(String provider,String message){}
     Detection detectGradio(String address){
         if(address.isBlank())return new Detection(null,"Gradio 服务地址已清除。");
-        var info=backends.gradio.probe(address);
+        var info=backends.gradio.probe(route(address));
         if(info.ok() && info.compatible())return new Detection(info.provider(),"已识别 "+TtsProvider.displayName(info.provider())+"。");
         return new Detection(null,Objects.requireNonNullElse(info.error(),"无法识别此 Gradio 配音服务。"));
     }
@@ -85,7 +120,7 @@ final class ReplaySpeech {
         if("auto".equals(provider)){
             String address=endpoint();
             if(!address.isBlank()){
-                var info=backends.gradio.probe(address);
+                var info=backends.gradio.probe(route(address));
                 if(info.ok() && info.compatible())return choices(info.provider(),info);
             }
             provider=MELO;
@@ -97,9 +132,9 @@ final class ReplaySpeech {
         return options(provider,GRADIO.contains(provider)?endpoint():"");
     }
     private Options options(String provider,String endpoint){
-        var backend=backends.provider(provider);
-        if(GRADIO.contains(provider)&&endpoint.isBlank())return new Options(provider,false,List.of(),Map.of(),"管理员尚未配置此服务地址");
-        return choices(provider,backend.probe(endpoint));
+        var backend=TtsProvider.VOLCENGINE.equals(provider)?cloud:backends.provider(provider);
+        if(GRADIO.contains(provider)&&endpoint.isBlank())return new Options(provider,false,List.of(),Map.of(),"请在当前账号的配音设置中保存服务地址");
+        return choices(provider,backend.probe(route(endpoint)));
     }
     private Options choices(String provider,TtsProvider.Info info){
         var presets=info.presets()==null?List.<String>of():info.presets();
@@ -114,7 +149,7 @@ final class ReplaySpeech {
         Map<String,Options> probed=new HashMap<>();
         observer=bindVoice(observer,gradio,probed);
         narrator=bindVoice(narrator,gradio,probed);
-        return new ReplayVideo.Settings(settings.speechSpeed(),settings.fps(),settings.transitionSeconds(),
+        return new ReplayVideo.Settings(settings.durationFactor(),settings.fps(),settings.transitionSeconds(),
                 observer.provider(),observer.preset(),observer.endpoint(),narrator);
     }
     private ReplayVideo.Voice bindVoice(ReplayVideo.Voice voice,String gradio,Map<String,Options> probed){
@@ -131,6 +166,7 @@ final class ReplaySpeech {
     }
     void workerEnvironment(Map<String,String> env){
         env.put("EVERNIGHT_TTS_DIRECTORY",directory.toString());
+        env.remove("VOLCENGINE_TTS_API_KEY");
         if(!cloudKey.isBlank())env.put("VOLCENGINE_TTS_API_KEY",cloudKey);
     }
 }

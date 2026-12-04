@@ -53,11 +53,15 @@ def api_directory(guide):
     return parse.urlunsplit((url.scheme, url.netloc, url.path.rsplit("/", 1)[0], "", ""))
 
 
-def call(api, path, token, body=None, key=None):
+def call(api, path, token, body=None, key=None, *, game=None, run=None):
     data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8") if body is not None else None
     req = request.Request(api + "/" + path, data=data)
     req.add_unredirected_header("Authorization", "Bearer " + token)
     req.add_unredirected_header("X-Astro-Guide-URL", api + "/AGENT.md")
+    if game:
+        req.add_unredirected_header("X-Astro-Game", game)
+    if run:
+        req.add_unredirected_header("X-Astro-Run", run)
     if data is not None:
         req.add_header("Content-Type", "application/json")
     if key:
@@ -133,7 +137,7 @@ def submit(state, args):
             state["pending"] = pending
             save(state)
     try:
-        reply = call(state["api"], "steps", state["runKey"], pending["body"], pending["key"])
+        reply = call(state["api"], "steps", state["apiKey"], pending["body"], pending["key"], run=state["runId"])
     except error.HTTPError as exc:
         if exc.code in (400, 401, 403, 404, 409, 422):
             state.pop("pending")
@@ -154,16 +158,18 @@ def run(args):
                 raise ValueError("当前目录已有运行。用 status 查看，加入其他运行请使用单独目录。")
             api = api_directory(args.guide)
             if args.command == "join":
-                reply = call(api, "runs", args.invite, {"name": args.name, "harness": args.harness, "model": args.model})
+                reply = call(api, "runs", args.api_key, {"name": args.name, "harness": args.harness, "model": args.model}, game=args.game)
             else:
-                reply = call(api, "run", args.run_key)
-            save({"api": api, "runKey": reply["runKey"]})
+                reply = call(api, "run", args.api_key, run=args.run_id)
+            save({"api": api, "apiKey": args.api_key, "runId": reply["runId"]})
             return reply
         if not STATE.exists():
-            raise ValueError("当前目录没有运行，请先 join 或用已有 runKey 执行 resume")
+            raise ValueError("当前目录没有运行，请先 join 或用平台 API Key 和运行编号执行 resume")
         state = json.loads(STATE.read_text(encoding="utf-8"))
+        if not state.get("apiKey") or not state.get("runId"):
+            raise ValueError("旧版运行凭据已停用。请在新目录中使用账号生成的平台 Key 和对局提示词。")
         if args.command in ("status", "catalog"):
-            return call(state["api"], "run" if args.command == "status" else "catalog", state["runKey"])
+            return call(state["api"], "run" if args.command == "status" else "catalog", state["apiKey"], run=state["runId"])
         return submit(state, args)
 
 
@@ -179,12 +185,14 @@ def arguments():
     commands = parser.add_subparsers(dest="command", required=True)
     join = commands.add_parser("join", help="登记新运行")
     join.add_argument("--guide", required=True, help="邀请中的 AGENT.md 地址")
-    join.add_argument("--invite", required=True, help="邀请请求头中的 Bearer 密钥")
+    join.add_argument("--game", required=True, help="提示词中的对局编号")
+    join.add_argument("--api-key", default=os.environ.get("ASTRO_API_KEY"), required=not os.environ.get("ASTRO_API_KEY"), help="平台 API Key，也可设置 ASTRO_API_KEY")
     for name in ("name", "harness", "model"):
         join.add_argument("--" + name, required=True)
     resume = commands.add_parser("resume", help="接续已有运行")
     resume.add_argument("--guide", required=True)
-    resume.add_argument("--run-key", required=True)
+    resume.add_argument("--api-key", default=os.environ.get("ASTRO_API_KEY"), required=not os.environ.get("ASTRO_API_KEY"))
+    resume.add_argument("--run-id", required=True)
     observe = commands.add_parser("observe", help="读取观测目的和理由文件并观测")
     observe.add_argument("--thought-file", default="thought.txt")
     observe.add_argument("--reason-file", default="reason.txt")

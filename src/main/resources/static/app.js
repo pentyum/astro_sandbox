@@ -18,11 +18,6 @@ document.addEventListener('alpine:init',()=>{
     const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:t=>this.hud=t,pick:p=>{this.picked=null;const ref=this.mode==='galaxy'?'star:'+p.id:visibleRefs[p.id];if(ref)this.choose(ref,false);},focus:key=>{this.focus=key;this.changeFocus();}});
     let saved;try{saved=JSON.parse(localStorage.getItem(keyStore));}catch{}
-    const blindKey=sessionStorage.getItem('astro-blind-key');
-    if(sessionStorage.getItem('astro-adopt-observation')&&blindKey){
-     sessionStorage.removeItem('astro-adopt-observation');
-     if(saved?.keys?.agentKey!==blindKey){this.keys=await this.api('/world/adopt',{method:'POST',owner:false,data:{agentKey:blindKey}});this.keys.selected=true;await this.loadWorld();return;}
-    }
     if(saved?.keys){this.keys=saved.keys;this.t=Number(saved.t)||0;this.lat=Number(saved.lat)||0;this.lon=Number(saved.lon)||0;
      try{await this.loadWorld(true);return;}catch(e){if(e.status!==401)throw e;}}
     await this.newWorld(true);
@@ -75,9 +70,8 @@ document.addEventListener('alpine:init',()=>{
    this.keys=await this.api('/world/revise',{method:'POST',data:{stationKey:this.stationChoice,bodyKey:this.editKey,values:v}});this.keys.selected=true;await this.loadWorld(true);this.panel='';}catch(e){this.dialogError=e.message;}finally{this.submitting=false;}},
   async openPopulation(){this.stopPlay();try{let p=await this.api('/population');this.rules=p.rules;this.popVersion=p.version;this.systems=p.systems;this.panel='population';}catch(e){this.error=e.message;}},
   async regenerate(){this.submitting=true;try{let p=await this.api('/population/regenerate',{method:'POST',data:this.rules});this.popVersion=p.version;this.systems=p.systems;this.regenConfirm=false;this.panel='';this.status='已发布行星目录 v'+p.version;}catch(e){this.dialogError=e.message;}finally{this.submitting=false;}},
-  goObserver(){
-   if(this.keys)sessionStorage.setItem('astro-blind-key',this.keys.agentKey);
-   const form=document.createElement('form');form.method='post';form.action='/logout';document.body.append(form);form.submit();
+  goObserver(){location.assign('/observe');
+
   },
   async searchTargets(){const q=this.query.trim(),stamp=++searchStamp;this.matches=[];this.searchHint='';
    if(!q||!this.keys)return;this.searchHint='搜索中…';

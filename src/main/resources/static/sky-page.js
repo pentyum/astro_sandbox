@@ -53,10 +53,10 @@ document.addEventListener('alpine:init',()=>{
       pending=false;
       let god=watchPath();
       if(shown===god)continue;
-      const response=await fetch('/api/replay/self',{cache:'no-store'});
+      const response=await fetch('/api/account/session',{cache:'no-store'});
       if(!response.ok)throw Error('无法确认当前视角权限');
       const identity=await response.json();
-      this.canWatch=identity.view==='spectator';this.admin=identity.admin===true;
+      this.canWatch=identity.loggedIn===true;this.admin=identity.admin===true;
       if(closed)return;
       const handoff=this.rememberView();
       // Keep the last frame visible while loading, but stop its stream and clock.

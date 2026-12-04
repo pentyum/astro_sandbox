@@ -12,18 +12,21 @@ import org.springframework.web.bind.annotation.*;
 final class GameLobbyApi {
     private static final String BASE="/api/watch/games";
     private final WorldStore store;private final Population population;private final RunJournal journal;
-    private final JdbcTemplate db;private final ProxySource source;
-    GameLobbyApi(WorldStore store,Population population,RunJournal journal,JdbcTemplate db,ProxySource source){
+    private final JdbcTemplate db;private final ProxySource source;private final Accounts accounts;
+    GameLobbyApi(WorldStore store,Population population,RunJournal journal,JdbcTemplate db,ProxySource source,Accounts accounts){
+        this.accounts=accounts;
         this.store=store;this.population=population;this.journal=journal;this.db=db;
         this.source=source;
     }
-    private static String cookieName(String id){return "ASTRO_GAME_"+id;}
+    private static String cookieName(HttpServletRequest req,String id){
+        var user=Accounts.current(req.getSession(false));return "ASTRO_GAME_"+(user==null?0:user.id())+"_"+id;
+    }
     private static String cookie(HttpServletRequest req,String id){
-        if(req.getCookies()!=null)for(Cookie c:req.getCookies())if(c.getName().equals(cookieName(id)))return c.getValue();
+        if(req.getCookies()!=null)for(Cookie c:req.getCookies())if(c.getName().equals(cookieName(req,id)))return c.getValue();
         return null;
     }
     private void remember(HttpServletRequest req,HttpServletResponse res,String id,String password,Duration age){
-        var c=ResponseCookie.from(cookieName(id),password).path(BASE+"/"+id).httpOnly(true).sameSite("Strict")
+        var c=ResponseCookie.from(cookieName(req,id),password).path(BASE+"/"+id).httpOnly(true).sameSite("Strict")
                 .secure(source.secureCookie(req)).maxAge(age).build();
         res.addHeader("Set-Cookie",c.toString());
     }
@@ -98,7 +101,12 @@ final class GameLobbyApi {
         room.requireOpen(WorldStore::closed);
         return Map.of("runs",active(room.owner()),"remembered",room.accepts(cookie(req,id.toString())));
     }
-    @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id){return store.invite(id.toString());}
+    record KeyChoice(UUID keyId){}
+    @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id,@RequestBody KeyChoice choice,HttpServletRequest req){
+        var user=Accounts.require(req);store.room(id.toString(),false).requireOpen(WorldStore::closed);
+        if(choice.keyId()==null)throw WorldFactory.bad("请选择平台 API Key");
+        return Map.of("gameId",id,"apiKey",accounts.secret(user.id(),choice.keyId().toString()));
+    }
 
     record Close(String gamePassword){}
     @PostMapping(BASE+"/{id}/close")

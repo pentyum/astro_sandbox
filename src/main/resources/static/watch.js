@@ -2,7 +2,7 @@ function spectatorSky(){
  let viewer,snapshot,rows=[],stream,poll,active=false,ticket=0,listVersion=0,rosterVersion=0,fallback=false;
  async function get(path,options={}){
   const r=await fetch(path,{cache:'no-store',...options});
-  if(r.status===401)location.replace('/spectator/login?next=watch');
+  if(r.status===401)location.replace('/login');
   if(!r.ok){const err=Error((await r.json()).error||'无法读取观测');err.status=r.status;throw err;}
   return r.json();
  }

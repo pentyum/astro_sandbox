@@ -12,11 +12,12 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 final class JournalApi {
-    private final RunJournal journal;private final ReplayVideo video;private final ProxySource source;
-    JournalApi(RunJournal journal,ReplayVideo video,ProxySource source){
+    private final Accounts accounts;private final RunJournal journal;private final ReplayVideo video;private final ProxySource source;
+    JournalApi(RunJournal journal,ReplayVideo video,ProxySource source,Accounts accounts){
+        this.accounts=accounts;
         this.journal=journal;this.video=video;this.source=source;
     }
-    private String replayUrl(HttpServletRequest req){
+    private String replayUrl(HttpServletRequest req,String id){
         String guide=req.getHeader("X-Astro-Guide-URL");
         URI entry;
         try{
@@ -41,29 +42,36 @@ final class JournalApi {
             }
             if(!Set.of("https","http").contains(Objects.toString(entry.getScheme(),""))||entry.getHost()==null||entry.getRawUserInfo()!=null)
                 throw new IllegalArgumentException();
-            return entry.resolve("../../replay").toASCIIString();
+            return entry.resolve("../../archives?run="+id).toASCIIString();
         }catch(IllegalArgumentException e){throw WorldFactory.bad("请提供实际访问的 HTTP(S) 手册地址");}
     }
-    private Object handoff(Map<String,Object> run,String replayUrl){
-        var result=new LinkedHashMap<>(run);
-        result.put("replayUrl",replayUrl);result.put("userMessage","请立即转交给用户：输入 runKey 即可查看 Agent 视角的运行进度和复盘。登录观众后可查看真值。复盘地址是 "+replayUrl+" ，runKey 是 "+run.get("runKey")+" 。");
-        return result;
+    private String runId(String auth,HttpServletRequest req){return journal.agentRun(accounts.agent(auth),req.getHeader("X-Astro-Run"));}
+    @PostMapping("/api/agent/runs") Object register(@RequestHeader("Authorization") String auth,@RequestHeader("X-Astro-Game") UUID game,
+            @RequestBody RunJournal.Registration r,HttpServletRequest req){
+        var agent=accounts.agent(auth);
+        var result=journal.register(journal.gameOwner(game),agent,source.address(req),r);
+        result.put("keyId",agent.keyId());result.put("userId",agent.userId());
+        result.put("replayUrl",replayUrl(req,(String)result.get("runId")));return result;
     }
-    @PostMapping("/api/agent/runs") Object register(@RequestHeader(value="Authorization",required=false) String auth,@RequestBody RunJournal.Registration r,HttpServletRequest req){String url=replayUrl(req);return handoff(journal.register(auth,source.address(req),r),url);}
-    @GetMapping("/api/agent/run") Object run(@RequestHeader(value="Authorization",required=false) String auth,HttpServletRequest req){return handoff(journal.status(auth),replayUrl(req));}
+    @GetMapping("/api/agent/run") Object run(@RequestHeader("Authorization") String auth,HttpServletRequest req){
+        String id=runId(auth,req);var result=journal.status(id);result.put("replayUrl",replayUrl(req,id));return result;
+    }
     record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl){}
-    @PostMapping("/api/agent/steps") Object record(@RequestHeader(value="Authorization",required=false) String auth,
+    @PostMapping("/api/agent/steps") Object record(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,@RequestBody RunJournal.Action action,HttpServletRequest req){
-        String url="final".equals(Objects.toString(action.type(),"").strip())?replayUrl(req):null;
-        var reply=journal.submit(auth,source.address(req),retry,action);
+        String id=runId(auth,req);
+        String url="final".equals(Objects.toString(action.type(),"").strip())?replayUrl(req,id):null;
+        var reply=journal.submit(id,source.address(req),retry,action);
         return url==null?reply:new FinalReceipt(reply,url);
     }
-    @GetMapping("/api/agent/catalog") Object read(@RequestHeader(value="Authorization",required=false) String auth,HttpServletRequest req){
-        if(!req.getParameterMap().isEmpty())throw WorldFactory.bad("更换时刻或天区请 POST /api/agent/steps，同时提交 thought 和 reason");
-        return journal.latest(auth);
+    @GetMapping("/api/agent/catalog") Object read(@RequestHeader("Authorization") String auth,HttpServletRequest req){
+        if(!req.getParameterMap().isEmpty())throw WorldFactory.bad("更换时刻或天区请提交观测步骤");
+        return journal.latest(runId(auth,req));
     }
     @GetMapping(value="/archives",produces="text/html") ClassPathResource page(){return new ClassPathResource("pages/archives.html");}
-    @GetMapping("/api/archives") Object archives(@RequestParam(defaultValue="all") String filter,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page){return journal.list(filter,q,page);}
+    @GetMapping("/api/archives") Object archives(@RequestParam(defaultValue="all") String filter,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) Long userId,HttpServletRequest req){
+        var user=Accounts.require(req);return journal.list(filter,q,page,user.admin()?userId:Long.valueOf(user.id()));
+    }
     @GetMapping("/api/archives/{id}") Object archive(@PathVariable UUID id){return journal.archive(id.toString());}
     @GetMapping("/api/archives/{id}/frames/{step}") Object frame(@PathVariable UUID id,@PathVariable int step,
             @RequestParam(required=false) String ref){
@@ -76,9 +84,9 @@ final class JournalApi {
     RunJournal.RunIdentity editIdentity(@PathVariable UUID id,@RequestBody RunJournal.RunIdentity changes){
         return journal.editIdentity(id.toString(),changes);
     }
-    @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id){return video.status(id.toString());}
+    @GetMapping("/api/archives/{id}/video") Object videoStatus(@PathVariable UUID id){return video.status(id.toString()).forWeb();}
     @PostMapping("/api/archives/{id}/video") Object generate(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean regenerate,
-            @RequestBody(required=false) ReplayVideo.Settings settings){return video.queue(id.toString(),regenerate,settings);}
+            @RequestBody(required=false) ReplayVideo.Settings settings,HttpServletRequest req){return video.queue(id.toString(),regenerate,settings,Accounts.require(req).id()).forWeb();}
     @GetMapping(value="/api/archives/{id}/movie",produces="video/mp4")
     ResponseEntity<Resource> movie(@PathVariable UUID id){
         return ResponseEntity.ok().header("Content-Disposition","inline; filename=\"observation-"+id+".mp4\"").body(new FileSystemResource(video.movie(id.toString())));

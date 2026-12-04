@@ -1,13 +1,11 @@
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
- const personal=location.pathname==='/replay';
  let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,videoTimer,progressTimer,advance;
  const voiceVersions={narrator:0,observer:0};
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'};
  async function request(path,options={},base="/api/archives"){
   const r=await fetch(base+path,{credentials:'same-origin',cache:'no-store',...options});
-  if(personal&&(r.status===401||r.status===403)){location.replace('/replay');throw Error('复盘授权已变化');}
   if(r.status===401){location.replace('/login');throw Error('需要重新验证身份');}
   const result=await r.json();
   if(!r.ok)throw Error(result.error||result.message||'读取存档失败');
@@ -30,23 +28,17 @@ document.addEventListener('alpine:init',()=>{
  Alpine.data('journalBrowser',()=>({
   identityDraft:null,tab:'replay',videoDraft:null,videoError:'',videoSubmitting:false,movieUrl:'',
   voiceRoles:['narrator','observer'],voiceChoices:{},serviceDraft:null,serviceSaving:false,
-  personal,blind:personal,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
+  admin:false,users:[],ownerFilter:'',blind:false,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
   async init(){
-   if(!personal && location.hash==='#speech-settings'){
+   if(location.hash==='#speech-settings'){
     this.tab='video';
     this.openSpeechSettings();
    }
    try{const {Viewer}=await import('/viewer.js');
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>this.pick(p)});
-    let id;
-    if(personal){
-     const r=await fetch('/api/replay/self',{cache:'no-store'});
-     const grant=await r.json();id=grant.runId;this.blind=grant.view==='agent';
-     if(this.blind)this.base='/api/replay/runs';
-     if(!id){location.replace('/replay-key');return;}
-    }else{
-     await this.list();id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;
-    }
+    const identity=await request('',{},'/api/account/session');this.admin=identity.admin;
+    if(this.admin)this.users=await request('',{},'/api/admin/users');
+    await this.list();const id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;
     if(id)await this.open(id,this.blind?null:0);
    }catch(e){this.error=e.message;}
   },
@@ -55,9 +47,10 @@ document.addEventListener('alpine:init',()=>{
   selectTab(tab){
    if(this.blind || !this.data || this.tab===tab)return;
    this.tab=tab;
-   if(tab==='video'){this.stop();this.pollVideo(this.selectedId);}
+   if(tab==='video'){this.stop();this.pollVideo(this.selectedId,{detectEngine:true});}
    else{
-    videoVersion++;clearTimeout(videoTimer);this.$refs.movie?.pause();
+    videoVersion++;for(const role of this.voiceRoles)voiceVersions[role]++;
+    clearTimeout(videoTimer);this.$refs.movie?.pause();
     this.$nextTick(()=>{if(this.tab==='replay' && this.data?.steps.length)this.show(Math.max(0,this.index));});
    }
   },
@@ -79,11 +72,19 @@ document.addEventListener('alpine:init',()=>{
   },
   async list(){
    const v=++listVersion;
-   try{const r=await request('?'+new URLSearchParams({q:this.q,filter:this.filter,page:this.page}));
+   try{const r=await request('?'+new URLSearchParams({q:this.q,filter:this.filter,page:this.page,...(this.admin && this.ownerFilter?{userId:this.ownerFilter}:{})}));
     if(v===listVersion){this.runs=r.items;this.more=r.more;}
    }catch(e){if(v===listVersion)this.error=e.message;}
   },
-  async reload(){if(!personal)await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
+  async filterOwner(){
+   this.page=0;await this.list();
+   const id=this.runs[0]?.id;
+   if(id){await this.open(id);return;}
+   this.stop();openVersion++;videoVersion++;clearTimeout(videoTimer);clearTimeout(progressTimer);
+   this.selectedId='';this.data=null;this.videoDraft=null;this.$refs.movie?.pause();
+   history.replaceState(null,'','/archives');
+  },
+  async reload(){await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
    for(const role of this.voiceRoles)voiceVersions[role]++;
@@ -91,12 +92,12 @@ document.addEventListener('alpine:init',()=>{
    this.stop();const version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.hudName='';this.index=-1;
    if(this.$refs.movie){this.$refs.movie.removeAttribute('src');this.$refs.movie.load();}
    try{const a=await request('/'+encodeURIComponent(id),{},this.base);if(version!==openVersion)return;
-    this.data=a;if(!personal)history.replaceState(null,'','/archives?'+new URLSearchParams({run:id}));await this.$nextTick();
+    this.data=a;history.replaceState(null,'','/archives?'+new URLSearchParams({run:id}));await this.$nextTick();
     if(version!==openVersion)return;
     if(this.blind && !a.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
     this.index=a.steps.length?Math.max(0,Math.min(initial??a.steps.length-1,a.steps.length-1)):-1;
     if(this.index<0){viewer.queryCone=null;viewer.selectedId=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}
-    if(this.tab==='video' && !this.blind)await this.pollVideo(id);
+    if(this.tab==='video' && !this.blind)await this.pollVideo(id,{detectEngine:true});
     else if(this.index>=0)await this.show(this.index);
    }catch(e){if(id===this.selectedId)this.error=e.message;}
   },
@@ -176,13 +177,13 @@ document.addEventListener('alpine:init',()=>{
   },
   async toggleArchive(){const id=this.selectedId;try{const r=await request('/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({archived:!this.data.archived})});if(id===this.selectedId)this.data.archived=r.archived;await this.list();}catch(e){this.error=e.message;}},
   editIdentity(){
-   if(personal || !this.data)return;
+   if(!this.admin || !this.data)return;
    this.identityDraft={model:this.data.model,harness:this.data.harness,saving:false,error:''};
    this.$nextTick(()=>this.$refs.modelInput?.focus());
   },
   async saveIdentity(){
    const draft=this.identityDraft,id=this.selectedId;
-   if(personal || !draft || draft.saving || !this.data)return;
+   if(!this.admin || !draft || draft.saving || !this.data)return;
    const changes={};
    for(const key of ['model','harness']){
     const value=draft[key].trim();
@@ -199,25 +200,25 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){draft.error=e.message;}finally{draft.saving=false;}
   },
   async openSpeechSettings(){
-   if(personal || this.serviceSaving || this.serviceDraft)return;
+   if(this.serviceSaving || this.serviceDraft)return;
    this.serviceDraft={address:'',key:'',source:'',choose:false,loaded:false,error:'',notice:'正在读取配置…'};
    const draft=this.serviceDraft;
    try{
-    const config=await request('',{},'/api/admin/tts');
+    const config=await request('',{},'/api/account/tts');
     Object.assign(draft,{address:config.endpoint,source:config.cloudKeySource,choose:config.needsEndpointChoice,loaded:true});
    }catch(e){draft.error=e.message;}
    finally{draft.notice='';}
   },
   async saveSpeechSetting(field){
    const draft=this.serviceDraft;
-   if(personal || !draft?.loaded || this.serviceSaving)return;
+   if(!draft?.loaded || this.serviceSaving)return;
    this.serviceSaving=true;
    draft.error='';
    const isKey=field==='cloud-key';
    draft.notice=isKey?'正在验证密钥…':'正在保存地址并识别配音引擎…';
    try{
     const config=await request('/'+field,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(isKey?{key:draft.key}:{endpoint:draft.address})},'/api/admin/tts');
+      body:JSON.stringify(isKey?{key:draft.key}:{endpoint:draft.address})},'/api/account/tts');
     if(isKey){
      draft.key='';draft.source=config.source;draft.notice='火山引擎密钥已验证并保存。';
     }else{
@@ -239,10 +240,11 @@ document.addEventListener('alpine:init',()=>{
    return this.voiceRoles.every(role=>this.voiceChoices[role]?.available &&
      this.voiceChoices[role].presets.includes(this.voiceSettings(role)?.preset));
   },
-  async loadVoices(changedRole=null,preferredProvider=null){
+  async loadVoices(changedRole=null,preferredProvider=null,unchangedSince=null){
    if(this.blind || !this.videoDraft)return;
    const requests=new Map(),id=this.selectedId;
    await Promise.all((changedRole?[changedRole]:this.voiceRoles).map(async role=>{
+    if(unchangedSince && unchangedSince[role]!==voiceVersions[role])return;
     const version=++voiceVersions[role];
     const selection=this.voiceSettings(role);
     const provider=preferredProvider||selection.provider;
@@ -262,9 +264,11 @@ document.addEventListener('alpine:init',()=>{
    }));
   },
   get videoPending(){return this.videoSubmitting || ['queued','rendering'].includes(this.video.status);},
-  async pollVideo(id){
+  async pollVideo(id,{detectEngine=false}={}){
    if(this.blind || this.tab!=='video' || this.selectedId!==id)return;
    const version=++videoVersion;
+   const entryVoiceVersions=detectEngine?{...voiceVersions}:null;
+   if(detectEngine)this.voiceChoices={};
    clearTimeout(videoTimer);
    try{const job=await request('/'+id+'/video');if(version!==videoVersion)return;
     this.video=job;
@@ -274,7 +278,10 @@ document.addEventListener('alpine:init',()=>{
     const changed=pending && !fresh && (this.videoDraft.provider!==job.settings.provider ||
       this.videoDraft.narrator.provider!==job.settings.narrator.provider);
     if(fresh || pending)this.videoDraft={...job.settings,narrator:{...job.settings.narrator}};
-    if(fresh || changed)this.loadVoices(null,fresh && job.status==='none'?'auto':null);
+    if(detectEngine || fresh || changed){
+     if(pending)this.loadVoices();
+     else this.loadVoices(null,'auto',entryVoiceVersions);
+    }
     if(job.bytes>0 && (!this.movieUrl || job.status==='ready')){
      const revision=(job.status==='ready'?'':'previous-')+job.queuedAt;
      const url='/api/archives/'+id+'/movie?v='+encodeURIComponent(revision);
@@ -284,7 +291,7 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(version===videoVersion)this.videoError=e.message;}
   },
   async videoStart(){
-   if(this.blind || this.tab!=='video' || !this.data?.finished || !this.videoDraft || this.videoPending)return;
+   if(this.blind || this.tab!=='video' || !this.data?.finished || !this.voicesReady || this.videoPending)return;
    const id=this.selectedId,version=openVersion;
    this.videoSubmitting=true;this.videoError='';videoVersion++;clearTimeout(videoTimer);
    try{

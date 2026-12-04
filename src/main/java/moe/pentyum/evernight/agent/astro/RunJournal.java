@@ -1,6 +1,5 @@
 package moe.pentyum.evernight.agent.astro;
 
-import moe.pentyum.evernight.agent.interaction.SessionTokens;
 import moe.pentyum.evernight.agent.interaction.GodView;
 import java.io.*;
 import java.math.BigDecimal;
@@ -23,6 +22,7 @@ import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 @Service
+@org.springframework.context.annotation.DependsOn("accounts")
 final class RunJournal {
     record Registration(String name,String harness,String model){}
     record RunIdentity(String model,String harness){}
@@ -83,11 +83,22 @@ final class RunJournal {
         this.db=db;this.json=json;this.tx=tx;this.store=store;this.sky=sky;this.names=names;
         db.execute("""
             CREATE TABLE IF NOT EXISTS observatory_run (
-            id CHAR(36) CHARACTER SET ascii PRIMARY KEY, owner_hash BINARY(32) NOT NULL, token_hash BINARY(32) NOT NULL UNIQUE,
+            id CHAR(36) CHARACTER SET ascii PRIMARY KEY, owner_hash BINARY(32) NOT NULL, token_hash BINARY(32) NULL UNIQUE,
             agent_name VARCHAR(100) NOT NULL, step_count INT NOT NULL DEFAULT 0, finished BOOLEAN NOT NULL DEFAULT FALSE,
             archived BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
             updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
             INDEX by_world(owner_hash,created_at), FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash)) ENGINE=InnoDB""");
+        if(db.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='observatory_run' AND column_name='token_hash' AND is_nullable='NO'",Integer.class)>0)
+            db.execute("ALTER TABLE observatory_run MODIFY token_hash BINARY(32) NULL");
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS observatory_run_account (
+            run_id CHAR(36) CHARACTER SET ascii PRIMARY KEY,user_id BIGINT NOT NULL,key_id CHAR(36) CHARACTER SET ascii,
+            FOREIGN KEY(run_id) REFERENCES observatory_run(id) ON DELETE CASCADE,
+            FOREIGN KEY(user_id) REFERENCES observatory_account(id),FOREIGN KEY(key_id) REFERENCES observatory_api_key(id) ON DELETE SET NULL,
+            INDEX by_user(user_id,run_id)) ENGINE=InnoDB""");
+        db.update("""
+            INSERT IGNORE INTO observatory_run_account(run_id,user_id)
+            SELECT r.id,? FROM observatory_run r LEFT JOIN observatory_run_account a ON a.run_id=r.id WHERE a.run_id IS NULL""",Accounts.INITIAL_ADMIN);
         db.execute("""
             CREATE TABLE IF NOT EXISTS observatory_run_identity (
             run_id CHAR(36) CHARACTER SET ascii PRIMARY KEY, harness VARCHAR(160) NOT NULL, model VARCHAR(160) NOT NULL,
@@ -141,45 +152,46 @@ final class RunJournal {
         try{return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
-    Map<String,Object> register(String auth,String sourceIp,Registration req){
+    Map<String,Object> register(byte[] owner,Accounts.Agent agent,String sourceIp,Registration req){
         String name=identity(req.name(),"Agent 名称",80);
         String harness=identity(req.harness(),"harness（运行框架）",160);
         String model=identity(req.model(),"模型名",160);
-        byte[] owner=store.inviteOwner(bearer(auth));var rule=store.runWorld(owner).rule();
-        String id=UUID.randomUUID().toString(),key=SessionTokens.base64Url(32);
+        var rule=store.runWorld(owner).rule();
+        String id=UUID.randomUUID().toString();
         tx.executeWithoutResult(ignored->{
             store.requireOpen(owner);
-            db.update("INSERT INTO observatory_run(id,owner_hash,token_hash,agent_name) VALUES(?,?,?,?)",id,owner,hash(key),name);
+            if(agent.keyId()==null||db.queryForList("SELECT id FROM observatory_api_key WHERE id=? AND user_id=? FOR SHARE",String.class,agent.keyId(),agent.userId()).isEmpty())throw unauthorized();
+            db.update("INSERT INTO observatory_run(id,owner_hash,agent_name) VALUES(?,?,?)",id,owner,name);
+            db.update("INSERT INTO observatory_run_account(run_id,user_id,key_id) VALUES(?,?,?)",id,agent.userId(),agent.keyId());
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",id,harness,model,sourceIp);
         });
-        var registered=new LinkedHashMap<String,Object>(Map.of("runId",id,"runKey",key,"name",name,"harness",harness,"model",model,"stationRule",rule.forAgent()));
+        var registered=new LinkedHashMap<String,Object>(Map.of("runId",id,"name",name,"harness",harness,"model",model,"stationRule",rule.forAgent()));
         new Cost(BigDecimal.ZERO,0,rule.timeForwardOnly()?0d:null).putInto(registered);
         return registered;
     }
-    private Entry entry(String auth,boolean lock){
-        String key=bearer(auth);if(!key.matches("[A-Za-z0-9_-]{43}"))throw unauthorized();
-        var found=db.query("SELECT id,owner_hash,agent_name,COALESCE(harness,'未记录'),COALESCE(model,'未记录'),step_count,finished FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE token_hash=?"+(lock?" FOR UPDATE":""),
-                (r,n)->new Entry(r.getString(1),r.getBytes(2),r.getString(3),r.getString(4),r.getString(5),r.getInt(6),r.getBoolean(7)),hash(key));
+    private Entry entry(String id,boolean lock){
+        var found=db.query("SELECT id,owner_hash,agent_name,COALESCE(harness,'未记录'),COALESCE(model,'未记录'),step_count,finished FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?"+(lock?" FOR UPDATE":""),
+                (r,n)->new Entry(r.getString(1),r.getBytes(2),r.getString(3),r.getString(4),r.getString(5),r.getInt(6),r.getBoolean(7)),id);
         if(found.isEmpty())throw unauthorized();return found.get(0);
     }
-    Map<String,Object> status(String auth){
+    Map<String,Object> status(String runId){
         return tx.execute(ignored->{
-            Entry e=entry(auth,false);var cost=cost(e.id);
-            var status=new LinkedHashMap<String,Object>(Map.of("runId",e.id,"runKey",bearer(auth),"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule().forAgent()));
+            Entry e=entry(runId,false);var cost=cost(e.id);
+            var status=new LinkedHashMap<String,Object>(Map.of("runId",e.id,"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",store.runWorld(e.world).rule().forAgent()));
             cost.putInto(status);return status;
         });
     }
-    String redeem(String runKey){
-        if(runKey==null||!runKey.matches("[A-Za-z0-9_-]{43}"))throw invalidRunKey();
-        var rows=db.queryForList("SELECT id FROM observatory_run WHERE token_hash=?",String.class,hash(runKey));
-        if(rows.isEmpty())throw invalidRunKey();
-        return rows.get(0);
+    long ownerOf(String id){
+        return db.queryForList("SELECT user_id FROM observatory_run_account WHERE run_id=?",Long.class,id).stream().findFirst().orElseThrow(Accounts::missing);
     }
-    private static ResponseStatusException invalidRunKey(){
-        return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"runKey 无效");
+    String agentRun(Accounts.Agent agent,String id){
+        if(id==null||!id.matches("[0-9a-f-]{36}")||db.queryForObject("SELECT COUNT(*) FROM observatory_run_account WHERE run_id=? AND user_id=? AND key_id=?",Integer.class,id,agent.userId(),agent.keyId())!=1)
+            throw Accounts.missing();
+        return id;
     }
-    Capture latest(String auth){
-        Entry e=entry(auth,false);
+    byte[] gameOwner(UUID game){return store.room(game.toString(),false).owner();}
+    Capture latest(String runId){
+        Entry e=entry(runId,false);
         var rows=db.queryForList("SELECT response FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",byte[].class,e.id);
         if(rows.isEmpty())throw WorldFactory.bad("请先向 /api/agent/steps 提交观测、假设和理由");
         return unpack(rows.get(0),Reply.class).observation;
@@ -202,9 +214,9 @@ final class RunJournal {
         try(var stream=new GZIPInputStream(new ByteArrayInputStream(bytes))){return json.readValue(stream,type);}
         catch(IOException e){throw new UncheckedIOException(e);}
     }
-    Reply submit(String auth,String sourceIp,String retry,Action request){
+    Reply submit(String runId,String sourceIp,String retry,Action request){
         if(retry!=null&&!retry.matches("[A-Za-z0-9._-]{1,96}"))throw WorldFactory.bad("Idempotency-Key 格式无效");
-        return tx.execute(s->append(entry(auth,true),sourceIp,retry,request));
+        return tx.execute(s->append(entry(runId,true),sourceIp,retry,request));
     }
     private Reply append(Entry run,String sourceIp,String retry,Action a){
         byte[] input=hash(json.writeValueAsString(a));
@@ -335,15 +347,18 @@ final class RunJournal {
         }
         return List.copyOf(out.values());
     }
-    Map<String,Object> list(String filter,String q,int page){
+    Map<String,Object> list(String filter,String q,int page,Long userId){
         if(page<0||page>1000000||q.length()>100)throw WorldFactory.bad("无效的存档分页或查询词");
         String condition=switch(filter){
             case "active"->"NOT archived AND NOT finished";case "finished"->"NOT archived AND finished";
             case "archived"->"archived";case "all"->"TRUE";default->throw WorldFactory.bad("无效的存档状态");
         };
-        condition+=" AND (LOCATE(?,agent_name)>0 OR LOCATE(?,harness)>0 OR LOCATE(?,model)>0 OR LOCATE(?,CONVERT(id USING utf8mb4))>0 OR LOCATE(?,CONVERT(LEFT(HEX(owner_hash),12) USING utf8mb4))>0)";
-        var items=db.queryForList("SELECT id,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,m.elapsedObservationSeconds,finished,archived,created_at AS createdAt,updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id LEFT JOIN observatory_exposure_metric m ON m.run_id=id WHERE "+condition+
-                " ORDER BY updated_at DESC,id LIMIT 31 OFFSET ?",q,q,q,q,q,page*30);
+        condition+=" AND (LOCATE(?,agent_name)>0 OR LOCATE(?,harness)>0 OR LOCATE(?,model)>0 OR LOCATE(?,CONVERT(r.id USING utf8mb4))>0 OR LOCATE(?,CONVERT(LEFT(HEX(owner_hash),12) USING utf8mb4))>0)";
+        var args=new ArrayList<Object>(List.of(q,q,q,q,q));
+        if(userId!=null){condition+=" AND ra.user_id=?";args.add(userId);}
+        args.add(page*30);
+        var items=db.queryForList("SELECT r.id,ac.username,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,m.elapsedObservationSeconds,finished,archived,r.created_at AS createdAt,r.updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run r JOIN observatory_run_account ra ON ra.run_id=r.id JOIN observatory_account ac ON ac.id=ra.user_id LEFT JOIN observatory_run_identity h ON h.run_id=r.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id WHERE "+condition+
+                " ORDER BY r.updated_at DESC,r.id LIMIT 31 OFFSET ?",args.toArray());
         return Map.of("items",items.subList(0,Math.min(30,items.size())),"more",items.size()>30,"page",page);
     }
     Reply savedReply(String id,int step){

@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AgentGuideTest {
     @Test void invitationCanFetchThePackagedGuideAndManifestOnTheSharedPort() throws Exception {
         var mvc=MockMvcBuilders.standaloneSetup(new AgentGuideApi())
-                .addFilters(new AgentListener().isolateAgent(new MockEnvironment()))
+                .addFilters(new AgentListener().isolateAgent(new MockEnvironment(),org.mockito.Mockito.mock(RunJournal.class)))
                 .defaultRequest(get("/").with(req->{req.setLocalPort(8766);return req;})).build();
         var bytes=Files.readAllBytes(Path.of("AGENT.md"));
         mvc.perform(get("/api/agent/AGENT.md").header("Authorization","Bearer example-invite"))

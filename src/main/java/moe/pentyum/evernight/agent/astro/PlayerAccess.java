@@ -1,116 +1,53 @@
 package moe.pentyum.evernight.agent.astro;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.nio.file.attribute.PosixFilePermissions;
-import java.security.*;
-import java.util.Base64;
-import java.util.Map;
 import jakarta.servlet.http.*;
-import org.springframework.core.env.Environment;
+import java.util.*;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 final class PlayerAccess {
-    private static final String SESSION_FLAG="observatory.player";
-    private static final String SPECTATOR_FLAG="observatory.spectator";
-    private final byte[] passwordDigest,spectatorDigest;
-
-    PlayerAccess(Environment env) throws IOException {
-        Path directory=Path.of(System.getProperty("user.home"),".config","astro-observatory");
-        String adminOverride=env.getProperty("ASTRO_ADMIN_PASSWORD_FILE",env.getProperty("ASTRO_PLAYER_PASSWORD_FILE"));
-        if(adminOverride==null)migrateAdminPassword(directory);
-        passwordDigest=loadPassword(adminOverride,directory,"admin-password");
-        spectatorDigest=loadPassword(env.getProperty("ASTRO_SPECTATOR_PASSWORD_FILE"),directory,"spectator-password");
-    }
-    static void migrateAdminPassword(Path directory) throws IOException {
-        Path old=directory.resolve("player-password"),admin=directory.resolve("admin-password");
-        if(Files.exists(admin,LinkOption.NOFOLLOW_LINKS)||Files.notExists(old,LinkOption.NOFOLLOW_LINKS))return;
-        try {
-            Files.move(old,admin);
-        } catch(FileAlreadyExistsException|NoSuchFileException concurrent){
-            if(!Files.exists(admin,LinkOption.NOFOLLOW_LINKS))throw concurrent;
-        }
-    }
-    private static byte[] loadPassword(String override,Path directory,String filename) throws IOException {
-        Path path=override==null?directory.resolve(filename):Path.of(override);
-        if(override==null&&!Files.exists(path)){
-            Files.createDirectories(path.getParent(),PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-            byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);
-            Path temp=Files.createTempFile(path.getParent(),filename+"-",".tmp",PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            try {
-                Files.writeString(temp,Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)+"\n");
-                try { Files.createLink(path,temp); } catch(FileAlreadyExistsException concurrentStartup) { /* use the established password */ }
-            } finally { Files.deleteIfExists(temp); }
-        }
-        String password=Files.readString(path).stripTrailing();
-        if(password.isBlank())throw new IOException("Empty password file: "+path);
-        return digest(password);
-    }
-    private static byte[] digest(String value){
-        try{return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));}
-        catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
-    }
-    static void rememberArchive(HttpServletRequest req){
-        String run=req.getParameter("run");
-        String next=run!=null&&run.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")?"/archives?run="+run:"/archives";
-        req.getSession(true).setAttribute("afterLogin",next);
-    }
-    private static boolean hasFlag(HttpSession session,String name){
-        try{return session!=null&&Boolean.TRUE.equals(session.getAttribute(name));}
-        catch(IllegalStateException expired){return false;}
-    }
-    static boolean loggedIn(HttpServletRequest req){return hasFlag(req.getSession(false),SESSION_FLAG);}
-    static boolean canWatch(HttpSession session){
-        return hasFlag(session,SPECTATOR_FLAG)||hasFlag(session,SESSION_FLAG);
-    }
-    @GetMapping(value="/spectator/login",produces="text/html")
-    ClassPathResource spectatorForm(){return new ClassPathResource("pages/spectator-login.html");}
-    record SpectatorLogin(String password,String next){}
-    @PostMapping("/api/spectator/session")
-    Map<String,String> spectatorLogin(@RequestBody SpectatorLogin login,HttpServletRequest request){
-        if(login.password()==null||!MessageDigest.isEqual(spectatorDigest,digest(login.password())))
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"观众密码不正确");
-        HttpSession session=request.getSession(true);
-        request.changeSessionId();
-        session.setAttribute(SPECTATOR_FLAG,true);
-        String target=switch(login.next()==null?"":login.next()){
-            case "replay"->"/replay";case "replay-key"->"/replay-key";default->"/watch";
-        };
-        return Map.of("next",target);
-    }
-    @PostMapping("/spectator/logout")
-    ResponseEntity<Void> spectatorLogout(HttpServletRequest req){
-        var session=req.getSession(false);if(session!=null)session.invalidate();
-        return redirect("/spectator/login");
-    }
-    @GetMapping(value="/login", produces="text/html")
-    ResponseEntity<?> form(HttpServletRequest request){
-        if(loggedIn(request))return redirect("/");
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ClassPathResource("pages/login.html"));
+    private final Accounts accounts;
+    PlayerAccess(Accounts accounts){this.accounts=accounts;}
+    static boolean canWatch(HttpSession session){return Accounts.current(session)!=null;}
+    @GetMapping(value="/login",produces="text/html")
+    ResponseEntity<?> loginForm(HttpServletRequest req){
+        if(canWatch(req.getSession(false)))return redirect("/");
+        return ResponseEntity.ok().body(new ClassPathResource("pages/login.html"));
     }
     @PostMapping(value="/login",consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)
-    ResponseEntity<?> login(@RequestParam(defaultValue="") String password,HttpServletRequest req){
-        if(!MessageDigest.isEqual(passwordDigest,digest(password))){
-            return ResponseEntity.status(401).contentType(MediaType.TEXT_HTML).cacheControl(CacheControl.noStore())
-                .body(new ClassPathResource("pages/login-error.html"));
-        }
-        HttpSession old=req.getSession(false);
-        String next=old==null?null:(String)old.getAttribute("afterLogin");
-        if(old!=null)old.invalidate();
-        req.getSession(true).setAttribute(SESSION_FLAG,true);
-        return redirect(next==null?"/":next);
+    ResponseEntity<?> login(@RequestParam(defaultValue="") String username,@RequestParam(defaultValue="") String password,HttpServletRequest req){
+        var user=accounts.authenticate(username,password);
+        if(user==null)return ResponseEntity.status(401).contentType(MediaType.TEXT_HTML).body(new ClassPathResource("pages/login-error.html"));
+        var old=req.getSession(false);String next=old==null?null:(String)old.getAttribute("afterLogin");
+        Accounts.signIn(req,user);return redirect(next==null?"/":next);
+    }
+    record Signup(String username,String password,String invite){@Override public String toString(){return "Signup[redacted]";}}
+    @PostMapping("/api/signup") Object signup(@RequestBody Signup input,HttpServletRequest req){
+        var user=accounts.signup(input.username(),input.password(),input.invite());Accounts.signIn(req,user);return user;
     }
     @PostMapping("/logout") ResponseEntity<Void> logout(HttpServletRequest req){
-        var session=req.getSession(false);if(session!=null)session.invalidate();return redirect("/observe");
+        var s=req.getSession(false);if(s!=null)s.invalidate();return redirect("/observe");
     }
-    @GetMapping(value={"/watch","/observe"},produces="text/html")
-    ResponseEntity<ClassPathResource> observe(){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ClassPathResource("pages/sky.html"));}
-    private static ResponseEntity<Void> redirect(String location){
-        return ResponseEntity.status(303).header("Location",location).cacheControl(CacheControl.noStore()).build();
+    @GetMapping("/api/account/session") Object self(HttpServletRequest req){
+        var user=Accounts.current(req.getSession(false));
+        return user==null?Map.of("loggedIn",false,"admin",false):Map.of("loggedIn",true,"admin",user.admin(),"username",user.username(),"id",user.id());
     }
+    @GetMapping("/api/account/keys") Object keys(HttpServletRequest req){return accounts.keys(Accounts.require(req).id());}
+    record Name(String name){}
+    @PostMapping("/api/account/keys") Object create(@RequestBody Name input,HttpServletRequest req){return accounts.createKey(Accounts.require(req).id(),input.name());}
+    @PostMapping("/api/account/keys/{id}/secret") Object secret(@PathVariable UUID id,HttpServletRequest req){
+        return Map.of("apiKey",accounts.secret(Accounts.require(req).id(),id.toString()));
+    }
+    @PutMapping("/api/account/keys/{id}/default") void preferred(@PathVariable UUID id,HttpServletRequest req){accounts.setDefault(Accounts.require(req).id(),id.toString());}
+    @DeleteMapping("/api/account/keys/{id}") void revoke(@PathVariable UUID id,HttpServletRequest req){accounts.deleteKey(Accounts.require(req).id(),id.toString());}
+    @GetMapping("/api/admin/users") Object users(HttpServletRequest req){if(!Accounts.require(req).admin())throw Accounts.forbidden();return accounts.users();}
+    @PostMapping("/api/admin/signup-invites") Object invite(HttpServletRequest req){return Map.of("invite",accounts.issueInvite(Accounts.require(req)));}
+    @GetMapping(value="/account",produces="text/html") ClassPathResource account(){return new ClassPathResource("pages/account.html");}
+    @GetMapping(value={"/watch","/observe"},produces="text/html") ClassPathResource sky(){return new ClassPathResource("pages/sky.html");}
+    @GetMapping({"/spectator/login","/replay","/replay-key"}) ResponseEntity<Void> oldPages(HttpServletRequest req){
+        return redirect(req.getRequestURI().contains("login")?"/login":"/archives");
+    }
+    private static ResponseEntity<Void> redirect(String path){return ResponseEntity.status(303).header("Location",path).build();}
 }

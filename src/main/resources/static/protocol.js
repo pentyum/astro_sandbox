@@ -3,15 +3,21 @@ function observationGuideUrl(){
  return location.origin+prefix+'/api/agent/AGENT.md';
 }
 
-function observationPrompt(invitation){
+function observationPrompt(apiKey,gameId){
  const url=observationGuideUrl();
- return '请通过以下 HTTP 请求获取 AGENT.md，并按手册参与本局。\nGET '+url+'\nAuthorization: Bearer '+invitation;
+ return '请通过以下 HTTP 请求获取 AGENT.md，并按手册参与本局。\nGET '+url+'\nAuthorization: Bearer '+apiKey+'\nX-Astro-Game: '+gameId;
 }
 
 function matchInvitation(){
  let revision=0;
  return {
-  prompt:'',copied:false,inviting:false,
+  prompt:'',copied:false,inviting:false,platformKeys:[],platformKey:'',
+  async loadPlatformKeys(){
+   const r=await fetch('/api/account/keys',{cache:'no-store'});
+   if(!r.ok)return;
+   this.platformKeys=await r.json();
+   if(!this.platformKeys.some(k=>k.id===this.platformKey))this.platformKey=this.platformKeys.find(k=>k.isDefault)?.id||this.platformKeys[0]?.id||'';
+  },
   inviteDetails:`<template x-if="prompt"><section class="sidecard">
    <label><span x-text="'对局 '+gameId.slice(0,8)+' 的 Agent 邀请提示词'"></span>
     <textarea rows="4" class="wide" id="game-invite-prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label>
@@ -26,13 +32,16 @@ function matchInvitation(){
    const current=()=>request===revision && this.gameId===id;
    this.inviting=true;this.error='';
    try{
-    const response=await fetch('/api/watch/games/'+id+'/invite',{method:'POST',cache:'no-store'});
+    if(!this.platformKey)await this.loadPlatformKeys();
+    if(!current())return;
+    if(!this.platformKey)throw Error('请先在「个人账号」生成平台 API Key。');
+    const response=await fetch('/api/watch/games/'+id+'/invite',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({keyId:this.platformKey})});
     if(!current())return;
     if(response.status===409)throw Error('本局已结束，无法复制邀请。');
     const invitation=await response.json();
     if(!current())return;
     if(!response.ok)throw Error(invitation.error || '无法获取本局邀请');
-    this.prompt=observationPrompt(invitation.agentKey);
+    this.prompt=observationPrompt(invitation.apiKey,id);
     try{
      await navigator.clipboard.writeText(this.prompt);
      if(current())this.copied=true;

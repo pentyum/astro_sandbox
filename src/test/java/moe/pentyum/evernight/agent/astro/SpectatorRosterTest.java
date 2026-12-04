@@ -17,7 +17,7 @@ class SpectatorRosterTest {
     @Autowired GameLobbyApi lobby;
     @Autowired Population population;
     @Autowired RunJournal journal;
-    @Autowired WorldStore store;
+    @Autowired WorldStore store;@Autowired Accounts accounts;
     @Autowired SpectatorApi spectator;
     @Autowired tools.jackson.databind.json.JsonMapper json;
 
@@ -115,12 +115,12 @@ class SpectatorRosterTest {
         var moon=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"moon",true,solar.backgroundExclusions(),solar.bodies());
         var game=store.save(moon,new WorldStore.StationRule(WorldStore.Movement.coordinates,30,120,false,true,true));
         owner=store.inviteOwner(game.agentKey());
-        String invite="Bearer "+game.agentKey();
-        var a=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner A","openai/gpt-4o"));
+        var agent=new Accounts.Agent(1,accounts.createKey(1,"测试").id());
+        var a=journal.register(owner,agent,"127.0.0.1",new RunJournal.Registration("同名","runner A","openai/gpt-4o"));
         assertEquals(store.ownerGame(game.ownerKey()).rule(),
                 ((Map<?,?>)spectator.live(UUID.fromString((String)a.get("runId")))).get("gameRule"));
-        var b=journal.register(invite,"127.0.0.1",new RunJournal.Registration("同名","runner B","自定义模型"));
-        String id=(String)a.get("runId"),other=(String)b.get("runId"),token="Bearer "+a.get("runKey");
+        var b=journal.register(owner,agent,"127.0.0.1",new RunJournal.Registration("同名","runner B","自定义模型"));
+        String id=(String)a.get("runId"),other=(String)b.get("runId"),token=id;
         var initial=row(id);
         assertEquals("127.0.0.1",initial.get("sourceIp"));
         assertEquals("太阳系",initial.get("systemName"));
