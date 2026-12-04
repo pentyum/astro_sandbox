@@ -35,9 +35,9 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 共用框架
 
-原星观测台与狼人杀使用 `moe.pentyum.evernight.agent:evernight-server:0.2.0` 和 `evernight-video:0.2.2`。请从 `werewolf_agent/server/` 构建这两个 Maven 模块。前者提供规则目录、默认值、依赖关系、不可变的对局配置和对局生命周期接口、上帝视角快照、按对局或运行隔离的 SSE 直播、Agent 手册清单、凭据生成和模型识别。后者提供本地音色库管理、MeloTTS、IndexTTS、Qwen3-TTS、CosyVoice、Breeze-TTS、火山引擎语音 3.0 API、FFmpeg 场景合成及成片原子发布。天文观测步骤和真值在 MySQL 中保存，天球镜头由原星观测台绘制。[媒体框架源码](https://gitee.com/pentyum/werewolf_agent/tree/d5a5f8f41b9f9a79249ee04ffae7a2022fb1d9f5/server/evernight-video)
+原星观测台使用 Evernight 按对局和运行推送观测直播，并为回放合成旁白、定位天体标记和封装 MP4。观测步骤与真值保存在观测台自己的 MySQL 中，天球镜头由观测台绘制。所需模块版本见本项目的 [pom.xml](pom.xml)。[Evernight 安装说明](https://github.com/pentyum/evernight#本地构建) · [对局与观战 API](https://github.com/pentyum/evernight/blob/main/docs/evernight-server.md) · [媒体命令与清单格式](https://github.com/pentyum/evernight/blob/main/docs/evernight-video.md)
 
-独立运行 `tools/render_replay.py` 时，可使用构建后的观测台 JAR，或设置 `ASTRO_MEDIA_JAR` 指向独立的 `evernight-video` JAR。服务启动后使用随应用打包的同版媒体库。离线配音继续通过 `ASTRO_TTS_HOME` 指定模型目录。
+独立运行 `tools/render_replay.py` 时，默认从构建好的观测台 JAR 加载媒体库及其依赖。也可用 `ASTRO_MEDIA_JAR` 指定 Java 类路径，使用远程配音时要一并包含媒体库的运行时依赖。离线配音通过 `ASTRO_TTS_HOME` 指定模型目录。[独立配音命令的类路径示例](https://github.com/pentyum/evernight/blob/main/docs/evernight-video.md#远程配音清单)
 
 ## 公开网页与权限
 
@@ -95,13 +95,13 @@ Agent 在邀请指定的地址读取手册，用邀请中的平台 Key 和对局
 
 在「个人账号 → 我的配音服务」或存档的「配音视频 → 管理配音服务」设置当前账号的 Gradio 地址和火山官方 API Key。普通账号可连接公网 HTTP(S) Gradio 服务，也可明确填写本机 Qwen3 地址 `http://127.0.0.1:7860`。后台使用发起生成请求的账号配置，密钥保存在服务端。
 
-「音色管理」在新标签页打开，支持导入参考录音和 Qwen3 PT 文件、通过 Qwen3 Base 服务克隆音色、试听、下载、编辑参考原文和删除音色。管理员还可搜索、启用或隐藏火山音色。两个项目通过 `evernight-video` 的 `VoiceLibrary` 管理音色，通过 `TtsDetector` 自动识别配音服务，各自保存音色并提供管理页面。
+「音色管理」在新标签页打开，支持导入参考录音和 Qwen3 PT 文件、通过 Qwen3 Base 服务克隆音色、试听、下载、编辑参考原文和删除音色。管理员还可搜索、启用或隐藏火山音色。
 
 持本局授权的观众可在「配音视频 → 配音设置」分别选择旁白和观测者的引擎与音色。两者共用配音时长倍率 `durationFactor`，与狼人杀的时长系数一致，默认 1×。同一句台词在 0.5× 时的朗读时间约减半，在 2× 时约加倍。读取旧存档时会将速度倍率 `speechSpeed` 换算为对应的时长倍率。输入音色名称或 ID 可筛选候选项。保存 Gradio 地址后会探测服务并切换到识别出的引擎，两组音色仍可独立修改。每次进入「配音视频」或在该选项卡切换存档，页面都会为可编辑的视频探测当前 Gradio 服务，并为两个角色选中识别出的引擎。无法识别时使用离线 MeloTTS。排队和生成中的视频显示入队时的配音设置。开场旁白朗读「欢迎收看长夜月原星观测台，本局观测者为运行在〔Harness〕中的〔模型名〕。」并代入本局登记信息，旁白也负责规则和站点移动，思路、理由与结论使用观测者音色。更新音色库后点击「刷新音色」。所选角色使用云端合成时，其台词将发送给供应商，并按账号计费。
 
 可供选择的音色由管理员在「观测存档 → 音色管理」维护。初始管理员沿用 `ASTRO_TTS_LIBRARY` 中原有配置，其他账号的设置保存在该目录下的 `accounts/<用户编号>`。天文符号的朗读替换由 `tools/render_replay.py` 负责。
 
-原星观测台在生成配音前用 FFmpeg 试编 H.264，依次尝试 VA-API 渲染设备和 NVIDIA NVENC。整部回放使用同一个硬件编码器，任务日志记录编码器和设备。可通过服务端环境变量 `ASTRO_VIDEO_ENCODER` 指定 `auto`（默认）、`h264_vaapi` 或 `h264_nvenc`。硬件探测全部失败时，任务结束并记录 FFmpeg 错误。`evernight-video` 拼接已编码的分镜并封装 MP4。狼人杀在自己的浏览器渲染器中通过 WebCodecs 选择编码器。
+原星观测台在生成配音前用 FFmpeg 试编 H.264，依次尝试 VA-API 渲染设备和 NVIDIA NVENC。整部回放使用同一个硬件编码器，任务日志记录编码器和设备。可通过服务端环境变量 `ASTRO_VIDEO_ENCODER` 指定 `auto`（默认）、`h264_vaapi` 或 `h264_nvenc`。硬件探测全部失败时，任务结束并记录 FFmpeg 错误。`evernight-video` 拼接已编码的分镜并封装 MP4。
 
 视频顶部显示模型家族标志、模型名和 Harness。观测时刻按实际跨度显示毫秒、秒、分钟、小时或天。开场旁白介绍模型后，按对局存档宣读开局范围、站点移动、信息公开、时间、联网、日间观测及测光规则，再进入观测者的第一步。
 
@@ -156,9 +156,10 @@ V 是 Johnson V（Vega 星等）。2026-12-03 按太阳附近的目录 G 分层�
 Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认采用工作区的本地凭据。配置文件和密码不应纳入版本库。
 
 ```bash
-# 首次构建，或升级共享框架版本时，先在同级 werewolf_agent 源码中安装两个库
-mvn -f ../werewolf_agent/server/evernight-server/pom.xml install
-mvn -f ../werewolf_agent/server/evernight-video/pom.xml install
+# 首次构建时，从观测台根目录将 Evernight 克隆到同级目录
+git clone https://github.com/pentyum/evernight.git ../evernight
+# 在 Evernight 源码对应本项目所需版本时，安装到本机 Maven 仓库
+mvn -f ../evernight/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
