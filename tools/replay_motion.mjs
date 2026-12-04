@@ -1,0 +1,104 @@
+// Playback between archived skies. All frames use the same projection and drawing code as the web viewer.
+export function createReplayCanvas(api, width, height) {
+  document.documentElement.lang = 'zh-CN';
+  const makeCanvas = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  };
+  const canvas = makeCanvas(), incoming = makeCanvas();
+  const ctx = canvas.getContext('2d'), incomingCtx = incoming.getContext('2d');
+  const skies = new Map(), empty = {stars: [], byId: new Map(), cone: null};
+  let currentTransition;
+
+  function paint(context, camera, stars, cone) {
+    api.drawSky(context, width, height, {...camera, mode: 'sky', grid: true, queryCone: cone, stars, names: {}});
+  }
+
+  // Each matched pair follows a short arc on the celestial sphere. A tangent basis also
+  // handles almost opposite directions without dividing by a vanishing sin(angle).
+  function path(a, b) {
+    const dot = Math.max(-1, Math.min(1, a.x*b.x + a.y*b.y + a.z*b.z));
+    let x = b.x - dot*a.x, y = b.y - dot*a.y, z = b.z - dot*a.z;
+    let length = Math.hypot(x, y, z);
+    const angle = Math.atan2(length, dot);
+    if (length < 1e-10) {
+      if (dot > 0) return () => a;
+      if (Math.abs(a.z) < 0.9) { x = -a.y; y = a.x; z = 0; }
+      else { x = 0; y = -a.z; z = a.y; }
+      length = Math.hypot(x, y, z);
+    }
+    x /= length; y /= length; z /= length;
+    return t => {
+      const c = Math.cos(t * angle), s = Math.sin(t * angle);
+      return {x: c*a.x + s*x, y: c*a.y + s*y, z: c*a.z + s*z};
+    };
+  }
+
+  function transition(from, to) {
+    // Pair by archived object identity. Observation numbers can repeat or change between exposures.
+    const tracks = [], arrivals = new Map();
+    const before = from.stars.map(star => {
+      const next = to.byId.get(star.r.id);
+      if (!next) return star;
+      const departing = {...star}, arriving = {...next};
+      tracks.push({at: path(star, next), departing, arriving});
+      arrivals.set(next, arriving);
+      return departing;
+    });
+    const after = to.stars.map(star => arrivals.get(star) ?? star);
+    return {from, to, draw(camera, t) {
+      for (const {at, departing, arriving} of tracks) {
+        const {x, y, z} = at(t);
+        departing.x = arriving.x = x;
+        departing.y = arriving.y = y;
+        departing.z = arriving.z = z;
+      }
+      // Both layers put matched stars at the same pixel. Only their photometry and
+      // sources which enter or leave the catalogue dissolve between the two exposures.
+      paint(ctx, camera, before, from.cone);
+      paint(incomingCtx, camera, after, to.cone);
+      ctx.save();
+      ctx.globalAlpha = t;
+      ctx.drawImage(incoming, 0, 0);
+      ctx.restore();
+    }};
+  }
+
+  return {
+    camera: api.replayCamera,
+    load(key, cone) { skies.set(key, {cone, stars: [], byId: new Map()}); },
+    append(key, rows) {
+      const sky = skies.get(key);
+      const stars = api.prepareSkyRows(api.archiveRows(rows));
+      for (const star of stars) if (star.r.id) sky.byId.set(star.r.id, star);
+      sky.stars.push(...stars);
+    },
+    drop(key) { skies.delete(key); currentTransition = null; },
+    project(camera, az, alt) {
+      return api.skyProjection(camera, width, height).project(...api.skyVector(az, alt));
+    },
+    movingMarker(camera, oldKey, key, origin, target, t) {
+      const vector = marker => {
+        const [x, y, z] = api.skyVector(marker.az, marker.alt);
+        return {x, y, z};
+      };
+      const a = origin ? vector(origin) : (skies.get(oldKey)?.byId.get(target.ref) ?? vector(target));
+      const b = target ? vector(target) : (skies.get(key)?.byId.get(origin.ref) ?? a);
+      const {x, y, z} = path(a, b)(t);
+      return api.skyProjection(camera, width, height).project(x, y, z);
+    },
+    frame(key, camera, oldKey, amount) {
+      const to = skies.get(key) ?? empty, from = skies.get(oldKey) ?? empty;
+      if (amount === 1 || to === from) paint(ctx, camera, to.stars, to.cone);
+      else if (amount === 0) paint(ctx, camera, from.stars, from.cone);
+      else {
+        if (currentTransition?.from !== from || currentTransition.to !== to)
+          currentTransition = transition(from, to);
+        currentTransition.draw(camera, amount);
+      }
+      return canvas.toDataURL('image/png').split(',')[1];
+    },
+  };
+}

@@ -1,5 +1,8 @@
 import unittest
-from render_replay import movement_narration, page_intervals, storyboard
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from replay_canvas import web_canvas
+from render_replay import MAP, movement_narration, page_intervals, storyboard
 
 
 def observation(step, lat, lon, stars, **kw):
@@ -14,8 +17,8 @@ class ReplayCitationsTest(unittest.TestCase):
         c = dict(ref="C", name="丙", az=1, alt=52, number=9)
         refs = [dict(step=1, **star) for star in (b, c, a)]
         prefix = "我们先测量这颗星的亮度，再决定下一步。" * 15
-        steps = [observation(1, 0, 10, [a, b, c]),
-                 observation(2, -10, -30, [dict(a, number=8, az=2)],
+        steps = [observation(1, 0, 10, [a, b, c], exposureSeconds=10),
+                 observation(2, -10, -30, [dict(a, number=8, az=2)], exposureSeconds=30,
                              thought=prefix + "先看编号7，然后看第1步的＃8和7号天体。",
                              reason="复核序号7。", references=refs)]
         pages, _ = storyboard(dict(steps=steps, stationRule=dict(lat=0, lon=10)))
@@ -31,11 +34,15 @@ class ReplayCitationsTest(unittest.TestCase):
             for cue in page.cues:
                 self.assertTrue(page.speech[cue.offset:].startswith(cue.focus.number))
         p = next(p for p in pages if len(p.cues) == 3)
-        intervals = list(page_intervals(p, [1, 2, 3], 150, 30))
+        with TemporaryDirectory() as work, web_canvas(Path(work), MAP) as canvas:
+            initial = canvas.camera(p.sky)
+            intervals = list(page_intervals(p, [1, 2, 3], 150, 30, canvas))
         self.assertEqual([(a, b) for a, b, _ in intervals], [(0, 36), (36, 66), (66, 96), (96, 150)])
-        self.assertTrue(all(view.camera.span == p.camera.span for _, _, view in intervals))
-        self.assertEqual(intervals[1][2].camera, p.camera)
+        self.assertTrue(all(view.camera.fov == initial.fov for _, _, view in intervals))
+        self.assertEqual(intervals[1][2].camera, initial)
         self.assertEqual(intervals[2][2].camera.az, 179)
+        self.assertEqual(intervals[2][2].sky.step, 1)
+        self.assertTrue(all(view.exposure_ms == 40000 for _, _, view in intervals))
 
     def test_number_scope_is_the_preceding_exposure_even_on_a_new_observation(self):
         first = dict(ref="A", name="甲", number=3, az=2, alt=40)

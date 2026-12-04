@@ -1,6 +1,6 @@
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 document.addEventListener('alpine:init',()=>{
- let viewer,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,videoTimer,progressTimer,advance,queueTimer,queueVersion=0;
+ let viewer,skyModule,frames=new Map(),ticket=0,listVersion=0,openVersion=0,videoVersion=0,videoTimer,progressTimer,advance,queueTimer,queueVersion=0;
  const voiceVersions={narrator:0,observer:0};
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const pendingVideo=status=>['queued','rendering','cancelling','other'].includes(status);
@@ -36,7 +36,7 @@ document.addEventListener('alpine:init',()=>{
     this.tab='video';
     this.openSpeechSettings();
    }
-   try{const {Viewer}=await import('/viewer.js');
+   try{skyModule=await import('/viewer.js');const {Viewer}=skyModule;
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>this.pick(p)});
     const identity=await request('',{},'/api/account/session');this.admin=identity.admin;
     if(this.admin)this.users=await request('',{},'/api/admin/users');
@@ -123,9 +123,7 @@ document.addEventListener('alpine:init',()=>{
      ?request('/'+id+'/steps/'+step+'/response',{},this.base).then(r=>r.observation.sources.map(s=>({
        ...s,id:step+'-'+s.number,display_name:'#'+s.number
       })))
-     :request('/'+id+'/frames/'+step).then(stars=>stars.map(s=>({
-       id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,number:s.number,...s.details
-      })));
+     :request('/'+id+'/frames/'+step).then(skyModule.archiveRows);
     cache.set(step,pending.catch(e=>{cache.delete(step);throw e;}));
    }
    const rows=await cache.get(step);if(ticket!==version)return null;
@@ -158,7 +156,8 @@ document.addEventListener('alpine:init',()=>{
       if(!await this.frame(scene.step,v))return;
       viewer.selectedId=null;viewer.queryCone=scene;this.hudName='';
       this.caption='第 '+scene.step+' 步 '+(scene.band?scene.band+' 波段　':'观测天区　')+(scene.exposureSeconds!=null?scene.exposureSeconds+' 秒　':'')+scene.count+' 个源';
-      await slew(viewer,scene.az,scene.alt,Math.max(8,Math.min(130,scene.radius*2.6)),v);
+      const camera=skyModule.replayCamera(scene);
+      await slew(viewer,camera.az,camera.alt,camera.fov,v);
      }else{viewer.selectedId=null;viewer.queryCone=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}
     }
     if(this.playing&&ticket===v){

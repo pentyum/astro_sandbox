@@ -225,6 +225,11 @@ final class ReplayVideo {
         if(processGroup)command.add("/usr/bin/setsid");
         command.addAll(List.of(python.toString(),renderer.toString(),manifest.toString(),partial.toString()));
         var builder=new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(dir.getParent().resolve("render.log").toFile());
+        Path canvasModule=dir.resolve("sky-canvas.js");
+        try(var in=ReplayVideo.class.getResourceAsStream("/static/sky-canvas.js")){
+            Files.copy(Objects.requireNonNull(in,"Missing web sky renderer"),canvasModule);
+        }
+        builder.environment().put("ASTRO_SKY_MODULE",canvasModule.toString());
         builder.environment().put("ASTRO_MEDIA_COMMAND",json.writeValueAsString(mediaCommand()));
         builder.environment().put("ASTRO_VIDEO_PROGRESS_FILE",dir.resolve("progress.json").toString());
         builder.environment().put("ASTRO_AUDIO_CACHE_DIR",root.resolve("speech-cache").toString());

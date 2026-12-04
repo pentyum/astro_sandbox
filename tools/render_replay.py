@@ -19,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+from replay_canvas import Camera, browser_executable, web_canvas
 from replay_layout import paginate
 from replay_speech import HZ, audio_segments, spoken_text
 from replay_media import run as media_run
@@ -96,27 +97,6 @@ def field(row, key):
     return str(raw).strip() if raw is not None else ""
 
 
-def basis(az, alt):
-    a, h = math.radians(az), math.radians(alt)
-    sa, ca, sh, ch = math.sin(a), math.cos(a), math.sin(h), math.cos(h)
-    return ((ch * sa, ch * ca, sh), (ca, -sa, 0), (-sh * sa, -sh * ca, ch))
-
-
-def direction(az, alt):
-    return basis(az, alt)[0]
-
-
-@dataclass(slots=True)
-class Star:
-    az: float
-    alt: float
-    vec: tuple
-    mag: float
-    name: str
-    number: str
-    ref: str
-
-
 @dataclass(slots=True)
 class Sky:
     step: int
@@ -126,8 +106,6 @@ class Sky:
     meta: dict
     stars: list
     indexed: dict
-    ring: list
-    cone: tuple
 
 
 def read_sky(row, step):
@@ -135,71 +113,16 @@ def read_sky(row, step):
     alt = min(90, max(-90, numeric(row.get("alt"), 60)))
     radius = min(180, max(0, numeric(row.get("radius"), 30)))
     stars, indexed = [], {}
-    for raw in row.pop("stars", []):
-        a, h = numeric(raw.get("az")), numeric(raw.get("alt"))
+    for star in row.pop("stars", []):
+        a, h = numeric(star.get("az")), numeric(star.get("alt"))
         if a is None or h is None or not -90 <= h <= 90:
             continue
-        s = Star(
-            a % 360,
-            h,
-            direction(a, h),
-            numeric(raw.get("mag"), 6),
-            field(raw, "name"),
-            field(raw, "number"),
-            field(raw, "ref"),
-        )
-        stars.append(s)
-        if s.ref:
-            indexed[("ref", s.ref)] = s
-        if s.number:
-            indexed[("number", s.number)] = s
-    c, e, u = basis(az, alt)
-    rad = math.radians(radius)
-    ring = []
-    if 0 < radius < 179.999:
-        for i in range(181):
-            p = i * math.tau / 180
-            ring.append(
-                tuple(
-                    math.cos(rad) * c[k]
-                    + math.sin(rad) * (math.cos(p) * e[k] + math.sin(p) * u[k])
-                    for k in range(3)
-                )
-            )
-    return Sky(
-        step,
-        az,
-        alt,
-        radius,
-        row,
-        sorted(stars, key=lambda s: s.mag),
-        indexed,
-        ring,
-        (c, math.cos(rad)),
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class Camera:
-    az: float
-    alt: float
-    span: float  # angular radius of the viewport's inscribed circle, degrees
-
-    def blend(self, other, f):
-        da = (other.az - self.az + 180) % 360 - 180
-        return Camera(
-            (self.az + da * f) % 360,
-            self.alt + (other.alt - self.alt) * f,
-            math.exp(math.log(self.span) * (1 - f) + math.log(other.span) * f),
-        )
-
-
-def sky_camera(sky):
-    if sky is None:
-        return Camera(0, 90, 104)
-    if sky.radius >= 90:
-        return Camera(sky.az, 90, 105)
-    return Camera(sky.az, sky.alt, min(110, max(3, sky.radius * 1.25)))
+        star["az"], star["alt"] = a, h
+        stars.append(star)
+        for key in ("ref", "number"):
+            if value := field(star, key):
+                indexed[(key, value)] = star
+    return Sky(step, az, alt, radius, row, stars, indexed)
 
 
 @dataclass(slots=True)
@@ -209,7 +132,7 @@ class Focus:
     name: str
     az: float | None
     alt: float | None
-    time: object
+    ref: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,12 +151,14 @@ class Page:
     lines: list
     speech: str
     sky: Sky | None
-    camera: Camera
-    focus: Focus | None
+    camera: Camera | None = None
+    focus: Focus | None = None
     page_no: int = 1
     pages: int = 1
     speaker: str = "observer"
     cues: tuple[Cue, ...] = ()
+    exposure_ms: int = 0
+    unmetered: int = 0
 
 
 def rule_narration(rule):
@@ -286,7 +211,7 @@ def opening_pages(job, sky):
     pages = []
     for heading, text in sections:
         for block in paginate(text, font(23)):
-            pages.append(Page(0, 0, "opening", heading, block.lines, block.text, sky, sky_camera(sky), None, speaker="narrator"))
+            pages.append(Page(0, 0, "opening", heading, block.lines, block.text, sky, speaker="narrator"))
     for number, page in enumerate(pages, 1):
         page.page_no, page.pages = number, len(pages)
     return pages
@@ -302,17 +227,26 @@ def storyboard(job):
     result = []
     last_sky = None
     previous_site = station_site(job.get("stationRule") or {})
+    exposure_ms = unmetered = 0
     for index, row in enumerate(entries, 1):
         step = int(row.get("step", index))
         kind = field(row, "type")
         previous_step = last_sky.step if last_sky else None
         movement = None
         if kind == "observation":
+            if row.get("exposureSeconds") is None:
+                unmetered += 1
+            else:
+                # Accepted exposures are stored in seconds to millisecond precision.
+                exposure_ms += int(Decimal(str(row["exposureSeconds"])) * 1000)
             movement = movement_narration(previous_site, row)
             previous_site = station_site(row)
             last_sky = read_sky(row, step)
             skies[step] = last_sky
-        result.extend(step_pages(row, step, index, kind, last_sky, skies, previous_step, movement))
+        pages = step_pages(row, step, index, kind, last_sky, skies, previous_step, movement)
+        for page in pages:
+            page.exposure_ms, page.unmetered = exposure_ms, unmetered
+        result.extend(pages)
     return opening_pages(job, result[0].sky if result else None) + result, len(entries)
 
 
@@ -367,14 +301,14 @@ def cited_targets(row, last_sky, skies):
         # An object can receive a different number in every exposure. Only its identity
         # carries across frames. Use its archived position if absent from the current sky.
         current = last_sky.indexed.get(("ref", ref)) if last_sky and ref else None
-        if current and current.alt >= 0:
-            sky, a, h, name = last_sky, current.az, current.alt, current.name
+        if current and current["alt"] >= 0:
+            sky, a, h, name = last_sky, current["az"], current["alt"], field(current, "name")
         else:
             star = source.indexed.get(("ref", ref)) or source.indexed.get(("number", number))
-            sky, a, h = source, numeric(raw.get("az"), star.az if star else None), numeric(raw.get("alt"), star.alt if star else None)
-            name = star.name if star else ""
+            sky, a, h = source, numeric(raw.get("az"), star["az"] if star else None), numeric(raw.get("alt"), star["alt"] if star else None)
+            name = field(star, "name") if star else ""
         if a is not None and h is not None:
-            focus = Focus(source_step, number, field(raw, "name") or name or ref or "未命名天体", a, h, sky.meta.get("t"))
+            focus = Focus(source_step, number, field(raw, "name") or name or ref or "未命名天体", a, h, ref)
             targets[(source_step, number)] = (sky, focus)
     return targets
 
@@ -382,7 +316,6 @@ def cited_targets(row, last_sky, skies):
 def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, movement=None):
     pages = []
     title = TYPES.get(kind, "记录")
-    camera = sky_camera(last_sky)
     targets = cited_targets(row, last_sky, skies)
 
     def add_pages(heading, body):
@@ -403,7 +336,7 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
             if not pages:
                 prefix = f"第{step}步，{title}。" + prefix
             cues = tuple(Cue(len(prefix) + pos - start, *target) for pos, target in mentions if start <= pos < cursor)
-            pages.append(Page(step, index, kind, heading, block.lines, prefix + text, last_sky, camera, None, cues=cues))
+            pages.append(Page(step, index, kind, heading, block.lines, prefix + text, last_sky, cues=cues))
 
     for key, heading in (("thought", "思路"), ("reason", "理由"), ("text", title + "内容")):
         if content := field(row, key):
@@ -413,167 +346,39 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
                    if kind == "observation" else "这一步没有文字记录。")
         add_pages(title, content)
     if movement:
-        pages[:0] = [Page(step, index, kind, "观测站移动", block.lines, block.text, last_sky, camera, None, speaker="narrator")
+        pages[:0] = [Page(step, index, kind, "观测站移动", block.lines, block.text, last_sky, speaker="narrator")
                      for block in paginate(movement, font(23))]
     for n, page in enumerate(pages, 1):
         page.page_no, page.pages = n, len(pages)
     return pages
 
 
-class Projection:
-    def __init__(self, camera):
-        self.forward, self.right, self.up = basis(camera.az, camera.alt)
-        self.scale = (min(MAP) / 2) / math.radians(camera.span)
-        self.threshold = math.cos(
-            min(math.pi - 0.0001, math.hypot(*CENTER) / self.scale + 0.09)
-        )
-
-    def point(self, vector):
-        x, y, z = vector
-        a, b, c = self.forward
-        co = x * a + y * b + z * c
-        if co < self.threshold:
-            return None
-        co = min(1, max(-1, co))
-        ang = math.acos(co)
-        if ang > math.pi - 1e-6:
-            return None
-        factor = self.scale * ang / math.sin(ang) if ang > 1e-6 else self.scale
-        a, b, _ = self.right
-        px = CENTER[0] + (x * a + y * b) * factor
-        a, b, c = self.up
-        py = CENTER[1] - (x * a + y * b + z * c) * factor
-        if -24 <= px < MAP[0] + 24 and -24 <= py < MAP[1] + 24:
-            return round(px), round(py)
-        return None
-
-    def curve(self, draw, vertices, color, width=1):
-        coords = []
-        for v in vertices:
-            p = self.point(v)
-            if p is None or (coords and math.dist(p, coords[-1]) > 120):
-                if len(coords) >= 2:
-                    draw.line(coords, fill=color, width=width)
-                coords = []
-            if p is not None:
-                coords.append(p)
-        if len(coords) >= 2:
-            draw.line(coords, fill=color, width=width)
-
-
-GRID = [(h == 0, [direction(a, h) for a in range(0, 361, 2)]) for h in range(0, 90, 15)]
-GRID += [(False, [direction(a, h) for h in range(0, 91, 2)]) for a in range(0, 360, 30)]
-
-
-@lru_cache(maxsize=1)
-def background():
-    im = Image.new("RGB", MAP, "#0b1b29")
-    draw = ImageDraw.Draw(im)
-    for y in range(MAP[1]):
-        f = y / MAP[1]
-        col = tuple(round(a + f * (b - a)) for a, b in zip((8, 17, 31), (17, 34, 45)))
-        draw.line((0, y, MAP[0], y), fill=col)
-    return im
-
-
-def overlaps(box, occupied):
-    l, t, r, b = box
-    return any(l < x2 and r > x1 and t < y2 and b > y1 for x1, y1, x2, y2 in occupied)
-
-
-def sky_image(sky, camera, focus, labels=True, opening=False):
-    im = background().copy()
-    draw = ImageDraw.Draw(im)
-    proj = Projection(camera)
-    for horizon, curve in GRID:
-        proj.curve(
-            draw, curve, "#577779" if horizon else "#1d3542", 2 if horizon else 1
-        )
-    if sky is None and focus is None:
-        draw.text(CENTER, "长夜月 · 原星观测台" if opening else "尚无观测星表", font=font(23), fill=MUTED, anchor="mm")
-        return im
-    for a, text in ((0, "北"), (90, "东"), (180, "南"), (270, "西")):
-        p = proj.point(direction(a, 0))
-        if p and 15 < p[0] < MAP[0] - 20 and 30 < p[1] < MAP[1] - 45:
-            draw.text((p[0], p[1] + 8), text, anchor="mt", fill=MUTED, font=font(14))
-    candidates = []
-    if sky:
-        c, cutoff = sky.cone
-        for s in sky.stars:
-            if s.alt < 0:
-                continue
-            p = proj.point(s.vec)
-            if p is None:
-                continue
-            x, y = p
-            inside = sum(u * v for u, v in zip(s.vec, c)) >= cutoff - 1e-12
-            radius = round(max(0.45, min(5.3, 0.65 + 0.38 * (5.5 - s.mag))))
-            shade = round(min(247, max(96, 210 - 12 * s.mag)) * (1 if inside else 0.76))
-            color = (shade, min(255, shade + 8), min(255, shade + 15))
-            if radius:
-                draw.ellipse(
-                    (x - radius, y - radius, x + radius, y + radius), fill=color
-                )
-            else:
-                draw.point(p, fill=color)
-            if labels and s.name and len(candidates) < 65 and (inside or s.mag < 1.5):
-                candidates.append((s, x, y))
-        proj.curve(draw, sky.ring, "#4da290", 2)
-        p = proj.point(sky.cone[0])
-        if p and focus is None:
-            x, y = p
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                draw.line(
-                    (x + dx * 5, y + dy * 5, x + dx * 15, y + dy * 15),
-                    fill=TEAL,
-                    width=1,
-                )
-    focus_xy = (
-        proj.point(direction(focus.az, focus.alt))
-        if focus and focus.az is not None and focus.alt is not None
-        else None
-    )
-    occupied = [(0, 0, MAP[0], 46), (0, MAP[1] - 48, MAP[0], MAP[1])]
+def sky_image(canvas, sky, camera, focus, opening=False, previous=None, amount=1.0):
+    im = canvas.image(sky, camera, previous.sky if previous else None, amount)
+    if amount == 0 and previous:
+        sky, opening = previous.sky, previous.kind == "opening"
+    if not sky:
+        ImageDraw.Draw(im).text(CENTER, "长夜月 · 原星观测台" if opening else "尚无观测星表",
+                                font=font(23), fill=MUTED, anchor="mm")
+    opacity = 1.0
+    if previous and amount < 1 and (previous.focus or focus):
+        focus_xy = canvas.moving_marker(camera, previous.sky, sky, previous.focus, focus, amount)
+        if previous.focus is None:
+            opacity = amount
+        elif focus is None:
+            opacity = 1 - amount
+    else:
+        focus_xy = canvas.project(camera, focus) if focus else None
     if focus_xy:
-        x, y = focus_xy
-        occupied.append((x - 24, y - 28, x + 195, y + 34))
-    count = 0
-    for s, x, y in candidates:
-        caption = (f"#{s.number} " if s.number else "") + s.name
-        caption = fitted(caption, font(15), 157)
-        length = round(font(15).getlength(caption))
-        for dx, dy in ((8, -20), (8, 8), (-length - 8, -20), (-length - 8, 8)):
-            box = (x + dx - 2, y + dy - 2, x + dx + length + 3, y + dy + 18)
-            if (
-                box[0] < 7
-                or box[2] > MAP[0] - 7
-                or box[1] < 4
-                or box[3] > MAP[1] - 4
-                or overlaps(box, occupied)
-            ):
-                continue
-            draw.text(
-                (x + dx, y + dy),
-                caption,
-                font=font(15),
-                fill="#bdd4d6",
-                anchor="lt",
-                stroke_width=1,
-                stroke_fill="#0c1b28",
-            )
-            occupied.append(box)
-            count += 1
-            break
-        if count >= 6:
-            break
-    if focus_xy:
-        x, y = focus_xy
+        background = im.copy() if opacity < 1 else None
+        draw = ImageDraw.Draw(im)
+        x, y = focus_xy[:2]
         draw.ellipse((x - 13, y - 13, x + 13, y + 13), outline=GOLD, width=2)
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             draw.line(
                 (x + dx * 15, y + dy * 15, x + dx * 23, y + dy * 23), fill=GOLD, width=2
             )
-        if labels:
+        if amount == 1:
             text = (f"#{focus.number} " if focus.number else "") + focus.name
             face = font(17, "bold")
             text = fitted(text, face, 205)
@@ -587,6 +392,8 @@ def sky_image(sky, camera, focus, labels=True, opening=False):
                 stroke_width=2,
                 stroke_fill="#0c1b28",
             )
+        if background is not None:
+            im = Image.blend(background, im, opacity)
     return im
 
 
@@ -607,6 +414,13 @@ def observation_time(seconds):
     if rest or not parts:
         parts.append(f"{format(rest / 1000, '.3f').rstrip('0').rstrip('.')} 秒")
     return sign + " ".join(parts)
+
+
+def exposure_caption(page):
+    if page.unmetered and not page.exposure_ms:
+        return f"累计曝光  未记录（{page.unmetered} 次观测）"
+    known = "累计曝光  " + observation_time(page.exposure_ms / 1000)
+    return known + (f"（另有 {page.unmetered} 次未计时）" if page.unmetered else "")
 
 
 ICON_DIR = Path(__file__).resolve().parents[1] / "src/main/resources/static/vendor/model-icons"
@@ -716,22 +530,14 @@ def overlay(page, job, steps, serial, total, sky_canvas):
         fill=GOLD if page.focus else TEAL,
         anchor="lt",
     )
+    timing = []
     if page.sky:
-        time_value = (
-            page.focus.time
-            if page.focus and page.focus.time is not None
-            else page.sky.meta.get("t")
-        )
-        top = f"观测时刻  {observation_time(time_value)}"
-        draw.text(
-            (x0 + MAP[0] - 15, y0 + 23),
-            top,
-            font=font(14),
-            fill=INK,
-            anchor="rt",
-            stroke_width=2,
-            stroke_fill="#101e29",
-        )
+        timing.append("观测时刻  " + observation_time(page.sky.meta.get("t")))
+    timing.append(exposure_caption(page))
+    for line, caption in enumerate(timing):
+        draw.text((x0 + MAP[0] - 15, y0 + 20 + line * 23), caption, font=font(14), fill=INK,
+                  anchor="rt", stroke_width=2, stroke_fill="#101e29")
+    if page.sky:
         coord = f"方位角 {fmt(page.sky.az, 2)}°    高度角 {fmt(page.sky.alt, 2)}°    查询半径 {fmt(page.sky.radius, 2)}°"
         draw.rectangle(
             (x0 + 1, y0 + MAP[1] - 36, x0 + MAP[0] - 2, y0 + MAP[1] - 2), fill="#10232e"
@@ -931,10 +737,10 @@ def speech_cue_times(pages, voices, work):
     return {i: result["seconds"] for i, result in zip(indices, results, strict=True)}
 
 
-def page_intervals(page, seconds, frames, fps):
+def page_intervals(page, seconds, frames, fps, canvas, initial_camera=None):
     # Keep the observer's field of view. Pan only if the target or reticle
     # would be clipped by the viewport, title, or coordinate strip.
-    state = page
+    state = replace(page, camera=initial_camera or canvas.camera(page.sky))
     start = 0
     count = len(page.cues)
     if count >= frames:
@@ -944,43 +750,64 @@ def page_intervals(page, seconds, frames, fps):
         yield start, frame, state
         camera = state.camera
         focus = cue.focus
-        point = Projection(camera).point(direction(focus.az, focus.alt))
+        point = canvas.project(camera, focus)
         if not point or not (30 <= point[0] <= MAP[0] - 30 and 73 <= point[1] <= MAP[1] - 63):
-            camera = Camera(focus.az, focus.alt, page.camera.span)
+            camera = Camera(focus.az, focus.alt, camera.fov)
         state = replace(page, camera=camera, sky=cue.sky, focus=focus)
         start = frame
     yield start, frames, state
 
 
-def video_clip(work, page, previous, job, steps, serial, total, frames, fps, transition_seconds, encoder, part=0):
+def different_view(source, target):
+    return source is not None and (source.sky is not target.sky or source.camera != target.camera
+                                   or source.focus != target.focus)
+
+
+def page_shots(page, previous, seconds, frames, fps, canvas, transition_frames):
+    # Each cue is an arrival deadline on the existing audio clock. Allocate the pan
+    # before that frame and hold the final view until the next pan starts.
+    initial = previous.camera if previous and previous.sky is page.sky else None
+    intervals = list(page_intervals(page, seconds, frames, fps, canvas, initial))
+    first = intervals[0][2]
+    next_cue = intervals[1][0] if len(intervals) > 1 else None
+    entering = different_view(previous, first)
+    if entering and next_cue is not None and next_cue <= transition_frames:
+        # With an early citation, move straight from the last frame to the target.
+        # Stopping at the default centre on the way would consume the available frames.
+        anchors = [(start, view) for start, _, view in intervals[1:]]
+    else:
+        room = (next_cue - 1) // 2 if next_cue is not None else frames - 1
+        arrival = min(transition_frames, room) if entering else 0
+        anchors = [(arrival, first)] + [(start, view) for start, _, view in intervals[1:]]
+
+    starts = [0]
+    for (last, last_view), (arrival, _) in zip(anchors, anchors[1:]):
+        # Keep each spoken label readable during rapid enumerations while still
+        # reaching every subsequent target on its cue.
+        hold = max(1, min(round(.20 * fps), (arrival - last) // 3)) if last_view.focus else 1
+        starts.append(max(last + hold, arrival - transition_frames))
+    for (arrival, view), start, end in zip(anchors, starts, starts[1:] + [frames], strict=True):
+        yield end - start, arrival - start, view
+
+
+def video_clip(canvas, work, page, previous, job, steps, serial, total, frames, fps, transition_frames, encoder, part=0):
     path = work / f"scene-{serial:05}-{part:03}.mp4"
-    move = previous is not None and (
-        previous.camera != page.camera
-        or previous.sky is not page.sky
-        or previous.focus != page.focus
-    )
-    shift = min(frames - 1, round(transition_seconds * fps)) if move else 0
+    shift = min(transition_frames, frames - 1) if different_view(previous, page) else 0
     cmd = encoder.command(fps, frames, frames - shift - 1) + [str(path)]
     with tempfile.TemporaryFile() as errors:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errors)
         try:
             for k in range(shift + 1):
-                f = k / shift if shift else 1
+                # The final frame of the preceding clip is already at fraction zero.
+                f = (k + 1) / (shift + 1)
                 smooth = f * f * (3 - 2 * f)
                 camera = (
-                    previous.camera.blend(page.camera, smooth) if shift else page.camera
+                    previous.camera.blend(page.camera, smooth) if k < shift else page.camera
                 )
-                cur = sky_image(
-                    page.sky, camera, page.focus, labels=(not shift or k == shift), opening=page.kind == "opening"
-                )
-                if (
-                    shift
-                    and (previous.sky is not page.sky or previous.focus != page.focus)
-                    and k < shift
-                ):
-                    old = sky_image(previous.sky, camera, previous.focus, labels=False, opening=previous.kind == "opening")
-                    cur = Image.blend(old, cur, smooth)
-                frame = overlay(page, job, steps, serial, total, cur)
+                cur = sky_image(canvas, page.sky, camera, page.focus, page.kind == "opening", previous, smooth)
+                # Announce the new lock only once the camera has reached it.
+                shown = replace(page, focus=None) if page.focus and k < shift else page
+                frame = overlay(shown, job, steps, serial, total, cur)
                 proc.stdin.write(frame.tobytes())
             proc.stdin.close()
             if proc.wait():
@@ -1016,6 +843,7 @@ def render(input_file, output_file, fps):
     output_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".replay-", dir=output_file.parent) as temp:
         work = Path(temp).resolve()
+        browser = browser_executable()
         encoder = select_hardware_encoder(fps)
         print(f"H.264 硬件编码：{encoder}，{fps} fps", flush=True)
         progress = RenderProgress(len(pages))
@@ -1023,18 +851,18 @@ def render(input_file, output_file, fps):
         cue_times = speech_cue_times(pages, voices, work)
         progress.report("video", 0)
         clips = []
-        with (work / "track.pcm").open("wb") as track:
+        with web_canvas(work, MAP, browser) as canvas, (work / "track.pcm").open("wb") as track:
             previous = None
             for i, (page, voice) in enumerate(zip(pages, voices)):
                 # The movie and concatenated PCM track use the same exact integer frame clock.
                 size = append_audio(voice, track, page, fps)
                 frames = size // (HZ // fps)
-                if previous and previous.focus:
-                    previous = replace(previous, focus=None)
-                for part, (start, end, state) in enumerate(page_intervals(page, cue_times.get(i, ()), frames, fps)):
-                    path = video_clip(work, state, previous, job, steps, i, len(pages), end - start, fps,
-                                      transition_seconds if part == 0 else 0, encoder, part)
-                    clips.extend([f"file '{path.name}'", f"duration {(end - start) / fps:.9f}"])
+                shots = page_shots(page, previous, cue_times.get(i, ()), frames, fps, canvas,
+                                   round(transition_seconds * fps))
+                for part, (length, transition, state) in enumerate(shots):
+                    path = video_clip(canvas, work, state, previous, job, steps, i, len(pages), length, fps,
+                                      transition, encoder, part)
+                    clips.extend([f"file '{path.name}'", f"duration {length / fps:.9f}"])
                     previous = state
                 progress.report("video", i + 1)
                 label = "开场旁白" if page.kind == "opening" else f"第 {page.step} 步"

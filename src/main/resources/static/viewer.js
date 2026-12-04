@@ -5,7 +5,8 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const degrees=value=>Number.isFinite(value)?value.toFixed(3)+'°':'缺测';
 const velocityText=rv=>Number.isFinite(rv)?(rv>0?'+':'')+rv.toFixed(3)+' km/s':'缺测';
 const v3=o=>new THREE.Vector3(o.x,o.y,o.z);
-const tint=c=>!Number.isFinite(c)?'#d5e1ec':c<.2?'#adccff':c<.8?'#d4e4f9':c<1.3?'#f5e6c7':c<2?'#ffd3a5':'#ffb493';
+import {drawSky,prepareSkyRows} from './sky-canvas.js';
+export {archiveRows,replayCamera} from './sky-canvas.js';
 export class Viewer {
  constructor(stage,canvas,layer,labels,events){
   Object.assign(this,{stage,canvas,layer,labels,events,az:178,alt:16,fov:84,mode:'sky',grid:true,stars:[],focus:'bary',points:[],names:{},focusOrbZoom:1});
@@ -25,7 +26,7 @@ export class Viewer {
  set(mode,rows,world,scene,grid,focus){
   const changed=this.mode!==mode,old=this.world,oldFocus=this.focus;
   Object.assign(this,{mode,world,sceneData:scene,grid,focus});
-  if(this.rawRows!==rows){this.rawRows=rows;this.stars=(rows||[]).map(r=>{const a=(r.az_deg??r.l_deg)*rad,h=(r.alt_deg??r.b_deg)*rad;return {r,x:Math.cos(h)*Math.cos(a),y:Math.cos(h)*Math.sin(a),z:Math.sin(h)};});}
+  if(this.rawRows!==rows){this.rawRows=rows;this.stars=prepareSkyRows(rows||[]);}
   if(this.lastScene!==scene){this.discs=new Map();this.lastScene=scene;}
   if(this.aimInitial&&mode==='sky'&&rows?.length&&world){
    const station=world.bodies.find(b=>b.key===world.stationKey);
@@ -46,44 +47,9 @@ export class Viewer {
   else if(this.mode==='orbit')this.focusOrbZoom=clamp(this.focusOrbZoom/factor,.05,300);else this.fov=clamp(this.fov*factor,.5,150);this.draw();}
  fit(c){const w=this.stage.clientWidth,h=this.stage.clientHeight,d=Math.min(2,devicePixelRatio||1);if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d);}const ctx=c.getContext('2d');ctx.setTransform(d,0,0,d,0,0);return [ctx,w,h];}
  draw(){if(!this.stage.clientWidth)return;if(this.mode==='orbit'){if(!this.world||!this.sceneData)return;if(this.renderer)this.drawOrbit();else this.flatOrbit();return;}
-  const [c,w,h]=this.fit(this.canvas);this.points=[];const a=this.az*rad,p=this.alt*rad,A=Math.cos(a),B=Math.sin(a),C=Math.cos(p),D=Math.sin(p);
+  const [c,w,h]=this.fit(this.canvas);
   this.events.hud((this.mode==='sky'?'AZ ':'ℓ ')+this.az.toFixed(0)+'°  '+(this.mode==='sky'?'ALT ':'b ')+this.alt.toFixed(0)+'°  ·  '+this.fov.toFixed(0)+'°');
-  const f=(w/2)/Math.tan(this.fov*rad/2);
-  const project=(x,y,z)=>{const along=x*A+y*B,depth=along*C+z*D;if(depth<.03)return null;return [w*.5+f*(-x*B+y*A)/depth,h*.5-f*(-along*D+z*C)/depth,depth];};
-  const bg=c.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#080e19');bg.addColorStop(.58,'#0d1a29');bg.addColorStop(1,'#152636');c.fillStyle=bg;c.fillRect(0,0,w,h);
-  const path=(start,end,step,point)=>{let pen=false;c.beginPath();for(let s=start;s<=end+.001;s+=step){const [aa,pp]=point(s),cp=Math.cos(pp*rad),q=project(cp*Math.cos(aa*rad),cp*Math.sin(aa*rad),Math.sin(pp*rad));if(!q||Math.abs(q[0])>w*6||Math.abs(q[1])>h*7){pen=false;continue;}if(!pen)c.moveTo(q[0],q[1]);else c.lineTo(q[0],q[1]);pen=true;}c.stroke();};
-  if(this.grid){c.lineWidth=.65;c.strokeStyle='#53718550';for(let aa=0;aa<360;aa+=15)path(this.mode==='sky'?0:-90,90,2,s=>[aa,s]);for(let pp=this.mode==='sky'?15:-75;pp<90;pp+=15)path(0,360,2,s=>[s,pp]);}
-  const hz=h*.5+f*Math.tan(p);
-  if(this.mode==='sky'){if(hz<h){c.fillStyle='#111c20';c.fillRect(0,Math.max(0,hz),w,h);let grad=c.createLinearGradient(0,hz,0,hz+40);grad.addColorStop(0,'#21302c');grad.addColorStop(1,'#111c20');c.fillStyle=grad;c.fillRect(0,hz,w,Math.min(40,h-hz));}
-   c.strokeStyle='#8caa91aa';c.lineWidth=1;path(0,360,.8,s=>[s,0]);c.font='11px ui-monospace,monospace';c.textAlign='center';
-   for(let i=0;i<8;i++){const aa=i*Math.PI/4,q=project(Math.cos(aa),Math.sin(aa),0);if(q&&q[0]>=0&&q[0]<w&&q[1]<h-12){c.fillStyle='#a5bbb4';c.fillText(['北 N','东北','东 E','东南','南 S','西南','西 W','西北'][i],q[0],q[1]+15);}}}
-  const cone=this.queryCone;
-  if(cone && cone.radius<179.99){
-   const a=cone.az*rad,h=cone.alt*rad,R=cone.radius*rad,cs=Math.cos(R),sn=Math.sin(R);
-   c.save();c.strokeStyle='#8ed9c2';c.lineWidth=1.2;c.setLineDash([5,4]);
-   path(0,360,2,theta=>{
-    const east=sn*Math.cos(theta*rad),north=sn*Math.sin(theta*rad);
-    const flat=cs*Math.cos(h)-north*Math.sin(h),z=cs*Math.sin(h)+north*Math.cos(h);
-    return [(a+Math.atan2(east,flat))/rad,Math.asin(clamp(z,-1,1))/rad];
-   });c.restore();
-  }
-  let labelled=0;
-  const local=[],rest=[];for(const s of this.stars){const key=this.world?.skyKeys?.[s.r.id];if(key)local.push(s);else rest.push(s);}
-  local.sort((a,b)=>(this.sceneData?.discs?.[this.world.skyKeys[b.r.id]]?.distanceKm||0)-(this.sceneData?.discs?.[this.world.skyKeys[a.r.id]]?.distanceKm||0));
-  for(const s of [...rest.reverse(),...local]){const q=project(s.x,s.y,s.z);if(!q||q[0]<-40||q[0]>w+40||q[1]<-40||q[1]>h+40)continue;
-   const r=s.r,b=this.names[this.world?.skyKeys?.[r.id]],col=b?b.colour:tint(r.mag_bp!=null&&r.mag_rp!=null?r.mag_bp-r.mag_rp:null);
-   const mag=r.mag_g??r.mag_bp??r.mag_rp??r.mag_v??6;
-   const ang=(r.angular_diameter_arcsec||0)/7200*rad;let size=Math.max(clamp(2.4-.28*mag,.53,4.8),Math.min(h*2,Math.tan(ang)*f/q[2]));
-   c.globalAlpha=clamp(1.0-.085*Math.max(0,mag),.47,1);c.fillStyle=col;
-   if(b&&size>3&&this.sceneData?.discs?.[b.key]){
-    const texture=this.diskTexture(b,this.sceneData.discs[b.key]);c.drawImage(texture,q[0]-size,q[1]-size,2*size,2*size);
-   }else{c.beginPath();c.arc(q[0],q[1],size,0,ta);c.fill();}
-   if(mag<1&&(!b||b.kind==='star')&&size<12){const reach=Math.max(size*2.8,6-mag*.2),g=c.createRadialGradient(q[0],q[1],size*.4,q[0],q[1],reach);g.addColorStop(0,col+'88');g.addColorStop(1,col+'00');c.fillStyle=g;c.fillRect(q[0]-reach,q[1]-reach,reach*2,reach*2);}
-   c.globalAlpha=1;if(b&&labelled++<15){c.fillStyle='#ccdbdb';c.textAlign='left';c.font='12px sans-serif';c.fillText(b.name,q[0]+size+5,q[1]-4);}
-   if(this.selectedId===r.id){c.strokeStyle='#a8e7da';c.lineWidth=1;c.beginPath();c.arc(q[0],q[1],Math.max(7,size+3),0,ta);c.stroke();}
-   this.points.push({x:q[0],y:q[1],size,r,name:b?.name||r.display_name||r.id});
-  }
-  c.strokeStyle='#dec19bac';c.lineWidth=1;c.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){c.moveTo(w*.5+dx*5,h*.5+dy*5);c.lineTo(w*.5+dx*11,h*.5+dy*11);}c.stroke();
+  this.points=drawSky(c,w,h,this);
  }
  diskTexture(b,style){
   if(this.discs.has(b.key))return this.discs.get(b.key);
