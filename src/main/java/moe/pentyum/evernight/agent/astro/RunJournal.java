@@ -440,6 +440,14 @@ final class RunJournal {
         double middle=event.t+(event.exposureSeconds==null?0:event.exposureSeconds.doubleValue()/2);
         return sky.astrometry(sky.context(w,middle,event.lat,event.lon),ref);
     }
+    WorldStore.Game replayGame(String run){return store.runWorld(entry(run,false).world());}
+    Truth[] stationSky(WorldStore.Game game,double t,double lat,double lon){
+        var refs=new HashMap<String,String>();var w=game.world();
+        return sky.at(w,t,lat,lon,0,0,180,Stars.LIMIT,refs).sources().stream().map(row->{
+            String ref=refs.get(row.id());
+            return Truth.from(row,names.get(w,ref).name(),ref,null);
+        }).toArray(Truth[]::new);
+    }
     Truth[] frame(String id,int step){
         var rows=db.queryForList("SELECT sky FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",byte[].class,id,step);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");

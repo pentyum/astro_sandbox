@@ -143,6 +143,10 @@ final class WorldApi {
 }
 @RestControllerAdvice
 class ApiErrors{
+    @ExceptionHandler(moe.pentyum.evernight.agent.media.VisualIdentityLibrary.PortraitException.class)
+    public ResponseEntity<?> portrait(moe.pentyum.evernight.agent.media.VisualIdentityLibrary.PortraitException e){
+        return ResponseEntity.status(e.status()).body(Map.of("error",e.getMessage()));
+    }
     @ExceptionHandler(moe.pentyum.evernight.agent.media.tts.TtsException.class)
     ResponseEntity<Map<String,String>> speech(moe.pentyum.evernight.agent.media.tts.TtsException e){
         return ResponseEntity.status(e.status()).body(Map.of("error",e.getMessage()));

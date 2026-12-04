@@ -54,7 +54,7 @@ class AgentListener {
                 }
                 if(read&&(path.equals("/")||path.equals("/index.html"))){redirect(res,user==null?"/observe":"/watch");return;}
                 boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
-                    ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts").contains(path)))
+                    ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts","/api/account/visual-groups").contains(path)))
                     ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/observe/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
                     ||("DELETE".equals(method)&&CANCEL_VIDEO.matcher(path).matches())||KEY_ACTION.matcher(path).matches();
                 Matcher archive=ARCHIVE.matcher(path);
@@ -66,7 +66,7 @@ class AgentListener {
                 if(agentRoute||admin||login||sessionExit||read&&PUBLIC_READ.contains(path)||user!=null&&(memberRoute||archiveAccess)){
                     chain.doFilter(req,res);return;
                 }
-                if(read&&user==null&&Set.of("/archives","/account","/watch","/admin/voices").contains(path)){
+                if(read&&user==null&&Set.of("/archives","/account","/watch","/admin/voices","/admin/visual-identities").contains(path)){
                     String run=req.getParameter("run");
                     String target=path;
                     if(path.equals("/archives")&&run!=null&&run.matches(UUID_PATH))target+="?run="+run;

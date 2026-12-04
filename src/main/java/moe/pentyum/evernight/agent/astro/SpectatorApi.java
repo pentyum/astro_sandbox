@@ -47,7 +47,7 @@ class SpectatorApi {
         if(step>0)event=json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=?",String.class,run,step),RunJournal.Event.class);
         double t=event==null?0:event.t(),lat=event==null?game.rule().lat():event.lat(),lon=event==null?game.rule().lon():event.lon();
         var observations=db.queryForList("SELECT step_no FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",Integer.class,run);
-        var stars=observations.isEmpty()?stars(game,t,lat,lon):journal.frame(run,observations.get(0));
+        var stars=observations.isEmpty()?journal.stationSky(game,t,lat,lon):journal.frame(run,observations.get(0));
         var result=snapshot(game,t,lat,lon,stars);
         result.put("gameRule",game.rule());
         result.put("step",event==null?null:feed.visible(event));
@@ -126,7 +126,7 @@ class SpectatorApi {
         var game=browseSite(base,body);
         double time=browseTime(t,gameId,body);
         var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
-        var result=snapshot(game,time,site.lat(),site.lon(),stars(game,time,site.lat(),site.lon()));
+        var result=snapshot(game,time,site.lat(),site.lon(),journal.stationSky(game,time,site.lat(),site.lon()));
         if(gameId!=null)result.put("gameRule",base.rule());
         return result;
     }
@@ -155,13 +155,6 @@ class SpectatorApi {
         var browseRule=new WorldStore.StationRule(WorldStore.Movement.coordinates,rule.lat(),rule.lon(),false,
                 rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope());
         return new WorldStore.Game(siteWorld,browseRule,base.gameVersion());
-    }
-    private RunJournal.Truth[] stars(WorldStore.Game game,double t,double lat,double lon){
-        var ids=new HashMap<String,String>();var w=game.world();
-        return worlds.sky.at(w,t,lat,lon,0,0,180,Stars.LIMIT,ids).sources().stream().map(s->{
-            String ref=ids.get(s.id());
-            return RunJournal.Truth.from(s,worlds.targets.get(w,ref).name(),ref,null);
-        }).toArray(RunJournal.Truth[]::new);
     }
     private Map<String,Object> snapshot(WorldStore.Game game,double t,double lat,double lon,RunJournal.Truth[] stars){
         var result=new LinkedHashMap<String,Object>();

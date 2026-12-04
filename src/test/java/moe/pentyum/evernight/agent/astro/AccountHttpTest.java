@@ -30,6 +30,34 @@ class AccountHttpTest {
     @Autowired Population population;
     @Autowired JsonMapper json;
 
+    @Test void portraitManagementIsAdminOnlyAndVideoUsersOnlySeeGroupChoices(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
+        var lib=new moe.pentyum.evernight.agent.media.VisualIdentityLibrary(dir);
+        var api=MockMvcBuilders.standaloneSetup(new PortraitApi(lib)).setControllerAdvice(new ApiErrors())
+                .addFilters(permissions.isolateAgent(env,journal)).build();
+        var req=new MockHttpServletRequest();Accounts.signIn(req,new Accounts.User(1,"admin",true));
+        var admin=(MockHttpSession)req.getSession();
+        req=new MockHttpServletRequest();Accounts.signIn(req,new Accounts.User(2,"member",false));
+        var member=(MockHttpSession)req.getSession();
+        String base="/api/admin/visual-identities",image=base+"/night/gpt";
+        api.perform(get("/admin/visual-identities")).andExpect(redirectedUrl("/login"));
+        api.perform(get("/admin/visual-identities").session(member)).andExpect(status().isForbidden());
+        api.perform(get(base)).andExpect(status().isUnauthorized());
+        api.perform(get(base).session(member)).andExpect(status().isForbidden());
+        api.perform(get(image).session(member)).andExpect(status().isForbidden());
+        api.perform(put(image).session(member).contentType("image/png")).andExpect(status().isForbidden());
+        api.perform(delete(image).session(member)).andExpect(status().isForbidden());
+        api.perform(get(base).session(admin)).andExpect(jsonPath("$.models.length()").value(16));
+        api.perform(post(base+"/groups").session(admin).contentType("application/json").content("{\"id\":\"night\",\"label\":\"星夜\"}")).andExpect(status().isOk());
+        api.perform(get("/api/account/visual-groups").session(member)).andExpect(jsonPath("$[1].id").value("night")).andExpect(jsonPath("$[1].models").doesNotExist());
+        api.perform(put(image).session(admin).contentType("image/png").content(new byte[]{1})).andExpect(status().isBadRequest());
+        var bytes=new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(5,7,java.awt.image.BufferedImage.TYPE_INT_ARGB),"png",bytes);
+        api.perform(put(image).session(admin).contentType("image/png").content(bytes.toByteArray())).andExpect(status().isOk());
+        api.perform(get(image).session(admin)).andExpect(content().contentType("image/png")).andExpect(content().bytes(bytes.toByteArray()));
+        api.perform(delete(image).session(admin)).andExpect(status().isOk());
+        api.perform(get(image).session(admin)).andExpect(content().contentType("image/webp"));
+    }
+
     @Test void homeUsesTheSameWatchPageForBothAccountRoles()throws Exception{
         var api=MockMvcBuilders.standaloneSetup(login).addFilters(permissions.isolateAgent(env,journal)).build();
         for(String path:new String[]{"/","/index.html"}){

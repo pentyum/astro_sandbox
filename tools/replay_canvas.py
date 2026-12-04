@@ -118,7 +118,8 @@ class Canvas:
             if len(self.loaded) == 2:
                 old, _ = self.loaded.popitem(last=False)
                 self.call("drop", old)
-            self.call("load", key, self.cone(sky))
+            site = [sky.meta["lat"], sky.meta["lon"]] if sky.meta.get("stationView") else None
+            self.call("load", key, self.cone(sky), site)
             for i in range(0, len(sky.stars), 1024):
                 self.call("append", key, sky.stars[i:i + 1024])
             self.loaded[key] = True
@@ -129,7 +130,16 @@ class Canvas:
     def image(self, sky, camera, previous_sky=None, amount=1.0):
         old_key = self.load_sky(previous_sky) if amount < 1 else None
         key = self.load_sky(sky)
-        data = self.call("frame", key, asdict(camera), old_key, amount)
+        return self.decode(self.call("frame", key, asdict(camera), old_key, amount))
+
+    def station_image(self, left, right, camera, amount, site):
+        if left is right:
+            return self.image(left, camera)
+        old_key, key = self.load_sky(left), self.load_sky(right)
+        return self.decode(self.call("stationFrame", old_key, key, asdict(camera), amount, site))
+
+    @staticmethod
+    def decode(data):
         with Image.open(BytesIO(base64.b64decode(data))) as image:
             return image.convert("RGB")
 

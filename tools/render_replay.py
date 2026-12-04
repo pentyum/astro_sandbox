@@ -2,6 +2,10 @@
 
 import argparse
 import array
+import base64
+from io import BytesIO
+from bisect import bisect_right
+from itertools import count
 from decimal import Decimal
 import json
 import math
@@ -18,7 +22,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 from replay_canvas import Camera, browser_executable, web_canvas
 from replay_layout import paginate
 from replay_speech import HZ, audio_segments, spoken_text
@@ -125,6 +129,56 @@ def read_sky(row, step):
     return Sky(step, az, alt, radius, row, stars, indexed)
 
 
+def station_sky(frame, key):
+    sources = frame.pop("sources")
+    # Start with a wide horizon view. Face the host star when it is above the horizon.
+    primary = next((s for s in sources if s[0] == "body:primary" and s[2] >= 0), None)
+    az, alt = (primary[1], min(primary[2], 65)) if primary else (0, 30)
+    return Sky(key, az, alt, 180, {**frame["site"], "t": frame["t"], "stationView": True}, sources, {})
+
+
+class StationJourney:
+    def __init__(self, record, keys):
+        self.angle = record["angle"]
+        self.end_phase = record["endPhase"]
+        self.samples = [station_sky(s["sky"], next(keys)) for s in record["samples"]]
+        self.phases = [s["phase"] for s in record["samples"]]
+        self.origin = self.samples[0]
+        self.destination = self.samples[self.phases.index(self.end_phase)]
+        self.bearing = record["bearing"] % 360
+        lat, lon = map(math.radians, station_site(self.origin.meta))
+        sn, cs = math.sin(lat), math.cos(lat)
+        sl, cl = math.sin(lon), math.cos(lon)
+        cb, sb = math.cos(math.radians(self.bearing)), math.sin(math.radians(self.bearing))
+        self.up = (cs*cl, cs*sl, sn)
+        self.along = (-sn*cl*cb-sl*sb, -sn*sl*cb+cl*sb, cs*cb)
+        # Transport the camera with the route (also across a pole), returning it gently
+        # to the geographic heading by arrival rather than flipping north in one frame.
+        _, _, end_bearing = self.position(self.end_phase)
+        self.end_yaw = math.remainder(end_bearing-self.bearing,360)
+
+    def position(self, phase):
+        c, s = math.cos(phase), math.sin(phase)
+        x, y, z = (a*c + b*s for a,b in zip(self.up,self.along))
+        dx, dy, dz = (b*c - a*s for a,b in zip(self.up,self.along))
+        lon = math.atan2(y,x)
+        lat = math.atan2(z,math.hypot(x,y))
+        east = -math.sin(lon)*dx + math.cos(lon)*dy
+        north = dz*math.cos(lat) - math.sin(lat)*(math.cos(lon)*dx + math.sin(lon)*dy)
+        return math.degrees(lat), math.degrees(lon), math.degrees(math.atan2(east,north))
+
+    def view(self, fraction, camera):
+        if fraction<=0 or fraction>=1:
+            sky = self.origin if fraction<=0 else self.destination
+            return sky, sky, 1., station_site(sky.meta), camera
+        phase = (self.angle*fraction) % math.tau
+        i = min(len(self.phases)-2,bisect_right(self.phases,phase)-1)
+        ratio = (phase-self.phases[i])/(self.phases[i+1]-self.phases[i])
+        lat,lon,bearing = self.position(phase)
+        az = (camera.az + bearing-self.bearing - fraction*self.end_yaw) % 360
+        return self.samples[i], self.samples[i+1], ratio, (lat,lon), replace(camera,az=az)
+
+
 @dataclass(slots=True)
 class Focus:
     step: int
@@ -157,6 +211,7 @@ class Page:
     pages: int = 1
     speaker: str = "observer"
     cues: tuple[Cue, ...] = ()
+    journey: StationJourney | None = None
     exposure_ms: int = 0
     unmetered: int = 0
 
@@ -225,13 +280,18 @@ def storyboard(job):
         raise TypeError("steps 必须是数组")
     skies = {}
     result = []
-    last_sky = None
+    initial = station_sky(job["openingSky"], 0) if job.get("openingSky") else None
+    keys = count(-1, -1)
+    last_sky = initial
     previous_site = station_site(job.get("stationRule") or {})
     exposure_ms = unmetered = 0
     for index, row in enumerate(entries, 1):
         step = int(row.get("step", index))
         kind = field(row, "type")
-        previous_step = last_sky.step if last_sky else None
+        before_sky = last_sky
+        before_exposure = exposure_ms, unmetered
+        previous_step = last_sky.step if last_sky and last_sky.step > 0 else None
+        journey = None
         movement = None
         if kind == "observation":
             if row.get("exposureSeconds") is None:
@@ -240,14 +300,21 @@ def storyboard(job):
                 # Accepted exposures are stored in seconds to millisecond precision.
                 exposure_ms += int(Decimal(str(row["exposureSeconds"])) * 1000)
             movement = movement_narration(previous_site, row)
+            if movement and row.get("journey"):
+                journey = StationJourney(row.pop("journey"), keys)
             previous_site = station_site(row)
             last_sky = read_sky(row, step)
             skies[step] = last_sky
         pages = step_pages(row, step, index, kind, last_sky, skies, previous_step, movement)
         for page in pages:
-            page.exposure_ms, page.unmetered = exposure_ms, unmetered
+            if page.speaker == "narrator":
+                page.journey = journey
+                page.sky = journey.destination if journey else before_sky
+                page.exposure_ms, page.unmetered = before_exposure
+            else:
+                page.exposure_ms, page.unmetered = exposure_ms, unmetered
         result.extend(pages)
-    return opening_pages(job, result[0].sky if result else None) + result, len(entries)
+    return opening_pages(job, initial) + result, len(entries)
 
 
 def station_site(row):
@@ -451,8 +518,28 @@ def model_icon(family, model):
     return badge
 
 
-def overlay(page, job, steps, serial, total, sky_canvas):
-    sx, sy, sw, sh = 844, 100, 402, 546
+PANEL = (844, 100, 402, 546)
+
+
+def portrait_layer(encoded):
+    if not encoded:
+        return None
+    _, _, width, height = PANEL
+    with Image.open(BytesIO(base64.b64decode(encoded, validate=True))) as source:
+        if source.width * source.height > 20_000_000:
+            raise ValueError("模型立绘超过 2000 万像素")
+        cropped = source.convert("RGBA").crop((0, 0, source.width, max(1, round(source.height * .75))))
+    art = ImageOps.contain(cropped, (round(width * .70), height), Image.Resampling.LANCZOS)
+    layer = Image.new("RGBA", (width,height))
+    layer.paste(art, (width-art.width, height-art.height))
+    clip = Image.new("L",layer.size)
+    ImageDraw.Draw(clip).rounded_rectangle((1,1,width-1,height-1),radius=9,fill=round(255*.30))
+    layer.putalpha(ImageChops.multiply(clip, layer.getchannel("A")))
+    return layer
+
+
+def overlay(page, job, steps, serial, total, sky_canvas, site=None):
+    sx, sy, sw, sh = PANEL
     im = Image.new("RGB", SIZE, BG)
     draw = ImageDraw.Draw(im)
     title = field(job, "worldTitle") or "天文观测回放"
@@ -515,6 +602,8 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     left_label = (
         f"第 {page.sky.step} 步天球  ·  引用第 {page.focus.step} 步 #{page.focus.number}"
         if page.focus
+        else "观测站移动" if page.journey
+        else "起始站点星空" if page.sky and page.sky.step == 0
         else f"天球  ·  第 {page.sky.step} 步观测"
         if page.sky
         else "天球"
@@ -532,12 +621,12 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     )
     timing = []
     if page.sky:
-        timing.append("观测时刻  " + observation_time(page.sky.meta.get("t")))
+        timing.append(("模拟时刻  " if page.sky.meta.get("stationView") else "观测时刻  ") + observation_time(page.sky.meta.get("t")))
     timing.append(exposure_caption(page))
     for line, caption in enumerate(timing):
         draw.text((x0 + MAP[0] - 15, y0 + 20 + line * 23), caption, font=font(14), fill=INK,
                   anchor="rt", stroke_width=2, stroke_fill="#101e29")
-    if page.sky:
+    if page.sky and not page.sky.meta.get("stationView"):
         coord = f"方位角 {fmt(page.sky.az, 2)}°    高度角 {fmt(page.sky.alt, 2)}°    查询半径 {fmt(page.sky.radius, 2)}°"
         draw.rectangle(
             (x0 + 1, y0 + MAP[1] - 36, x0 + MAP[0] - 2, y0 + MAP[1] - 2), fill="#10232e"
@@ -553,6 +642,9 @@ def overlay(page, job, steps, serial, total, sky_canvas):
     draw.rounded_rectangle(
         (sx, sy, sx + sw, sy + sh), radius=9, fill=CARD, outline="#29404a"
     )
+    portrait = job.get("portraitLayer")
+    if page.speaker == "observer" and portrait is not None:
+        im.paste(portrait, (sx,sy), portrait)
     draw.text(
         (sx + 28, sy + 27),
         "开场" if opening else f"第 {page.step} 步",
@@ -577,7 +669,8 @@ def overlay(page, job, steps, serial, total, sky_canvas):
                 (sx + 28, sy + 157 + 36 * i), line, font=font(23), fill=INK, anchor="lt"
             )
     if page.sky:
-        loc = f"站点纬度 {fmt(page.sky.meta.get('lat'), 2)}°   经度 {fmt(page.sky.meta.get('lon'), 2)}°"
+        lat, lon = site if site is not None else (page.sky.meta.get("lat"),page.sky.meta.get("lon"))
+        loc = f"站点纬度 {fmt(lat, 2)}°   经度 {fmt(lon, 2)}°"
         draw.text((sx + 28, sy + sh - 69), loc, font=font(15), fill=MUTED, anchor="lt")
     draw.text(
         (sx + 28, sy + sh - 35),
@@ -668,7 +761,7 @@ def append_audio(voice, destination, page, fps):
     destination.write(bytes(lead * 2))
     destination.write(data)
     destination.write(bytes((duration_samples - lead - len(samples)) * 2))
-    return duration_samples
+    return duration_samples, len(samples)
 
 
 @dataclass(frozen=True, slots=True)
@@ -790,14 +883,29 @@ def page_shots(page, previous, seconds, frames, fps, canvas, transition_frames):
         yield end - start, arrival - start, view
 
 
-def video_clip(canvas, work, page, previous, job, steps, serial, total, frames, fps, transition_frames, encoder, part=0):
+def video_clip(canvas, work, page, previous, job, steps, serial, total, frames, fps, transition_frames, encoder,
+               part=0, speech_samples=None):
     path = work / f"scene-{serial:05}-{part:03}.mp4"
     shift = min(transition_frames, frames - 1) if different_view(previous, page) else 0
+    if page.journey:
+        start = math.ceil(LEAD_SAMPLES * fps / HZ)
+        shift = min(frames-1, math.ceil((LEAD_SAMPLES + speech_samples) * fps / HZ))
     cmd = encoder.command(fps, frames, frames - shift - 1) + [str(path)]
     with tempfile.TemporaryFile() as errors:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errors)
         try:
             for k in range(shift + 1):
+                if page.journey:
+                    progress = max(0,(k-start)/max(1,shift-start))
+                    u = progress*progress*(3-2*progress)
+                    left,right,mix,site,camera = page.journey.view(u,page.camera)
+                    if k < start and previous:
+                        cur = canvas.image(left,camera,previous.sky,k/start)
+                    else:
+                        cur = canvas.station_image(left,right,camera,mix,site)
+                    frame = overlay(page,job,steps,serial,total,cur,site)
+                    proc.stdin.write(frame.tobytes())
+                    continue
                 # The final frame of the preceding clip is already at fraction zero.
                 f = (k + 1) / (shift + 1)
                 smooth = f * f * (3 - 2 * f)
@@ -837,6 +945,7 @@ def render(input_file, output_file, fps):
         # Standalone renders can also read manifests written before version stamping.
         pom = Path(__file__).resolve().parents[1] / "pom.xml"
         job["renderVersion"] = ElementTree.parse(pom).findtext("{*}version") if pom.is_file() else None
+    job["portraitLayer"] = portrait_layer(job.pop("observerPortrait", None))
     pages, steps = storyboard(job)
     if not pages:
         raise ValueError("没有可渲染的回放内容")
@@ -855,13 +964,17 @@ def render(input_file, output_file, fps):
             previous = None
             for i, (page, voice) in enumerate(zip(pages, voices)):
                 # The movie and concatenated PCM track use the same exact integer frame clock.
-                size = append_audio(voice, track, page, fps)
+                size, speech_samples = append_audio(voice, track, page, fps)
                 frames = size // (HZ // fps)
-                shots = page_shots(page, previous, cue_times.get(i, ()), frames, fps, canvas,
-                                   round(transition_seconds * fps))
+                if page.journey:
+                    camera = previous.camera if previous else canvas.camera(page.journey.origin)
+                    shots = [(frames, 0, replace(page, camera=camera))]
+                else:
+                    shots = page_shots(page, previous, cue_times.get(i, ()), frames, fps, canvas,
+                                       round(transition_seconds * fps))
                 for part, (length, transition, state) in enumerate(shots):
                     path = video_clip(canvas, work, state, previous, job, steps, i, len(pages), length, fps,
-                                      transition, encoder, part)
+                                      transition, encoder, part, speech_samples)
                     clips.extend([f"file '{path.name}'", f"duration {length / fps:.9f}"])
                     previous = state
                 progress.report("video", i + 1)

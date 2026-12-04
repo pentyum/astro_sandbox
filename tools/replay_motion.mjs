@@ -66,12 +66,41 @@ export function createReplayCanvas(api, width, height) {
     }};
   }
 
+  // Directions in a station catalogue use north, east, up. Expressing them in
+  // body-fixed axes keeps the star field coherent while the observer crosses a pole.
+  function axes([latitude, longitude]) {
+    const lat = latitude*Math.PI/180, lon = longitude*Math.PI/180;
+    const a=Math.sin(lat), b=Math.cos(lat), c=Math.sin(lon), d=Math.cos(lon);
+    return [[-a*d,-a*c,b],[-c,d,0],[b*d,b*c,a]];
+  }
+  function travelStars(sky, other, t, basis) {
+    const visible=[];
+    for (const star of sky.stars) {
+      const a=star.fixed, b=other.byId.get(star.r.id)?.fixed ?? a;
+      const x=a[0]+(b[0]-a[0])*t, y=a[1]+(b[1]-a[1])*t, z=a[2]+(b[2]-a[2])*t;
+      const length=Math.hypot(x,y,z);
+      if (!length) continue;
+      const local=axis=>(x*axis[0]+y*axis[1]+z*axis[2])/length;
+      const up=local(basis[2]);
+      if (up < -Math.sin((star.r.angular_diameter_arcsec||0)*Math.PI/1296000)) continue;
+      visible.push({...star,x:local(basis[0]),y:local(basis[1]),z:up});
+    }
+    return visible;
+  }
+
   return {
     camera: api.replayCamera,
-    load(key, cone) { skies.set(key, {cone, stars: [], byId: new Map()}); },
+    load(key, cone, site) { skies.set(key, {cone, axes: site && axes(site), stars: [], byId: new Map()}); },
     append(key, rows) {
       const sky = skies.get(key);
+      if (sky.axes) rows=rows.map(([ref,az,alt,mag,bp,rp,diameter])=>({
+        ref, az, alt, mag, details:{mag_bp:bp,mag_rp:rp,angular_diameter_arcsec:diameter}
+      }));
       const stars = api.prepareSkyRows(api.archiveRows(rows));
+      if (sky.axes) {
+        const [n,e,u]=sky.axes;
+        for (const s of stars) s.fixed=[0,1,2].map(i=>n[i]*s.x+e[i]*s.y+u[i]*s.z);
+      }
       for (const star of stars) if (star.r.id) sky.byId.set(star.r.id, star);
       sky.stars.push(...stars);
     },
@@ -88,6 +117,13 @@ export function createReplayCanvas(api, width, height) {
       const b = target ? vector(target) : (skies.get(key)?.byId.get(origin.ref) ?? a);
       const {x, y, z} = path(a, b)(t);
       return api.skyProjection(camera, width, height).project(x, y, z);
+    },
+    stationFrame(oldKey, key, camera, t, site) {
+      const from=skies.get(oldKey), to=skies.get(key), basis=axes(site);
+      paint(ctx,camera,travelStars(from,to,t,basis),null);
+      paint(incomingCtx,camera,travelStars(to,from,1-t,basis),null);
+      ctx.save(); ctx.globalAlpha=t; ctx.drawImage(incoming,0,0); ctx.restore();
+      return canvas.toDataURL('image/png').split(',')[1];
     },
     frame(key, camera, oldKey, amount) {
       const to = skies.get(key) ?? empty, from = skies.get(oldKey) ?? empty;

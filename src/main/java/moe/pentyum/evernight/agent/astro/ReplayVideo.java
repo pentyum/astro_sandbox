@@ -3,6 +3,7 @@ package moe.pentyum.evernight.agent.astro;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import moe.pentyum.evernight.agent.media.MediaTool;
+import moe.pentyum.evernight.agent.media.VisualIdentityLibrary;
 import java.io.*;
 import java.nio.channels.*;
 import java.nio.file.*;
@@ -31,10 +32,14 @@ final class ReplayVideo {
         }
     }
     // The original voice fields identify the observer in existing stored jobs.
-    record Settings(double durationFactor,Integer fps,double transitionSeconds,String provider,String preset,String endpoint,Voice narrator){
+    record Settings(double durationFactor,Integer fps,double transitionSeconds,String provider,String preset,String endpoint,Voice narrator,String visualGroup){
+        Settings(double factor,Integer fps,double transition,String provider,String preset,String endpoint,Voice narrator){
+            this(factor,fps,transition,provider,preset,endpoint,narrator,null);
+        }
         Settings(double factor,int fps,double transition){this(factor,fps,transition,null,null,null,null);}
         Settings{
             if(fps==null)fps=30;
+            visualGroup=VisualIdentityLibrary.group(visualGroup);
             Voice observer=new Voice(provider,preset,endpoint);
             provider=observer.provider();
             preset=observer.preset();
@@ -49,9 +54,10 @@ final class ReplayVideo {
                                  @JsonProperty("provider") String provider,
                                  @JsonProperty("preset") String preset,
                                  @JsonProperty("endpoint") String endpoint,
-                                 @JsonProperty("narrator") Voice narrator){
+                                 @JsonProperty("narrator") Voice narrator,
+                                 @JsonProperty("visualGroup") String visualGroup){
             if(durationFactor==null)durationFactor=legacySpeed==null?1.0:1.0/legacySpeed;
-            return new Settings(durationFactor,fps,transitionSeconds,provider,preset,endpoint,narrator);
+            return new Settings(durationFactor,fps,transitionSeconds,provider,preset,endpoint,narrator,visualGroup);
         }
         Voice observer(){return new Voice(provider,preset,endpoint);}
         static final Settings DEFAULT=new Settings(1,30,0.85);
@@ -72,18 +78,19 @@ final class ReplayVideo {
                 return new PublicJob("other",bytes,"",Settings.DEFAULT,null,null,null);
             var n=settings.narrator();
             var publicSettings=new Settings(settings.durationFactor(),settings.fps(),settings.transitionSeconds(),
-                    settings.provider(),settings.preset(),"",new Voice(n.provider(),n.preset(),""));
+                    settings.provider(),settings.preset(),"",new Voice(n.provider(),n.preset(),""),settings.visualGroup());
             return new PublicJob(status,bytes,error,publicSettings,queuedAt,pending?taskId:null,progress);
         }
     }
     private record Task(String runId,String id,long requester){}
     private final TransactionTemplate tx;
     private final ReplaySpeech speech;
+    private final VisualIdentityLibrary portraits;
     private final ReplayFiles files;
     private final Path root,renderer,python;private final String version;
     private final JdbcTemplate db;private final JsonMapper json;private final RunJournal journal;
-    ReplayVideo(Environment env,ReplayFiles files,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build,ReplaySpeech speech,TransactionTemplate tx)throws IOException{
-        this.speech=speech;this.tx=tx;
+    ReplayVideo(Environment env,ReplayFiles files,VisualIdentityLibrary portraits,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build,ReplaySpeech speech,TransactionTemplate tx)throws IOException{
+        this.speech=speech;this.tx=tx;this.portraits=portraits;
         this.db=db;this.json=json;this.journal=journal;version=build.getVersion();
         this.files=files;root=files.root;
         Files.createDirectories(root,java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
@@ -265,34 +272,76 @@ final class ReplayVideo {
             return List.of(java,"-cp",cp,main);
         return List.of(java,"-Dloader.main="+main,"-cp",cp,"org.springframework.boot.loader.launch.PropertiesLauncher");
     }
+    record StationFrame(double t,WorldStore.Coordinates site,List<Object[]> sources){}
+    private StationFrame stationFrame(WorldStore.Game game,double t,WorldStore.Coordinates site){
+        var stars=journal.stationSky(game,t,site.lat(),site.lon());
+        var sources=new ArrayList<Object[]>(stars.length);
+        for(var star:stars){
+            var d=star.details();
+            sources.add(new Object[]{star.ref(),star.az(),star.alt(),star.mag(),d.mag_bp(),d.mag_rp(),d.angular_diameter_arcsec()});
+        }
+        return new StationFrame(t,site,sources);
+    }
     void writeManifest(String id,Path file)throws IOException{writeManifest(id,file,speech,null);}
     private void writeManifest(String id,Path file,ReplaySpeech profile,Task task)throws IOException{
         var archive=journal.godView(id);
-        try(BufferedWriter out=Files.newBufferedWriter(file)){
-            out.write("{\"renderVersion\":"+json.writeValueAsString(version)+",");
+        var game=journal.replayGame(id);
+        var site=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
+        try(var out=json.createGenerator(file,tools.jackson.core.JsonEncoding.UTF8)){
+            out.writeStartObject();
+            out.writeStringProperty("renderVersion",version);
             var s=status(id).settings();var n=s.narrator();
             var render=new Settings(s.durationFactor(),s.fps(),s.transitionSeconds(),s.provider(),s.preset(),profile.route(s.endpoint()),
-                    new Voice(n.provider(),n.preset(),profile.route(n.endpoint())));
-            out.write("\"settings\":"+json.writeValueAsString(render)+",");
-            var identities=Map.of("observer",profile.cacheIdentity(s.observer(),s.durationFactor()),
-                    "narrator",profile.cacheIdentity(n,s.durationFactor()));
-            out.write("\"speechCacheIdentities\":"+json.writeValueAsString(identities)+",");
-            for(String k:List.of("gameVersion","agentName","harness","model","modelFamily","stationRule","worldTitle","stationName")){
-                out.write(json.writeValueAsString(k)+":"+json.writeValueAsString(archive.state().get(k))+",");
+                    new Voice(n.provider(),n.preset(),profile.route(n.endpoint())),s.visualGroup());
+            out.writePOJOProperty("settings",render);
+            out.writePOJOProperty("speechCacheIdentities",Map.of("observer",profile.cacheIdentity(s.observer(),s.durationFactor()),
+                    "narrator",profile.cacheIdentity(n,s.durationFactor())));
+            for(String k:List.of("gameVersion","agentName","harness","model","modelFamily","stationRule","worldTitle","stationName"))
+                out.writePOJOProperty(k,archive.state().get(k));
+            var opening=stationFrame(game,0,site);
+            out.writePOJOProperty("openingSky",opening);
+            var model=VisualIdentityLibrary.portraitModel((String)archive.state().get("modelFamily"),(String)archive.state().get("model"));
+            if(model!=null){
+                String ref=portraits.resolve(s.visualGroup(),model);
+                out.writeStringProperty("observerPortraitRef",ref);
+                out.writePOJOProperty("observerPortrait",portraits.image(ref).getContentAsByteArray());
             }
-            out.write("\"steps\":[");boolean first=true;
+            out.writeArrayPropertyStart("steps");
             long lastCheck=System.nanoTime();
             for(var step:archive.events()){
                 if(task!=null&&System.nanoTime()-lastCheck>=TimeUnit.MILLISECONDS.toNanos(500)){
                     if(!rendering(task))throw new java.util.concurrent.CancellationException();
                     lastCheck=System.nanoTime();
                 }
+                out.writeStartObject();
                 ObjectNode node=json.valueToTree(step);
                 node.remove("sourceIp");
-                if(step.type().equals("observation"))node.set("stars",json.valueToTree(journal.frame(id,step.step())));
-                if(!first)out.write(",");first=false;out.write(json.writeValueAsString(node));
+                for(var property:node.properties())out.writePOJOProperty(property.getKey(),property.getValue());
+                if(step.type().equals("observation")){
+                    var end=new WorldStore.Coordinates(step.lat(),step.lon());
+                    var journey=ReplayJourney.between(site,end,step.move(),game.world().station().radiusKm());
+                    site=end;
+                    if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
+                    out.writePOJOProperty("stars",journal.frame(id,step.step()));
+                }
+                out.writeEndObject();
             }
-            out.write("]}");
+            out.writeEndArray();out.writeEndObject();
         }
+    }
+    private void writeJourney(tools.jackson.core.JsonGenerator out,WorldStore.Game game,double t,ReplayJourney journey,
+                              StationFrame opening,Task task){
+        out.writeName("journey").writeStartObject();
+        out.writeNumberProperty("angle",journey.travelAngle());
+        out.writeNumberProperty("endPhase",journey.finalPhase());
+        out.writeNumberProperty("bearing",journey.bearing());
+        out.writeArrayPropertyStart("samples");
+        for(double phase:journey.phases()){
+            if(task!=null&&!rendering(task))throw new java.util.concurrent.CancellationException();
+            var at=journey.site(phase);
+            var frame=t==0&&at.equals(opening.site())?opening:stationFrame(game,t,at);
+            out.writeStartObject().writeNumberProperty("phase",phase).writePOJOProperty("sky",frame).writeEndObject();
+        }
+        out.writeEndArray();out.writeEndObject();
     }
 }

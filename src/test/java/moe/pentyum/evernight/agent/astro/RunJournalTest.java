@@ -89,6 +89,41 @@ class RunJournalTest {
         assertThrows(ResponseStatusException.class,()->videos.queue(id,true,new ReplayVideo.Settings(1,20,-2)));
     }
 
+    @Test void twoRunsShareOpeningSkyAndMovingOneDoesNotMoveTheOther(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var world=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,false,true));
+        var rule=new WorldStore.StationRule(WorldStore.Movement.surface,-33.16,-83.343,true,false,true);
+        var invite="Bearer "+worlds.save(world,rule).agentKey();
+        String moved=(String)register(invite,REG_IP,new RunJournal.Registration("甲","HTTP","DeepSeek-flash")).get("runId");
+        String stayed=(String)register(invite,REG_IP,new RunJournal.Registration("乙","HTTP","test")).get("runId");
+        var move=new WorldStore.SurfaceMove(0d,world.station().radiusKm()*Math.toRadians(156));
+        for(var id:List.of(moved,stayed))
+            journal.submit(id,STEP_IP,null,new RunJournal.Action("observation","观测","检验站点",null,0d,null,null,
+                    0d,30d,5d,2d,null,id.equals(moved)?move:null,CatalogDetector.Band.G,new java.math.BigDecimal("0.001")));
+        var path=dir.resolve("move.json");
+        videos.writeManifest(moved,path);var a=json.readTree(path.toFile());
+        videos.writeManifest(stayed,path);var b=json.readTree(path.toFile());
+        assertEquals("default:deepseek-flash",a.get("observerPortraitRef").asString());
+        assertTrue(a.get("observerPortrait").asString().length()>100);
+        assertFalse(b.has("observerPortrait"));
+        assertEquals(a.get("openingSky"),b.get("openingSky"));
+        var opening=a.get("openingSky");
+        assertEquals(0,opening.get("t").asDouble());
+        assertEquals(rule.lat(),opening.at("/site/lat").asDouble());
+        assertEquals(rule.lon(),opening.at("/site/lon").asDouble());
+        assertTrue(opening.get("sources").size()>0);
+        var first=a.at("/steps/0");var samples=first.at("/journey/samples");
+        assertTrue(samples.size()>2);
+        assertEquals(opening,samples.get(0).get("sky"));
+        assertEquals(57.16,first.get("lat").asDouble(),1e-7);
+        assertEquals(96.657,first.get("lon").asDouble(),1e-7);
+        assertEquals(first.get("lat"),samples.get(samples.size()-1).at("/sky/site/lat"));
+        assertEquals(1,a.get("steps").size());
+        var other=b.at("/steps/0");
+        assertFalse(other.has("journey"));
+        assertEquals(rule.lat(),other.get("lat").asDouble());assertEquals(rule.lon(),other.get("lon").asDouble());
+        assertNull(journal.savedReply(stayed,1).observation().station_lat_deg());
+    }
+
     private String invitation() {return invitation(false);}
     private String invitation(boolean timeForwardOnly) {
         var settings=new WorldFactory.Options("solar","planet",true,null,null,null,null,false,timeForwardOnly);

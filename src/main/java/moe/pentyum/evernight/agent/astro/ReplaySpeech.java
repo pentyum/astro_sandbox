@@ -150,7 +150,7 @@ final class ReplaySpeech {
         observer=bindVoice(observer,gradio,probed);
         narrator=bindVoice(narrator,gradio,probed);
         return new ReplayVideo.Settings(settings.durationFactor(),settings.fps(),settings.transitionSeconds(),
-                observer.provider(),observer.preset(),observer.endpoint(),narrator);
+                observer.provider(),observer.preset(),observer.endpoint(),narrator,settings.visualGroup());
     }
     private ReplayVideo.Voice bindVoice(ReplayVideo.Voice voice,String gradio,Map<String,Options> probed){
         String provider=voice.provider(),preset=voice.preset();

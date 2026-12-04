@@ -29,6 +29,11 @@ document.addEventListener('alpine:init',()=>{
  Alpine.data('journalBrowser',()=>({
   queueItems:[],queueError:'',queueLoaded:false,cancellingTask:'',
   identityDraft:null,tab:'replay',videoDraft:null,videoError:'',videoSubmitting:false,movieUrl:'',
+  visualGroups:[{id:'default',label:'default'}],
+  async loadVisualGroups(){
+   try{this.visualGroups=await request('',{},'/api/account/visual-groups');}
+   catch(e){this.videoError=e.message;}
+  },
   voiceRoles:['narrator','observer'],voiceChoices:{},serviceDraft:null,serviceSaving:false,
   admin:false,users:[],ownerFilter:'',blind:false,base:'/api/archives',q:'',filter:'all',page:0,more:false,runs:[],selectedId:'',data:null,current:null,index:-1,hud:'',caption:'',hudName:'',hudReadings:[],hudExtras:[],hudNote:'',error:'',playing:false,video:{status:'none'},
   async init(){
