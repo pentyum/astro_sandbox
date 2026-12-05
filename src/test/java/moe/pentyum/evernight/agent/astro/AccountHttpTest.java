@@ -31,7 +31,7 @@ class AccountHttpTest {
     @Autowired JsonMapper json;
 
     @Test void portraitManagementIsAdminOnlyAndVideoUsersOnlySeeGroupChoices(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
-        var lib=new moe.pentyum.evernight.agent.media.VisualIdentityLibrary(dir);
+        var lib=new moe.pentyum.evernight.agent.media.VisualIdentityLibrary(dir,java.util.List.of("gemma","meta"));
         var api=MockMvcBuilders.standaloneSetup(new PortraitApi(lib)).setControllerAdvice(new ApiErrors())
                 .addFilters(permissions.isolateAgent(env,journal)).build();
         var req=new MockHttpServletRequest();Accounts.signIn(req,new Accounts.User(1,"admin",true));
@@ -46,7 +46,7 @@ class AccountHttpTest {
         api.perform(get(image).session(member)).andExpect(status().isForbidden());
         api.perform(put(image).session(member).contentType("image/png")).andExpect(status().isForbidden());
         api.perform(delete(image).session(member)).andExpect(status().isForbidden());
-        api.perform(get(base).session(admin)).andExpect(jsonPath("$.models.length()").value(16));
+        api.perform(get(base).session(admin)).andExpect(jsonPath("$.models").value(org.hamcrest.Matchers.hasItems("deepseek-flash","deepseek-pro","gemma","meta","muse")));
         api.perform(post(base+"/groups").session(admin).contentType("application/json").content("{\"id\":\"night\",\"label\":\"星夜\"}")).andExpect(status().isOk());
         api.perform(get("/api/account/visual-groups").session(member)).andExpect(jsonPath("$[1].id").value("night")).andExpect(jsonPath("$[1].models").doesNotExist());
         api.perform(put(image).session(admin).contentType("image/png").content(new byte[]{1})).andExpect(status().isBadRequest());

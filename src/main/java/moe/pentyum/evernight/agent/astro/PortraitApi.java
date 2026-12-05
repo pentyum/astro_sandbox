@@ -32,6 +32,7 @@ final class PortraitApi {
     @GetMapping(ROOT+"/{group}/{model}")
     ResponseEntity<Resource> image(@PathVariable String group,@PathVariable String model){
         var asset=library.image(VisualIdentityLibrary.qualified(group,model));
+        if(!asset.exists())return ResponseEntity.notFound().build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaTypeFactory.getMediaType(asset).orElse(MediaType.IMAGE_PNG)).body(asset);
     }
 }

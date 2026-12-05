@@ -9,8 +9,8 @@
 <label>形象组<select x-model="active" :disabled="busy"><template x-for="g in groups" :key="g.id"><option :value="g.id" x-text="g.label"></option></template></select></label>
 <p class="note">上传全身立绘。发言栏显示上部四分之三，缺少专属立绘时沿用默认组。</p>
 <p role="status" x-text="notice"></p>
-<div class="portrait-grid"><template x-for="model in models" :key="model"><figure class="sidecard"><img :src="url(model)" :alt="model+' 的立绘'" loading="lazy">
-<figcaption><strong x-text="model"></strong><small x-text="source(model)"></small></figcaption>
+<div class="portrait-grid"><template x-for="model in models" :key="model"><figure class="sidecard"><template x-if="source(model)"><img :src="url(model)" :alt="model+' 的立绘'" loading="lazy"></template>
+<figcaption><strong x-text="model"></strong><small x-text="source(model) || '尚未配置立绘'"></small></figcaption>
 <div class="archive-buttons"><button type="button" :disabled="busy" @click="$el.nextElementSibling.click()">上传或替换</button>
 <input type="file" hidden accept="image/png,image/webp,image/jpeg" @change="upload(model,$event)">
 <button type="button" :disabled="busy || !editable(model)" @click="remove(model)" x-text="active==='default'?'恢复内置':'移除专属'"></button></div>

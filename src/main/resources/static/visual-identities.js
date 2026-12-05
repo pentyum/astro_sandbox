@@ -8,7 +8,7 @@ document.addEventListener('alpine:init',()=>Alpine.data('portraitManager',()=>({
   },
   async load(){const catalog=await this.api();this.groups=catalog.groups;this.models=catalog.models;},
   editable(model){return this.groups.find(g=>g.id===this.active)?.models.includes(model);},
-  source(model){return this.editable(model)?this.active:'default';},
+  source(model){return this.editable(model)?this.active:this.groups.find(g=>g.id==='default')?.models.includes(model)?'default':null;},
   url(model){return '/api/admin/visual-identities/'+this.active+'/'+model+'?v='+this.revision;},
   async change(action){
     if(this.busy)return;

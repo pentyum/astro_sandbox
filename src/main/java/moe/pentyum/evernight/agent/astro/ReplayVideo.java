@@ -282,6 +282,14 @@ final class ReplayVideo {
         }
         return new StationFrame(t,site,sources);
     }
+    static String observerPortraitModel(String group,String family,String model) {
+        String portrait=VisualIdentityLibrary.portraitModel(family,model);
+        if(portrait!=null) return portrait;
+        if("deepseek".equals(family) && !VisualIdentityLibrary.DEFAULT.equals(group)) return "deepseek-pro";
+        if("gemma".equals(family) || "meta".equals(family)) return family;
+        return null;
+    }
+
     void writeManifest(String id,Path file)throws IOException{writeManifest(id,file,speech,null);}
     private void writeManifest(String id,Path file,ReplaySpeech profile,Task task)throws IOException{
         var archive=journal.godView(id);
@@ -300,11 +308,14 @@ final class ReplayVideo {
                 out.writePOJOProperty(k,archive.state().get(k));
             var opening=stationFrame(game,0,site);
             out.writePOJOProperty("openingSky",opening);
-            var model=VisualIdentityLibrary.portraitModel((String)archive.state().get("modelFamily"),(String)archive.state().get("model"));
+            var model=observerPortraitModel(s.visualGroup(),(String)archive.state().get("modelFamily"),(String)archive.state().get("model"));
             if(model!=null){
                 String ref=portraits.resolve(s.visualGroup(),model);
-                out.writeStringProperty("observerPortraitRef",ref);
-                out.writePOJOProperty("observerPortrait",portraits.image(ref).getContentAsByteArray());
+                var portrait=portraits.image(ref);
+                if(portrait.exists()){
+                    out.writeStringProperty("observerPortraitRef",ref);
+                    out.writePOJOProperty("observerPortrait",portrait.getContentAsByteArray());
+                }
             }
             out.writeArrayPropertyStart("steps");
             long lastCheck=System.nanoTime();
