@@ -47,7 +47,7 @@ class SpectatorApi {
         if(step>0)event=json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=?",String.class,run,step),RunJournal.Event.class);
         double t=event==null?0:event.t(),lat=event==null?game.rule().lat():event.lat(),lon=event==null?game.rule().lon():event.lon();
         var observations=db.queryForList("SELECT step_no FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",Integer.class,run);
-        var stars=observations.isEmpty()?journal.stationSky(game,t,lat,lon):journal.frame(run,observations.get(0));
+        var stars=observations.isEmpty()?journal.stationSky(game,t,lat,lon):journal.frame(run,observations.get(0),game.world());
         var result=snapshot(game,t,lat,lon,stars);
         result.put("gameRule",game.rule());
         result.put("step",event==null?null:feed.visible(event));

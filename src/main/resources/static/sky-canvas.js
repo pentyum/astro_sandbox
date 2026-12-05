@@ -17,7 +17,7 @@ export function prepareSkyRows(rows){
 
 export function archiveRows(stars){
   return stars.map(s=>({id:s.ref,display_name:s.name,az_deg:s.az,alt_deg:s.alt,
-    mag_g:s.mag,number:s.number,...s.details}));
+    mag_g:s.mag,starLabel:s.starLabel,number:s.number,...s.details}));
 }
 
 // Horizontal field of view, in degrees, as in the interactive archive player.
@@ -33,15 +33,39 @@ export function skyProjection({az,alt,fov},w,h){
   return {project,f,p};
 }
 
+// Lay out names after the stars so faint sources cannot paint over the text.
+function drawLabels(c,w,h,labels,occupied){
+  if(!labels.length)return;
+  labels.sort((a,b)=>b.selected-a.selected || b.local-a.local || a.mag-b.mag || a.name.localeCompare(b.name));
+  c.save();c.textAlign='left';c.textBaseline='middle';c.font='12px sans-serif';
+  c.lineJoin='round';c.lineWidth=3;c.strokeStyle='#0a121c';c.fillStyle='#cfdddd';
+  const limit=Math.min(36,Math.max(4,Math.floor(w*h/9000)));
+  let count=0;
+  for(const {x,y,size,name} of labels){
+    const width=c.measureText(name).width, gap=size+5;
+    for(const [left,mid] of [[x+gap,y-6],[x-gap-width,y-6],[x+gap,y+9],[x-gap-width,y+9],
+                             [x-width/2,y-gap-14],[x-width/2,y+gap+14]]){
+      const box=[left-2,mid-8,left+width+2,mid+8];
+      if(box[0]<2 || box[1]<2 || box[2]>w-2 || box[3]>h-2)continue;
+      if(occupied.some(([l,t,r,b])=>l<box[2] && r>box[0] && t<box[3] && b>box[1]))continue;
+      c.strokeText(name,left,mid);c.fillText(name,left,mid);
+      occupied.push(box);count++;break;
+    }
+    if(count===limit)break;
+  }
+  c.restore();
+}
+
 export function drawSky(c,w,h,view){
-  const {project,f,p}=skyProjection(view,w,h),points=[];
+  const {project,f,p}=skyProjection(view,w,h),points=[],labels=[];
+  const occupied=[[w*.5-12,h*.5-12,w*.5+12,h*.5+12]];
   const bg=c.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#080e19');bg.addColorStop(.58,'#0d1a29');bg.addColorStop(1,'#152636');c.fillStyle=bg;c.fillRect(0,0,w,h);
   const path=(start,end,step,point)=>{let pen=false;c.beginPath();for(let s=start;s<=end+.001;s+=step){const [aa,pp]=point(s),cp=Math.cos(pp*rad),q=project(cp*Math.cos(aa*rad),cp*Math.sin(aa*rad),Math.sin(pp*rad));if(!q||Math.abs(q[0])>w*6||Math.abs(q[1])>h*7){pen=false;continue;}if(!pen)c.moveTo(q[0],q[1]);else c.lineTo(q[0],q[1]);pen=true;}c.stroke();};
   if(view.grid){c.lineWidth=.65;c.strokeStyle='#53718550';for(let aa=0;aa<360;aa+=15)path(view.mode==='sky'?0:-90,90,2,s=>[aa,s]);for(let pp=view.mode==='sky'?15:-75;pp<90;pp+=15)path(0,360,2,s=>[s,pp]);}
   const hz=h*.5+f*Math.tan(p);
   if(view.mode==='sky'){if(hz<h){c.fillStyle='#111c20';c.fillRect(0,Math.max(0,hz),w,h);let grad=c.createLinearGradient(0,hz,0,hz+40);grad.addColorStop(0,'#21302c');grad.addColorStop(1,'#111c20');c.fillStyle=grad;c.fillRect(0,hz,w,Math.min(40,h-hz));}
    c.strokeStyle='#8caa91aa';c.lineWidth=1;path(0,360,.8,s=>[s,0]);c.font='11px ui-monospace,monospace';c.textAlign='center';
-   for(let i=0;i<8;i++){const aa=i*Math.PI/4,q=project(Math.cos(aa),Math.sin(aa),0);if(q&&q[0]>=0&&q[0]<w&&q[1]<h-12){c.fillStyle='#a5bbb4';c.fillText(['北 N','东北','东 E','东南','南 S','西南','西 W','西北'][i],q[0],q[1]+15);}}}
+   for(let i=0;i<8;i++){const aa=i*Math.PI/4,q=project(Math.cos(aa),Math.sin(aa),0);if(q&&q[0]>=0&&q[0]<w&&q[1]<h-12){c.fillStyle='#a5bbb4';c.fillText(['北 N','东北','东 E','东南','南 S','西南','西 W','西北'][i],q[0],q[1]+15);occupied.push([q[0]-14,q[1]+2,q[0]+14,q[1]+18]);}}}
   const cone=view.queryCone;
   if(cone && cone.radius<179.99){
    const a=cone.az*rad,h=cone.alt*rad,R=cone.radius*rad,cs=Math.cos(R),sn=Math.sin(R);
@@ -52,7 +76,6 @@ export function drawSky(c,w,h,view){
     return [(a+Math.atan2(east,flat))/rad,Math.asin(clamp(z,-1,1))/rad];
    });c.restore();
   }
-  let labelled=0;
   const local=[],rest=[];for(const s of view.stars){const key=view.world?.skyKeys?.[s.r.id];if(key)local.push(s);else rest.push(s);}
   local.sort((a,b)=>(view.sceneData?.discs?.[view.world.skyKeys[b.r.id]]?.distanceKm||0)-(view.sceneData?.discs?.[view.world.skyKeys[a.r.id]]?.distanceKm||0));
   for(const s of [...rest.reverse(),...local]){const q=project(s.x,s.y,s.z);if(!q||q[0]<-40||q[0]>w+40||q[1]<-40||q[1]>h+40)continue;
@@ -64,10 +87,15 @@ export function drawSky(c,w,h,view){
     const texture=view.diskTexture(b,view.sceneData.discs[b.key]);c.drawImage(texture,q[0]-size,q[1]-size,2*size,2*size);
    }else{c.beginPath();c.arc(q[0],q[1],size,0,ta);c.fill();}
    if(mag<1&&(!b||b.kind==='star')&&size<12){const reach=Math.max(size*2.8,6-mag*.2),g=c.createRadialGradient(q[0],q[1],size*.4,q[0],q[1],reach);g.addColorStop(0,col+'88');g.addColorStop(1,col+'00');c.fillStyle=g;c.fillRect(q[0]-reach,q[1]-reach,reach*2,reach*2);}
-   c.globalAlpha=1;if(b&&labelled++<15){c.fillStyle='#ccdbdb';c.textAlign='left';c.font='12px sans-serif';c.fillText(b.name,q[0]+size+5,q[1]-4);}
+   c.globalAlpha=1;
+   if(view.godView===true && q[0]>=0 && q[0]<=w && q[1]>=0 && q[1]<=h && (view.mode!=='sky'||s.z>=0)){
+     const name=r.starLabel || b?.name;
+     if(name)labels.push({x:q[0],y:q[1],size,name,mag,local:Boolean(b),selected:r.id===view.selectedId});
+   }
    if(view.selectedId===r.id){c.strokeStyle='#a8e7da';c.lineWidth=1;c.beginPath();c.arc(q[0],q[1],Math.max(7,size+3),0,ta);c.stroke();}
    points.push({x:q[0],y:q[1],size,r,name:b?.name||r.display_name||r.id});
   }
+  drawLabels(c,w,h,labels,occupied);
   c.strokeStyle='#dec19bac';c.lineWidth=1;c.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){c.moveTo(w*.5+dx*5,h*.5+dy*5);c.lineTo(w*.5+dx*11,h*.5+dy*11);}c.stroke();
   return points;
 }

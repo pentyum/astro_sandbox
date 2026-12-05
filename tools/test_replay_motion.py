@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from render_replay import Cue, Focus, MAP, Page, page_shots, read_sky, sky_image
+from render_replay import Cue, Focus, MAP, Page, page_shots, read_sky, sky_image, station_sky
 from replay_canvas import Camera, web_canvas
 
 
@@ -22,6 +22,25 @@ def strongest_blue(image, xy):
 
 
 class ReplayMotionTest(unittest.TestCase):
+    def test_bright_star_name_on_observation_and_station_frames(self):
+        row = source("star:1", 1, 10)
+        compact = ["star:1", 10, 26, -2, 0, 0, 0]
+
+        def station(key, point):
+            return station_sky({"site": {"lat": 0, "lon": 0}, "t": 0, "sources": [point]}, key)
+
+        pairs = [(snapshot(1, [row]), snapshot(2, [dict(row, starLabel="天狼星")])),
+                 (station(3, compact), station(4, compact + ["天狼星"]))]
+        with TemporaryDirectory() as tmp, web_canvas(Path(tmp), MAP) as canvas:
+            camera = Camera(0, 25, 84)
+            x, y = map(round, canvas.project(camera, Focus(1, "1", "", 10, 26))[:2])
+            label = (x + 7, y - 17, x + 66, y + 4)
+            for plain, named in pairs:
+                before = canvas.image(plain, camera)
+                after = canvas.image(named, camera)
+                self.assertNotEqual(before.crop(label).tobytes(), after.crop(label).tobytes())
+                self.assertEqual(before.getpixel((x, y)), after.getpixel((x, y)))
+
     def test_common_star_travels_across_zero_and_numbers_do_not_link_unrelated_sources(self):
         old = snapshot(1, [source("same", 1, 350), source("departing", 8, 345, 34)])
         new = snapshot(2, [source("same", 9, 10), source("arriving", 8, 15, 34)])

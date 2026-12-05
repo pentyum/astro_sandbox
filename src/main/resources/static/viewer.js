@@ -9,7 +9,7 @@ import {drawSky,prepareSkyRows} from './sky-canvas.js';
 export {archiveRows,replayCamera} from './sky-canvas.js';
 export class Viewer {
  constructor(stage,canvas,layer,labels,events){
-  Object.assign(this,{stage,canvas,layer,labels,events,az:178,alt:16,fov:84,mode:'sky',grid:true,stars:[],focus:'bary',points:[],names:{},focusOrbZoom:1});
+  Object.assign(this,{stage,canvas,layer,labels,events,az:178,alt:16,fov:84,mode:'sky',grid:true,godView:false,stars:[],focus:'bary',points:[],names:{},focusOrbZoom:1});
   this.ctx=canvas.getContext('2d');this.labelCtx=labels.getContext('2d');this.resize=new ResizeObserver(()=>this.draw());this.resize.observe(stage);
   const held=new Map();let moved=0,lastPinch=0;
   stage.addEventListener('pointerdown',e=>{if(e.target.closest('button,.picked,.measurement-card'))return;stage.focus({preventScroll:true});held.set(e.pointerId,[e.clientX,e.clientY]);moved=0;if(this.mode!=='orbit'||!this.renderer)stage.setPointerCapture(e.pointerId);});

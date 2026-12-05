@@ -43,7 +43,7 @@ document.addEventListener('alpine:init',()=>{
    }
    try{skyModule=await import('/viewer.js');const {Viewer}=skyModule;
     viewer=new Viewer(this.$refs.stage,this.$refs.sky,this.$refs.three,this.$refs.labels,{hud:v=>this.hud=v,focus:()=>{},pick:p=>this.pick(p)});
-    const identity=await request('',{},'/api/account/session');this.admin=identity.admin;
+    const identity=await request('',{},'/api/account/session');this.admin=identity.admin;viewer.godView=identity.loggedIn===true&&!this.blind;
     if(this.admin)this.users=await request('',{},'/api/admin/users');
     await this.list();const id=new URLSearchParams(location.search).get('run')||this.runs[0]?.id;
     if(id)await this.open(id,this.blind?null:0);
@@ -180,16 +180,16 @@ document.addEventListener('alpine:init',()=>{
   async toggleArchive(){const id=this.selectedId;try{const r=await request('/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({archived:!this.data.archived})});if(id===this.selectedId)this.data.archived=r.archived;await this.list();}catch(e){this.error=e.message;}},
   editIdentity(){
    if(!this.admin || !this.data)return;
-   this.identityDraft={model:this.data.model,harness:this.data.harness,saving:false,error:''};
-   this.$nextTick(()=>this.$refs.modelInput?.focus());
+   this.identityDraft={agentName:this.data.agentName,model:this.data.model,harness:this.data.harness,saving:false,error:''};
+   this.$nextTick(()=>this.$refs.agentNameInput?.focus());
   },
   async saveIdentity(){
    const draft=this.identityDraft,id=this.selectedId;
    if(!this.admin || !draft || draft.saving || !this.data)return;
    const changes={};
-   for(const key of ['model','harness']){
+   for(const [key,label] of [['agentName','巡天员名称'],['model','模型名'],['harness','Harness 名']]){
     const value=draft[key].trim();
-    if(!value){draft.error='模型名和 Harness 名不能为空';return;}
+    if(!value){draft.error=label+'不能为空';return;}
     if(value!==this.data[key])changes[key]=value;
    }
    if(!Object.keys(changes).length){this.identityDraft=null;return;}

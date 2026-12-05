@@ -110,7 +110,9 @@ class RunJournalTest {
         assertEquals(0,opening.get("t").asDouble());
         assertEquals(rule.lat(),opening.at("/site/lat").asDouble());
         assertEquals(rule.lon(),opening.at("/site/lon").asDouble());
-        assertTrue(opening.get("sources").size()>0);
+        assertTrue(opening.get("sources").values().stream().anyMatch(row ->
+                row.get(0).asString().startsWith("star:") && row.size()==8 && !row.get(7).asString().isBlank()));
+        assertTrue(opening.get("sources").values().stream().allMatch(row -> row.size()==7 || row.get(3).asDouble()<=2.5));
         var first=a.at("/steps/0");var samples=first.at("/journey/samples");
         assertTrue(samples.size()>2);
         assertEquals(opening,samples.get(0).get("sky"));
@@ -449,26 +451,36 @@ class RunJournalTest {
         journal.submit(auth,STEP_IP,null,statement("final","完成"));
         journal.file(id,true);
         var uuid=UUID.fromString(id);
-        var modelOnly=new RunJournal.RunIdentity("  修正模型  ",null);
-        assertEquals(new RunJournal.RunIdentity("修正模型","旧框架"),journalApi.editIdentity(uuid,modelOnly));
-        assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity("改动","a\nb")));
-        assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null," ")));
-        var names=new RunJournal.RunIdentity("修正模型","修正框架");
-        assertEquals(names,journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null,"修正框架")));
+        var modelOnly=new RunJournal.RunIdentity(null,"  修正模型  ",null);
+        assertEquals(new RunJournal.RunIdentity("巡天","修正模型","旧框架"),journalApi.editIdentity(uuid,modelOnly));
+        var renameOnly=new RunJournal.RunIdentity("  苍穹巡天员  ",null,null);
+        assertEquals(new RunJournal.RunIdentity("苍穹巡天员","修正模型","旧框架"),journalApi.editIdentity(uuid,renameOnly));
+        assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity("不应保存","改动","a\nb")));
+        assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null,null," ")));
+        for(var invalid:List.of(" ","巡\n天","名".repeat(81))){
+            assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(uuid,new RunJournal.RunIdentity(invalid,null,null)));
+        }
+        var names=new RunJournal.RunIdentity("苍穹巡天员","修正模型","修正框架");
+        assertEquals(names,journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null,null,"修正框架")));
         assertEquals(names,journalApi.editIdentity(uuid,names));
         assertEquals(REG_IP,journal.archive(id).get("registrationIp"));
+        assertEquals(names.agentName(),journal.archive(id).get("agentName"));
         assertEquals("修正模型",journal.agentTimeline(id,0).model());
+        assertEquals(names.agentName(),journal.agentTimeline(id,0).agentName());
         assertEquals("修正框架",journal.status(auth).get("harness"));
-        var hits=(List<?>)journal.list("archived","修正框架",0,null).get("items");
+        var hits=(List<?>)journal.list("archived",names.agentName(),0,null).get("items");
         assertTrue(hits.stream().anyMatch(hit->id.equals(((Map<?,?>)hit).get("id"))));
         var file=temp.resolve("manifest.json");
         videos.writeManifest(id,file);
         var manifest=json.readTree(file.toFile());
+        assertEquals(names.agentName(),manifest.get("agentName").asString());
         assertEquals("修正模型",manifest.get("model").asString());
         assertEquals("修正框架",manifest.get("harness").asString());
 
         db.update("DELETE FROM observatory_run_identity WHERE run_id=?",id);
-        assertEquals(new RunJournal.RunIdentity("修正模型","未记录"),journalApi.editIdentity(uuid,modelOnly));
+        assertEquals(new RunJournal.RunIdentity("旧档巡天员","未记录","未记录"),
+                journalApi.editIdentity(uuid,new RunJournal.RunIdentity("旧档巡天员",null,null)));
+        assertEquals(new RunJournal.RunIdentity("旧档巡天员","修正模型","未记录"),journalApi.editIdentity(uuid,modelOnly));
         assertNull(journal.archive(id).get("registrationIp"));
         var missing=assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(UUID.randomUUID(),names));
         assertEquals(404,missing.getStatusCode().value());

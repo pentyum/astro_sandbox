@@ -13,7 +13,7 @@ export function createReplayCanvas(api, width, height) {
   let currentTransition;
 
   function paint(context, camera, stars, cone) {
-    api.drawSky(context, width, height, {...camera, mode: 'sky', grid: true, queryCone: cone, stars, names: {}});
+    api.drawSky(context, width, height, {...camera, mode: 'sky', grid: true, godView: true, queryCone: cone, stars, names: {}});
   }
 
   // Each matched pair follows a short arc on the celestial sphere. A tangent basis also
@@ -93,8 +93,8 @@ export function createReplayCanvas(api, width, height) {
     load(key, cone, site) { skies.set(key, {cone, axes: site && axes(site), stars: [], byId: new Map()}); },
     append(key, rows) {
       const sky = skies.get(key);
-      if (sky.axes) rows=rows.map(([ref,az,alt,mag,bp,rp,diameter])=>({
-        ref, az, alt, mag, details:{mag_bp:bp,mag_rp:rp,angular_diameter_arcsec:diameter}
+      if (sky.axes) rows=rows.map(([ref,az,alt,mag,bp,rp,diameter,starLabel])=>({
+        ref, az, alt, mag, starLabel, details:{mag_bp:bp,mag_rp:rp,angular_diameter_arcsec:diameter}
       }));
       const stars = api.prepareSkyRows(api.archiveRows(rows));
       if (sky.axes) {

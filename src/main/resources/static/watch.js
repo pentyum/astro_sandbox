@@ -209,7 +209,7 @@ function spectatorSky(){
    for(const b of this.bodies)data.world.skyKeys['body:'+b.key]=b.key;
    rows=data.stars.map(s=>{
     const key=data.world.skyKeys[s.ref],body=key&&this.bodies.find(b=>b.key===key),dist=key&&data.scene.discs[key]?.distanceKm;
-    return {id:s.ref,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,display_name:s.name,number:s.number,...s.details,
+    return {id:s.ref,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,display_name:s.name,starLabel:s.starLabel,number:s.number,...s.details,
      angular_diameter_arcsec:s.details?.angular_diameter_arcsec??(body&&dist?2*Math.asin(Math.min(1,body.radiusKm/dist))*180/Math.PI*3600:null)};
    });
    if(this.mode==='galaxy'){this.refreshGalaxy();return;}

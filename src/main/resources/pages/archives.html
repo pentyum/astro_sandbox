@@ -9,10 +9,11 @@
 <div class="cardhead archive-heading"><div><h2 x-text="data?.agentName"></h2><p x-show="blind" x-text="data?(data.finished?'已结束':'进行中')+' · 已提交 '+data.steps.length+' 步':''"></p><p x-show="data">累计曝光 <span x-text="formatDuration(data?.totalExposureSeconds)" :title="data && data.totalExposureSeconds+' 秒'"></span><span x-show="data?.unmeteredObservations" x-text="'（另有 '+data?.unmeteredObservations+' 次旧观测未计时）'"></span></p>
 <p x-show="data?.elapsedObservationSeconds!=null">观测跨度 <span x-text="formatDuration(data?.elapsedObservationSeconds)" :title="data && data.elapsedObservationSeconds+' 秒'"></span></p><p x-text="data?'Harness　'+data.harness+'　 /　模型　'+data.model:''"></p><p class="muted" x-show="!blind" x-text="'登记 IP　'+(data?.registrationIp||'未记录')"></p><p class="muted" x-show="!blind" x-text="(data?.worldTitle||'')+' · '+(data?.stationName||'')"></p></div>
 <div class="archive-buttons" x-show="admin" x-cloak>
-<button type="button" @click="editIdentity()" :disabled="!!identityDraft">编辑模型与 Harness</button>
+<button type="button" @click="editIdentity()" :disabled="!!identityDraft">编辑巡天员信息</button>
 <button @click="manageWorld()">管理本局</button><button @click="toggleArchive()" x-text="data?.archived?'移出归档':'归档'"></button></div></div>
-<template x-if="admin && identityDraft"><form class="archive-identity" @submit.prevent="saveIdentity()" @keydown.escape="if(!identityDraft.saving)identityDraft=null" aria-label="编辑模型与 Harness">
-<div class="twocol"><label>模型名<input x-ref="modelInput" x-model="identityDraft.model" maxlength="160" required :disabled="identityDraft.saving"></label>
+<template x-if="admin && identityDraft"><form class="archive-identity" @submit.prevent="saveIdentity()" @keydown.escape="if(!identityDraft.saving)identityDraft=null" aria-label="编辑巡天员信息">
+<label>巡天员名称<input x-ref="agentNameInput" x-model="identityDraft.agentName" maxlength="80" required :disabled="identityDraft.saving"></label>
+<div class="twocol"><label>模型名<input x-model="identityDraft.model" maxlength="160" required :disabled="identityDraft.saving"></label>
 <label>Harness 名<input x-model="identityDraft.harness" maxlength="160" required :disabled="identityDraft.saving"></label></div>
 <p class="dialog-error" role="alert" x-show="identityDraft.error" x-text="identityDraft.error"></p>
 <div class="archive-buttons"><button type="submit" class="primary" :disabled="identityDraft.saving" x-text="identityDraft.saving?'保存中…':'保存'"></button>

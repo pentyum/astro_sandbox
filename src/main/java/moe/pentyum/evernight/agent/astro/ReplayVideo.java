@@ -278,7 +278,12 @@ final class ReplayVideo {
         var sources=new ArrayList<Object[]>(stars.length);
         for(var star:stars){
             var d=star.details();
-            sources.add(new Object[]{star.ref(),star.az(),star.alt(),star.mag(),d.mag_bp(),d.mag_rp(),d.angular_diameter_arcsec()});
+            Object[] point={star.ref(),star.az(),star.alt(),star.mag(),d.mag_bp(),d.mag_rp(),d.angular_diameter_arcsec()};
+            if(star.starLabel()!=null){
+                point=Arrays.copyOf(point,8);
+                point[7]=star.starLabel();
+            }
+            sources.add(point);
         }
         return new StationFrame(t,site,sources);
     }
@@ -333,7 +338,7 @@ final class ReplayVideo {
                     var journey=ReplayJourney.between(site,end,step.move(),game.world().station().radiusKm());
                     site=end;
                     if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
-                    out.writePOJOProperty("stars",journal.frame(id,step.step()));
+                    out.writePOJOProperty("stars",journal.frame(id,step.step(),game.world()));
                 }
                 out.writeEndObject();
             }

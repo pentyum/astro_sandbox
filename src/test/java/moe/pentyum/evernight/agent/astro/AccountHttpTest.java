@@ -100,6 +100,13 @@ class AccountHttpTest {
         api.perform(get("/api/archives").session(admin).param("userId",String.valueOf(uid))).andExpect(jsonPath("$.items[0].id").value(id));
         api.perform(get("/api/archives/"+id).session(owner)).andExpect(status().isOk());
         api.perform(get("/api/archives/"+id).header("Authorization","Bearer "+secret)).andExpect(status().isForbidden());
+        String editUrl="/api/archives/"+id+"/identity";
+        String rename="{\"agentName\":\"夜航巡天员\"}";
+        api.perform(patch(editUrl).session(owner).contentType("application/json").content(rename)).andExpect(status().isForbidden());
+        api.perform(patch(editUrl).session(admin).contentType("application/json").content(rename)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.agentName").value("夜航巡天员")).andExpect(jsonPath("$.model").value("model"))
+                .andExpect(jsonPath("$.harness").value("HTTP"));
+        api.perform(get("/api/archives/"+id).session(owner)).andExpect(jsonPath("$.agentName").value("夜航巡天员"));
         api.perform(get("/admin/voices").session(owner)).andExpect(status().isForbidden());
         api.perform(get("/api/account/tts").session(owner)).andExpect(jsonPath("$.endpoint").value("")).andExpect(jsonPath("$.cloudKeySource").value("none"));
         var other=accounts.signup("other-"+UUID.randomUUID(),"a different password",accounts.issueInvite(Accounts.current(admin)));

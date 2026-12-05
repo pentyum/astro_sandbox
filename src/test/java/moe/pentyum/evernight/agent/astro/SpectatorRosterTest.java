@@ -27,6 +27,9 @@ class SpectatorRosterTest {
         var sources=(java.util.List<?>)result.get("sources");
         var sun=sources.stream().map(GalaxyApi.GalacticRow.class::cast).filter(row->row.id().equals("SUN")).findFirst().orElseThrow();
         assertEquals("太阳",sun.display_name());
+        assertEquals("太阳",sun.starLabel());
+        assertEquals("测试星",TargetIndex.brightStarLabel("测试星",2.5));
+        assertNull(TargetIndex.brightStarLabel("测试星",2.51));
         assertEquals(180,sun.l_deg(),0.001);
         assertEquals(1,galaxy.target("SUN",1,0,0,0).distance_pc(),0.001);
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->galaxy.survey(8,8,0,0));
@@ -42,6 +45,11 @@ class SpectatorRosterTest {
                 .thenComparingDouble(RunJournal.Numbered::az_deg)).toList();
         Arrays.sort(realStars,java.util.Comparator.comparingDouble(RunJournal.Truth::mag).thenComparingDouble(RunJournal.Truth::az));
         assertTrue(realStars.length>100);
+        assertTrue(Arrays.stream(realStars).anyMatch(s->s.ref().startsWith("star:") && s.starLabel()!=null));
+        for(var s:realStars){
+            boolean stellar=s.ref().startsWith("star:") || s.ref().equals("body:primary");
+            assertEquals(stellar && s.mag()<=2.5 ? s.name() : null,s.starLabel());
+        }
         assertEquals(realStars.length,points.size());
         for(int i=0;i<realStars.length;i++){
             assertEquals(i+1,initial.stars().get(i).number());

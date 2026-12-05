@@ -25,7 +25,7 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 @org.springframework.context.annotation.DependsOn("accounts")
 final class RunJournal {
     record Registration(String name,String harness,String model){}
-    record RunIdentity(String model,String harness){}
+    record RunIdentity(String agentName,String model,String harness){}
     record Citation(Integer step,int number){}
     record Action(String type,String thought,String reason,String text,Double t,Double lat,Double lon,
                   Double az,Double alt,Double radius,Double mag,List<Citation> references,
@@ -66,11 +66,18 @@ final class RunJournal {
     record Reply(int step,String type,String status,Capture observation,BigDecimal totalExposureSeconds,Integer unmeteredObservations,Double elapsedObservationSeconds){}
     record Details(Double mag_bp,Double mag_rp,Double mag_v,String spectral_type,Double radial_velocity_kms,
                    Double angular_diameter_arcsec,Double illuminated_fraction){}
-    record Truth(double az,double alt,double mag,String name,String ref,Integer number,Details details){
+    record Truth(double az,double alt,double mag,String name,String ref,Integer number,Details details,
+                 @JsonInclude(JsonInclude.Include.NON_NULL) String starLabel){
+        Truth labelled(SystemModel.World world){
+            String label=TargetIndex.brightStarLabel(name,mag);
+            if(label==null)return this;
+            boolean star=ref.startsWith("star:") || world.bodies().stream().anyMatch(b->b.star() && ref.equals("body:"+b.key()));
+            return star ? new Truth(az,alt,mag,name,ref,number,details,label) : this;
+        }
         static Truth from(Sky.Row row,String name,String ref,Integer number){
             return new Truth(row.az_deg(),row.alt_deg(),row.mag_g(),name,ref,number,
                     new Details(row.mag_bp(),row.mag_rp(),row.mag_v(),row.spectral_type(),row.radial_velocity_kms(),
-                            row.angular_diameter_arcsec(),row.illuminated_fraction()));
+                            row.angular_diameter_arcsec(),row.illuminated_fraction()),null);
         }
     }
     record Entry(String id,byte[] world,String name,String harness,String model,int steps,boolean finished){}
@@ -172,9 +179,11 @@ final class RunJournal {
         return registered;
     }
     private Entry entry(String id,boolean lock){
-        var found=db.query("SELECT id,owner_hash,agent_name,COALESCE(harness,'未记录'),COALESCE(model,'未记录'),step_count,finished FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?"+(lock?" FOR UPDATE":""),
-                (r,n)->new Entry(r.getString(1),r.getBytes(2),r.getString(3),r.getString(4),r.getString(5),r.getInt(6),r.getBoolean(7)),id);
-        if(found.isEmpty())throw unauthorized();return found.get(0);
+        return findEntry(id,lock).orElseThrow(RunJournal::unauthorized);
+    }
+    private Optional<Entry> findEntry(String id,boolean lock){
+        return db.query("SELECT id,owner_hash,agent_name,COALESCE(harness,'未记录'),COALESCE(model,'未记录'),step_count,finished FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?"+(lock?" FOR UPDATE":""),
+                (r,n)->new Entry(r.getString(1),r.getBytes(2),r.getString(3),r.getString(4),r.getString(5),r.getInt(6),r.getBoolean(7)),id).stream().findFirst();
     }
     Map<String,Object> status(String runId){
         return tx.execute(ignored->{
@@ -445,10 +454,11 @@ final class RunJournal {
         var refs=new HashMap<String,String>();var w=game.world();
         return sky.at(w,t,lat,lon,0,0,180,Stars.LIMIT,refs).sources().stream().map(row->{
             String ref=refs.get(row.id());
-            return Truth.from(row,names.get(w,ref).name(),ref,null);
+            return Truth.from(row,names.get(w,ref).name(),ref,null).labelled(w);
         }).toArray(Truth[]::new);
     }
-    Truth[] frame(String id,int step){
+    Truth[] frame(String id,int step){return frame(id,step,replayGame(id).world());}
+    Truth[] frame(String id,int step,SystemModel.World world){
         var rows=db.queryForList("SELECT sky FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",byte[].class,id,step);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");
         Truth[] frame=unpack(rows.get(0),Truth[].class);
@@ -469,24 +479,31 @@ final class RunJournal {
                     var star=sky.stars.keys.get(key);
                     d=new Details(null,null,null,star==null?null:star.spec,null,null,null);
                 }
-                frame[i]=new Truth(s.az(),s.alt(),s.mag(),s.name(),s.ref(),s.number(),d);
+                frame[i]=new Truth(s.az(),s.alt(),s.mag(),s.name(),s.ref(),s.number(),d,null);
             }
         }
+        for(int i=0;i<frame.length;i++)frame[i]=frame[i].labelled(world);
         return frame;
     }
     RunIdentity editIdentity(String id,RunIdentity changes){
-        if(changes.model()==null && changes.harness()==null)throw WorldFactory.bad("请填写要修改的模型名或 Harness 名");
+        if(changes.agentName()==null && changes.model()==null && changes.harness()==null)
+            throw WorldFactory.bad("请填写要修改的巡天员名称、模型名或 Harness 名");
+        String agentName=changes.agentName()==null?null:identity(changes.agentName(),"巡天员名称",80);
         String model=changes.model()==null?null:identity(changes.model(),"模型名",160);
         String harness=changes.harness()==null?null:identity(changes.harness(),"Harness 名",160);
         return tx.execute(ignored->{
-            db.update("""
-                INSERT INTO observatory_run_identity(run_id,model,harness)
-                SELECT id,COALESCE(?,'未记录'),COALESCE(?,'未记录') FROM observatory_run WHERE id=?
-                ON DUPLICATE KEY UPDATE model=COALESCE(?,model),harness=COALESCE(?,harness)
-                """,model,harness,id,model,harness);
-            return db.query("SELECT model,harness FROM observatory_run_identity WHERE run_id=?",
-                    (rs,n)->new RunIdentity(rs.getString("model"),rs.getString("harness")),id).stream().findFirst()
-                    .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录"));
+            var current=findEntry(id,true).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录"));
+            var saved=new RunIdentity(Objects.requireNonNullElse(agentName,current.name()),
+                    Objects.requireNonNullElse(model,current.model()),Objects.requireNonNullElse(harness,current.harness()));
+            if(agentName!=null && !agentName.equals(current.name()))
+                db.update("UPDATE observatory_run SET agent_name=? WHERE id=?",agentName,id);
+            if(model!=null || harness!=null){
+                db.update("""
+                    INSERT INTO observatory_run_identity(run_id,model,harness) VALUES(?,?,?)
+                    ON DUPLICATE KEY UPDATE model=?,harness=?
+                    """,id,saved.model(),saved.harness(),saved.model(),saved.harness());
+            }
+            return saved;
         });
     }
     void file(String id,boolean archive){

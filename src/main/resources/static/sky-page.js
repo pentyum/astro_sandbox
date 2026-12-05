@@ -82,6 +82,7 @@ document.addEventListener('alpine:init',()=>{
       pending=false;
       let god=watchPath();
       if(shown===god)continue;
+      if(!god && viewer.godView){viewer.godView=false;viewer.draw();}
       if(this.$refs.management.open)this.closeTools(true);
       const response=await fetch('/api/account/session',{cache:'no-store'});
       if(!response.ok)throw Error('无法确认当前视角权限');
@@ -103,6 +104,7 @@ document.addEventListener('alpine:init',()=>{
       if(shown===null && context){
        viewer.fov=context.fov;viewer.pointAt(context.az,context.alt);
       }
+      viewer.godView=god && this.canWatch;
       await next.enter(viewer,context);
       if(closed)return;
       this.god=god;shown=god;
