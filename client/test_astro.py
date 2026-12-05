@@ -90,10 +90,10 @@ class ClientTest(unittest.TestCase):
     def test_observe_then_file_only_notes_and_conclusions(self):
         self.join()
         (self.work / "thought.txt").write_bytes("观测 Δ\r\n\r\n复测".encode("utf-8-sig"))
-        (self.work / "reason.txt").write_bytes("更换站点\r\n复测第2步#3".encode("utf-16"))
+        (self.work / "reason.txt").write_bytes("更换站点\r\n复测#2.10".encode("utf-16"))
         (self.work / "备注.txt").write_text("备注。", encoding="utf-8")
         self.invoke("observe", "--band", "v", "--exposure-seconds", "7.125", "--radius", "7", "--bearing-deg", "90", "--distance-km", "100", "--file", "备注.txt")
-        self.assertEqual({"type": "observation", "band": "V", "exposureSeconds": 7.125, "radius": 7, "thought": "观测 Δ\n\n复测", "reason": "更换站点\n复测第2步#3",
+        self.assertEqual({"type": "observation", "band": "V", "exposureSeconds": 7.125, "radius": 7, "thought": "观测 Δ\n\n复测", "reason": "更换站点\n复测#2.10",
                           "move": {"bearingDeg": 90, "distanceKm": 100}, "text": "备注。"}, self.actions[-1][1])
         for name in ("thought", "reason", "备注"):
             self.assertTrue((self.work / (name + ".sent.txt")).is_file())
@@ -102,7 +102,7 @@ class ClientTest(unittest.TestCase):
             self.invoke(cmd, "命令行正文", ok=False)
             self.invoke(cmd, ok=False)
             name = "我的笔记" if cmd == "note" else cmd
-            body = "第一段\n\n第二段，引用 #3。"
+            body = "第一段\n\n第二段，引用 #1.3。"
             (self.work / (name + ".txt")).write_text(body, encoding="utf-8")
             self.invoke(cmd, *(("--file", name + ".txt") if cmd == "note" else ()))
             self.assertEqual({"type": cmd, "text": body}, self.actions[-1][1])

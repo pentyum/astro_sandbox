@@ -22,9 +22,10 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 from replay_canvas import Camera, browser_executable, web_canvas
 from replay_layout import paginate
+from replay_style import BLACK, MUTED, PANEL as SURFACE, PAPER, RULE, SIGNAL, WHITE, fitted, font, write
 from replay_speech import HZ, audio_segments, spoken_text
 from replay_media import run as media_run
 
@@ -32,15 +33,9 @@ MENTION = re.compile((Path(__file__).resolve().parents[1] / "src/main/resources/
 LEAD_SAMPLES = round(0.18 * HZ)
 
 SIZE = (1280, 720)
-MAP = (790, 546)
-ORIGIN = (34, 100)
+MAP = (790, 466)
+ORIGIN = (32, 147)
 CENTER = (MAP[0] / 2, MAP[1] / 2)
-BG = "#08131c"
-CARD = "#10202b"
-INK = "#edf4f4"
-MUTED = "#a5b9c0"
-TEAL = "#6ce1c7"
-GOLD = "#f6c47a"
 TYPES = {
     "observation": "观测",
     "note": "笔记",
@@ -48,39 +43,6 @@ TYPES = {
     "final": "最终结论",
     "game_end": "对局结束",
 }
-
-
-@lru_cache(maxsize=2)
-def video_font_face(weight):
-    style = "Bold" if weight == "bold" else "Regular"
-    pattern = f"HarmonyOS Sans SC,Noto Sans CJK SC,sans-serif:lang=zh-cn:style={style}"
-    try:
-        match = subprocess.check_output(["fc-match", "-f", "%{file}\n%{index}", pattern], text=True)
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        # Face 2 is Simplified Chinese in the Debian Noto CJK collections.
-        return f"/usr/share/fonts/opentype/noto/NotoSansCJK-{style}.ttc", 2
-    path, index = match.splitlines()
-    return path, int(index)
-
-
-@lru_cache(maxsize=64)
-def font(size, weight="regular"):
-    path, index = video_font_face(weight)
-    return ImageFont.truetype(path, size, index=index)
-
-
-def fitted(value, face, width):
-    text = str(value)
-    if face.getlength(text) <= width:
-        return text
-    lo, hi = 0, len(text)
-    while lo < hi:
-        m = (lo + hi + 1) // 2
-        if face.getlength(text[:m] + "…") <= width:
-            lo = m
-        else:
-            hi = m - 1
-    return text[:lo] + "…"
 
 
 def numeric(value, default=None):
@@ -376,7 +338,8 @@ def cited_targets(row, last_sky, skies):
             name = field(star, "name") if star else ""
         if a is not None and h is not None:
             focus = Focus(source_step, number, field(raw, "name") or name or ref or "未命名天体", a, h, ref)
-            targets[(source_step, number)] = (sky, focus)
+            # Dotted IDs already name their observation; legacy integers need the action step.
+            targets[(None if "." in number else source_step, number)] = (sky, focus)
     return targets
 
 
@@ -390,10 +353,14 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
         mentions = []
         for match in MENTION.finditer(body):
             group = next(i for i in (2, 3, 4) if match[i] is not None)
-            source_step = int(match[1]) if match[1] else previous_step
-            target = targets.get((source_step, str(int(match[group]))))
+            number = match[group]
+            if "." in number:
+                target = targets.get((None, number))
+            else:
+                source_step = int(match[1]) if match[1] else previous_step
+                target = targets.get((source_step, number.lstrip("0")))
             if target:
-                mentions.append((match.start(group), target))
+                mentions.append((match.start(group), match.end(group), target))
         cursor = 0
         for number, block in enumerate(paginate(body, font(23))):
             text = block.text.strip()
@@ -402,8 +369,23 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
             prefix = heading + "。" if number == 0 else ""
             if not pages:
                 prefix = f"第{step}步，{title}。" + prefix
-            cues = tuple(Cue(len(prefix) + pos - start, *target) for pos, target in mentions if start <= pos < cursor)
-            pages.append(Page(step, index, kind, heading, block.lines, prefix + text, last_sky, cues=cues))
+            speech, cues, pos = prefix, [], start
+            for begin, end, target in mentions:
+                if not start <= begin < cursor:
+                    continue
+                speech += body[pos:begin]
+                number = body[begin:end]
+                if "." in number:
+                    # Speak both integers as ordinals. Keep the original ID in subtitles.
+                    speech = re.sub(r"[#＃第]\s*$", "", speech)
+                    round_id, ordinal = number.split(".")
+                    spoken = f"第{round_id}轮第{ordinal}" + ("" if body[end:].lstrip().startswith("号") else "号")
+                else:
+                    spoken = number
+                cues.append(Cue(len(speech), *target))
+                speech += spoken
+                pos = end
+            pages.append(Page(step, index, kind, heading, block.lines, speech + body[pos:cursor], last_sky, cues=tuple(cues)))
 
     for key, heading in (("thought", "思路"), ("reason", "理由"), ("text", title + "内容")):
         if content := field(row, key):
@@ -421,12 +403,13 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
 
 
 def sky_image(canvas, sky, camera, focus, opening=False, previous=None, amount=1.0):
-    im = canvas.image(sky, camera, previous.sky if previous else None, amount)
+    im, target_label = canvas.frame(sky, camera, previous.sky if previous else None, amount,
+                                   focus.name if focus and amount == 1 else None)
     if amount == 0 and previous:
         sky, opening = previous.sky, previous.kind == "opening"
     if not sky:
-        ImageDraw.Draw(im).text(CENTER, "长夜月 · 原星观测台" if opening else "尚无观测星表",
-                                font=font(23), fill=MUTED, anchor="mm")
+        write(ImageDraw.Draw(im), CENTER[0], round(CENTER[1])+8,
+              "长夜月 / 原星观测台" if opening else "尚无观测星表", 23, MUTED, align="center")
     opacity = 1.0
     if previous and amount < 1 and (previous.focus or focus):
         focus_xy = canvas.moving_marker(camera, previous.sky, sky, previous.focus, focus, amount)
@@ -440,25 +423,23 @@ def sky_image(canvas, sky, camera, focus, opening=False, previous=None, amount=1
         background = im.copy() if opacity < 1 else None
         draw = ImageDraw.Draw(im)
         x, y = focus_xy[:2]
-        draw.ellipse((x - 13, y - 13, x + 13, y + 13), outline=GOLD, width=2)
+        draw.ellipse((x - 13, y - 13, x + 13, y + 13), outline=SIGNAL, width=2)
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             draw.line(
-                (x + dx * 15, y + dy * 15, x + dx * 23, y + dy * 23), fill=GOLD, width=2
+                (x + dx * 15, y + dy * 15, x + dx * 23, y + dy * 23), fill=SIGNAL, width=2
             )
         if amount == 1:
-            text = (f"#{focus.number} " if focus.number else "") + focus.name
+            text = (f"#{focus.number} " if focus.number else "") + target_label
             face = font(17, "bold")
-            text = fitted(text, face, 205)
-            label_x = x + 26 if x + 26 + face.getlength(text) <= MAP[0] - 6 else x - 26 - face.getlength(text)
-            draw.text(
-                (label_x, y - 8),
-                text,
-                font=font(17, "bold"),
-                fill=GOLD,
-                anchor="lt",
-                stroke_width=2,
-                stroke_fill="#0c1b28",
-            )
+            # The catalog abbreviation and observation number must both stay readable.
+            if target_label == focus.name:
+                text = fitted(text, face, 205)
+            width = math.ceil(face.getlength(text)) + 16
+            label_x = round(x + 23 if x + 23 + width <= MAP[0] - 4 else x - 23 - width)
+            label_x = max(2, min(MAP[0]-width-2, label_x))
+            top = max(2, min(MAP[1]-28, round(y)-13))
+            draw.rectangle((label_x, top, label_x+width, top+25), fill=SIGNAL)
+            write(draw, label_x+8, top+19, text, 17, BLACK, "bold")
         if background is not None:
             im = Image.blend(background, im, opacity)
     return im
@@ -507,18 +488,18 @@ def model_icon(family, model):
             key = "zai"
     badge = Image.new("RGBA", (48, 48))
     draw = ImageDraw.Draw(badge)
-    draw.rounded_rectangle((0, 0, 47, 47), radius=9, fill="#172530")
+    draw.rectangle((0, 0, 47, 47), fill=SURFACE)
     if key.isascii() and key.isalpha() and (ICON_DIR / (key + ".png")).is_file():
         with Image.open(ICON_DIR / (key + ".png")) as image:
             logo = image.convert("RGBA").resize((38, 38), Image.Resampling.LANCZOS)
         badge.alpha_composite(logo, (5, 5))
     else:
         initials = "".join(c for c in model.split("/")[-1] if c.isalnum())[:2].upper() or "?"
-        draw.text((24, 23), initials, font=font(19, "bold"), fill=INK, anchor="mm")
+        write(draw, 24, 30, initials, 19, WHITE, "bold", align="center")
     return badge
 
 
-PANEL = (844, 100, 402, 546)
+PANEL = (842, 100, 406, 541)
 
 
 def portrait_layer(encoded):
@@ -532,163 +513,144 @@ def portrait_layer(encoded):
     art = ImageOps.contain(cropped, (round(width * .70), height), Image.Resampling.LANCZOS)
     layer = Image.new("RGBA", (width,height))
     layer.paste(art, (width-art.width, height-art.height))
-    clip = Image.new("L",layer.size)
-    ImageDraw.Draw(clip).rounded_rectangle((1,1,width-1,height-1),radius=9,fill=round(255*.30))
-    layer.putalpha(ImageChops.multiply(clip, layer.getchannel("A")))
+    layer.putalpha(layer.getchannel("A").point(lambda alpha: round(alpha * .30)))
     return layer
 
 
+@lru_cache(maxsize=1)
+def observatory_mark():
+    # A monochrome crescent and a single star for the observatory masthead.
+    mark = Image.new("RGBA", (192, 192))
+    draw = ImageDraw.Draw(mark)
+    draw.ellipse((5, 19, 161, 177), fill=WHITE)
+    draw.ellipse((43, -7, 175, 145), fill=(0, 0, 0, 0))
+    draw.polygon([(145, 12), (152, 38), (177, 45), (152, 52),
+                  (145, 78), (138, 52), (113, 45), (138, 38)], fill=WHITE)
+    return mark.resize((48, 48), Image.Resampling.LANCZOS)
+
+
+def version_string(job, key):
+    version = field(job, key)
+    return ("v" + version if version[:1].isdigit() else version) or "未记录"
+
+
+def fit_field(draw, x, baseline, value, width, size, *, keep_suffix=False):
+    """Leave room for the end of model identifiers and keep dense telemetry legible."""
+    value = " ".join(value.split())
+    while size > 15 and font(size).getlength(value) > width:
+        size -= 1
+    face = font(size)
+    if keep_suffix and face.getlength(value) > width:
+        suffix = value[-10:]
+        value = fitted(value[:-10], face, width-face.getlength(suffix)) + suffix
+    write(draw, x, baseline, value, size, width=width)
+
+
 def overlay(page, job, steps, serial, total, sky_canvas, site=None):
-    sx, sy, sw, sh = PANEL
-    im = Image.new("RGB", SIZE, BG)
+    im = Image.new("RGB", SIZE, PAPER)
     draw = ImageDraw.Draw(im)
-    title = field(job, "worldTitle") or "天文观测回放"
-    draw.rectangle((34, 25, 40, 73), fill=TEAL)
-    names = [field(job, "agentName"), field(job, "stationName")]
-    has_identity = bool(field(job, "harness") or field(job, "model"))
-    versions = []
-    for label, key in (("当前版本", "renderVersion"), ("对局版本", "gameVersion")):
-        value = field(job, key) or "未记录"
-        versions.append(label + " " + ("v" if value[0].isdigit() else "") + value)
-    eyebrow = "   ·   ".join(["长夜月 · 原星观测台", *versions])
-    draw.text(
-        (54, 13), fitted(eyebrow, font(16), 690), font=font(16), fill=TEAL, anchor="lt"
-    )
-    draw.text(
-        (53, 35),
-        fitted(title, font(25, "bold"), 690),
-        font=font(25, "bold"),
-        fill=INK,
-        anchor="lt",
-    )
-    subtitle = "天球观测回放"
-    if has_identity:
-        subtitle = "   /   ".join([subtitle, *(v for v in names if v)])
-    draw.text((54, 65), fitted(subtitle, font(14), 690), font=font(14), fill=MUTED, anchor="lt")
-    if has_identity:
-        badge = model_icon(field(job, "modelFamily"), field(job, "model"))
-        im.paste(badge, (sx, 22), badge)
-        label_x, value_x = sx + 58, sx + 128
-        value_width = sx + sw - value_x
-        for label, key, y in (("Harness", "harness", 24), ("模型", "model", 51)):
-            value = " ".join(field(job, key).splitlines()) or "未登记"
-            draw.text((label_x, y + 1), label, font=font(15), fill=MUTED, anchor="lt")
-            face = next(
-                (
-                    font(size)
-                    for size in (18, 17, 16)
-                    if font(size).getlength(value) <= value_width
-                ),
-                font(15),
-            )
-            caption = fitted(value, face, value_width)
-            if caption != value:
-                suffix = value[-10:]
-                caption = fitted(value, face, value_width - face.getlength(suffix)) + suffix
-            draw.text((value_x, y), caption, font=face, fill=INK, anchor="lt")
-    else:
-        who = "  /  ".join(v for v in names if v)
-        draw.text(
-            (1246, 53),
-            fitted(who, font(19), 430),
-            font=font(19),
-            fill=MUTED,
-            anchor="rm",
-        )
-    draw.line((34, 83, 1246, 83), fill="#29404a")
-    im.paste(sky_canvas, ORIGIN)
     x0, y0 = ORIGIN
-    draw.rectangle((x0, y0, x0 + MAP[0] - 1, y0 + MAP[1] - 1), outline="#2b4351")
-    left_label = (
-        f"第 {page.sky.step} 步天球  ·  引用第 {page.focus.step} 步 #{page.focus.number}"
-        if page.focus
-        else "观测站移动" if page.journey
-        else "起始站点星空" if page.sky and page.sky.step == 0
-        else f"天球  ·  第 {page.sky.step} 步观测"
-        if page.sky
-        else "天球"
-    )
-    tag_w = font(16, "bold").getlength(left_label) + 26
-    draw.rounded_rectangle(
-        (x0 + 14, y0 + 13, x0 + 14 + tag_w, y0 + 44), radius=4, fill="#12242f"
-    )
-    draw.text(
-        (x0 + 27, y0 + 21),
-        left_label,
-        font=font(16, "bold"),
-        fill=GOLD if page.focus else TEAL,
-        anchor="lt",
-    )
-    timing = []
-    if page.sky:
-        timing.append(("模拟时刻  " if page.sky.meta.get("stationView") else "观测时刻  ") + observation_time(page.sky.meta.get("t")))
-    timing.append(exposure_caption(page))
-    for line, caption in enumerate(timing):
-        draw.text((x0 + MAP[0] - 15, y0 + 20 + line * 23), caption, font=font(14), fill=INK,
-                  anchor="rt", stroke_width=2, stroke_fill="#101e29")
-    if page.sky and not page.sky.meta.get("stationView"):
-        coord = f"方位角 {fmt(page.sky.az, 2)}°    高度角 {fmt(page.sky.alt, 2)}°    查询半径 {fmt(page.sky.radius, 2)}°"
-        draw.rectangle(
-            (x0 + 1, y0 + MAP[1] - 36, x0 + MAP[0] - 2, y0 + MAP[1] - 2), fill="#10232e"
-        )
-        draw.text(
-            (x0 + 14, y0 + MAP[1] - 25),
-            coord,
-            font=font(15),
-            fill="#c2e0dc",
-            anchor="lt",
-        )
+    sx, sy, sw, sh = PANEL
+    right, bottom = sx+sw, sy+sh
     opening = page.kind == "opening"
-    draw.rounded_rectangle(
-        (sx, sy, sx + sw, sy + sh), radius=9, fill=CARD, outline="#29404a"
-    )
-    portrait = job.get("portraitLayer")
-    if page.speaker == "observer" and portrait is not None:
+    narrator = page.speaker == "narrator"
+
+    # Masthead. Both version stamps and the observer identity stay above the film.
+    mark = observatory_mark()
+    im.paste(mark, (x0,26), mark)
+    write(draw, x0+63, 31, "// PROTOSTAR OBSERVATORY", 13, MUTED, "label")
+    write(draw, x0+63, 72, "长夜月 / 原星观测台", 34, WHITE, "bold")
+    for x, label, key in ((504, "当前版本", "renderVersion"), (662, "对局版本", "gameVersion")):
+        draw.line((x, 29, x, 73), fill=RULE)
+        write(draw, x+13, 41, label, 14, MUTED)
+        fit_field(draw, x+13, 70, version_string(job, key), 133, 23)
+    model, harness = field(job, "model"), field(job, "harness")
+    badge = model_icon(field(job, "modelFamily"), model)
+    im.paste(badge, (sx, 25), badge)
+    for y, label, value in ((30, "观测者", field(job, "agentName")), (52, "MODEL", model), (74, "HARNESS", harness)):
+        write(draw, sx+62, y, label, 13, MUTED, "label")
+        fit_field(draw, sx+150, y+1, value or "未登记", sw-150, 18, keep_suffix=True)
+    draw.line((x0, 87, right, 87), fill=RULE)
+
+    # Instrument viewport. Place readouts in the rails outside the sky projection.
+    draw.rectangle((x0, sy, x0+MAP[0]-1, y0-1), fill=SURFACE)
+    write(draw, x0+14, sy+28, "// SKY", 13, MUTED, "label")
+    title = field(job, "worldTitle") or "观测天球"
+    station = field(job, "stationName")
+    sky_title = title if not station or station == title else title + " / " + station
+    if page.focus:
+        frame = f"引用第 {page.focus.step} 步 #{page.focus.number}"
+    elif page.journey:
+        frame = "观测站移动"
+    elif page.sky and page.sky.step == 0:
+        frame = "起始站点"
+    elif page.sky:
+        frame = f"第 {page.sky.step} 步天球"
+    else:
+        frame = "等待观测"
+    frame = fitted(frame, font(15), 236)
+    frame_width = font(15).getlength(frame)
+    write(draw, x0+88, sy+30, sky_title, 21, WHITE, "bold", width=MAP[0]-117-frame_width)
+    write(draw, x0+MAP[0]-14, sy+29, frame, 15, MUTED, align="right")
+    im.paste(sky_canvas, ORIGIN)
+    rail = y0 + MAP[1]
+    draw.rectangle((x0, rail, x0+MAP[0]-1, bottom-1), fill=SURFACE)
+    draw.line((x0, rail, x0+MAP[0]-1, rail), fill=RULE)
+    if page.sky and not page.sky.meta.get("stationView"):
+        band = field(page.sky.meta, "band")
+        if band:
+            write(draw, x0+560, rail+20, "波段", 14, MUTED)
+            write(draw, x0+609, rail+20, band, 16)
+        for n, (label, value) in enumerate((("方位角",page.sky.az), ("高度角",page.sky.alt), ("查询半径",page.sky.radius))):
+            x = x0+14+n*182
+            write(draw, x, rail+20, label, 14, MUTED)
+            write(draw, x+67, rail+20, fmt(value,2)+"°", 16)
+    elif page.sky:
+        write(draw, x0+14, rail+20, "地平坐标系", 14, MUTED)
+
+    # The transcript is set on a shared baseline with the original portrait treatment.
+    draw.rectangle((sx, sy, right-1, bottom-1), fill=SURFACE)
+    if not narrator and (portrait := job.get("portraitLayer")) is not None:
         im.paste(portrait, (sx,sy), portrait)
-    draw.text(
-        (sx + 28, sy + 27),
-        "开场" if opening else f"第 {page.step} 步",
-        font=font(17, "bold"),
-        fill=TEAL,
-        anchor="lt",
-    )
-    draw.text(
-        (sx + sw - 26, sy + 29),
-        "旁白" if page.speaker == "narrator" else TYPES.get(page.kind, "记录"),
-        font=font(17),
-        fill=MUTED,
-        anchor="rt",
-    )
-    draw.text(
-        (sx + 28, sy + 75), page.heading, font=font(31, "bold"), fill=INK, anchor="lt"
-    )
-    draw.line((sx + 28, sy + 133, sx + sw - 28, sy + 133), fill="#34505b", width=1)
+    inner = sx+25
+    write(draw, inner, sy+29, "// NARRATION" if narrator else "// OBSERVER LOG", 13, MUTED, "label")
+    stamp = "开场" if opening else f"{page.step:02d}"
+    stamp_size = 23 if opening else 32
+    stamp_w = math.ceil(font(stamp_size, "bold").getlength(stamp))+20
+    write(draw, right-25, sy+29, "INTRO" if opening else "STEP", 13, MUTED, "label", align="right")
+    draw.rectangle((right-25-stamp_w, sy+40, right-25, sy+82), fill=SIGNAL)
+    write(draw, right-25-stamp_w/2, sy+71, stamp, stamp_size, BLACK, "bold", align="center")
+    write(draw, inner, sy+86, page.heading, 34, WHITE, "bold", width=sw-65-stamp_w)
+    role = "旁白" if narrator else " / ".join(filter(None,(field(job,"agentName"), TYPES.get(page.kind,"记录"))))
+    write(draw, inner, sy+118, role, 16, MUTED, width=sw-50)
+    draw.line((inner, sy+137, right-25, sy+137), fill=RULE)
     for i, line in enumerate(page.lines):
-        if line:
-            draw.text(
-                (sx + 28, sy + 157 + 36 * i), line, font=font(23), fill=INK, anchor="lt"
-            )
+        write(draw, inner, sy+178+i*36, line, 23)
+    draw.line((inner, bottom-77, right-25, bottom-77), fill=RULE)
     if page.sky:
-        lat, lon = site if site is not None else (page.sky.meta.get("lat"),page.sky.meta.get("lon"))
-        loc = f"站点纬度 {fmt(lat, 2)}°   经度 {fmt(lon, 2)}°"
-        draw.text((sx + 28, sy + sh - 69), loc, font=font(15), fill=MUTED, anchor="lt")
-    draw.text(
-        (sx + 28, sy + sh - 35),
-        f"{page.page_no} / {page.pages} 页",
-        font=font(14),
-        fill=MUTED,
-        anchor="lt",
-    )
-    draw.text(
-        (34, 672),
-        f"回放共 {steps} 步" if opening else f"回放进度   {page.index} / {steps} 步",
-        font=font(16),
-        fill=MUTED,
-        anchor="lt",
-    )
-    draw.rounded_rectangle((235, 680, 1246, 684), radius=2, fill="#233b44")
-    end = 235 + max(2, round(1011 * (serial + 1) / total))
-    draw.rounded_rectangle((235, 680, end, 684), radius=2, fill=TEAL)
+        lat, lon = site if site is not None else (page.sky.meta.get("lat"), page.sky.meta.get("lon"))
+        loc = f"纬度 {fmt(lat,2)}°   /   经度 {fmt(lon,2)}°"
+        write(draw, inner, bottom-48, loc, 15)
+    write(draw, inner, bottom-18, "记录页", 14, MUTED)
+    write(draw, right-24, bottom-17, f"{page.page_no:02d} / {page.pages:02d}", 18, WHITE, "bold", align="right")
+
+    # Footer metrics. Match the two upper columns and measure long historical values.
+    draw.line((x0, 655, right, 655), fill=RULE)
+    for x, label, value in (
+        (x0, "模拟时刻" if page.sky and page.sky.meta.get("stationView") else "观测时刻",
+         observation_time(page.sky.meta.get("t")) if page.sky else "—"),
+        (440, "累计曝光", exposure_caption(page).removeprefix("累计曝光  ")),
+    ):
+        write(draw, x, 675, label, 14, MUTED)
+        fit_field(draw, x, 702, value, 386, 23)
+    write(draw, sx, 677, "回放进度", 15, MUTED)
+    write(draw, right, 677, f"{page.index:02d} / {steps:02d} 步", 17, WHITE, "bold", align="right")
+    draw.rectangle((sx, 692, right-1, 699), fill=SURFACE)
+    for x in range(sx, right-8, 7):
+        draw.line((x, 699, x+7, 692), fill=RULE)
+    progress = round(sw * (serial+1) / total)
+    if progress:
+        draw.rectangle((sx, 692, sx+progress-1, 699), fill=SIGNAL)
     return im
 
 

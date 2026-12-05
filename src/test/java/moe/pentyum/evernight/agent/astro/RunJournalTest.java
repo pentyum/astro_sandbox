@@ -164,8 +164,8 @@ class RunJournalTest {
                     json.readValue(template.formatted(invalid),RunJournal.Action.class)));
         var rejected=json.readValue("{\"type\":\"note\",\"text\":\"笔记\",\"exposureSeconds\":1}",RunJournal.Action.class);
         assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,null,rejected));
-        journal.submit(other,STEP_IP,"one",second);
-        journal.submit(key,STEP_IP,"two",second);
+        assertEquals(1,journal.submit(other,STEP_IP,"one",second).observation().round());
+        assertEquals(2,journal.submit(key,STEP_IP,"two",second).observation().round());
         assertEquals(.375,journal.submit(key,STEP_IP,null,statement("final","完成")).totalExposureSeconds().doubleValue());
         assertEquals(.375,((Number)journal.status(key).get("totalExposureSeconds")).doubleValue());
         assertEquals(.25,((Number)journal.status(other).get("totalExposureSeconds")).doubleValue());
@@ -218,7 +218,7 @@ class RunJournalTest {
                 if(truth.ref().startsWith("star:") && truth.details().mag_v()==null)missing=true;
                 continue;
             }
-            var row=reply.observation().sources().get(truth.number()-1);
+            var row=reply.observation().sources().get(truth.number().ordinal()-1);
             assertNull(row.mag_g());assertNull(row.mag_bp());assertNull(row.mag_rp());
             assertEquals(truth.details().mag_v(),row.mag_v());assertTrue(row.mag_v()<=6);
             if(truth.mag()>6)redetected=true;
@@ -252,7 +252,7 @@ class RunJournalTest {
         boolean scatteredIn=false,red=false;
         for(var truth:journal.frame(id,1)){
             if(truth.number()==null)continue;
-            var row=measured.get(truth.number()-1);
+            var row=measured.get(truth.number().ordinal()-1);
             assertEquals(truth.az(),row.az_deg());assertEquals(truth.alt(),row.alt_deg());
             assertEquals(truth.details().radial_velocity_kms(),row.radial_velocity_kms());
             assertNull(row.mag_g());assertNull(row.mag_bp());
@@ -277,13 +277,13 @@ class RunJournalTest {
         var observation=json.readValue(json.writeValueAsString(fields),RunJournal.Action.class);
         var result=journal.submit(token,STEP_IP,"observe-file",observation);
         assertFalse(result.observation().sources().isEmpty());
-        String text="记录上一份星表。\n\n再次测量 #1。";
+        String text="记录上一份星表。\n\n再次测量 #1.1。";
         var note=json.readValue(json.writeValueAsString(Map.of("type","note","text",text)),RunJournal.Action.class);
         journal.submit(token,STEP_IP,"note-file",note);
         var blind=journal.agentTimeline(id,0).steps();
         assertEquals(thought,blind.get(0).thought());assertEquals(reason,blind.get(0).reason());
         assertEquals(text,blind.get(1).text());
-        assertEquals(List.of(new RunJournal.Citation(1,1)),blind.get(1).references());
+        assertEquals(List.of(new RunJournal.Citation(1,new CatalogNumber(1,1))),blind.get(1).references());
         var truth=journal.godView(id).events();
         assertEquals(thought,truth.get(0).thought());assertEquals(text,truth.get(1).text());
     }
@@ -408,11 +408,11 @@ class RunJournalTest {
         var reply=journal.submit(token,STEP_IP,"rv",action);
         var sources=reply.observation().sources();
         var frame=Arrays.asList(journal.frame(id,1));
-        var star=frame.stream().filter(s->s.ref().startsWith("star:")&&sources.get(s.number()-1).radial_velocity_kms()!=null)
+        var star=frame.stream().filter(s->s.ref().startsWith("star:")&&sources.get(s.number().ordinal()-1).radial_velocity_kms()!=null)
                 .findFirst().orElseThrow();
         var local=frame.stream().filter(s->s.ref().startsWith("body:")).findFirst().orElseThrow();
         for(var s:List.of(star,local)){
-            var row=sources.get(s.number()-1);
+            var row=sources.get(s.number().ordinal()-1);
             assertEquals(journal.frameTarget(id,1,s.ref()).radial_velocity_kms(),row.radial_velocity_kms(),1e-8);
             assertEquals(Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","mag_v","angular_diameter_arcsec",
                     "illuminated_fraction","spectral_type","radial_velocity_kms"),Set.copyOf(json.valueToTree(row).propertyNames()));
@@ -426,7 +426,7 @@ class RunJournalTest {
             ((tools.jackson.databind.node.ObjectNode)row).remove("radial_velocity_kms");
         db.update("UPDATE observatory_step SET response=? WHERE run_id=? AND step_no=1",journal.zip(old),id);
         assertEquals(sources.size(),journal.latest(token).sources().size());
-        assertNull(journal.savedReply(id,1).observation().sources().get(star.number()-1).radial_velocity_kms());
+        assertNull(journal.savedReply(id,1).observation().sources().get(star.number().ordinal()-1).radial_velocity_kms());
     }
     @Test void registrationRequiresBothFieldsAndIsSearchable() {
         String invite=invitation();
@@ -573,6 +573,58 @@ class RunJournalTest {
             assertThrows(ResponseStatusException.class,()->bad.destination(from,1000));
     }
 
+    @Test void roundIdentifiersDisambiguateSourcesAcrossNonObservationSteps(){
+        String id=(String)register(invitation(),REG_IP,new RunJournal.Registration("巡天","test","test")).get("runId");
+        journal.submit(id,STEP_IP,null,statement("note","开场"));
+        var first=journal.submit(id,STEP_IP,null,observation("基准",0d,null)).observation();
+        assertEquals(2,first.step());
+        assertEquals("1.10",json.valueToTree(first).at("/sources/9/number").asString());
+        journal.submit(id,STEP_IP,null,statement("conclusion","视星等 2.10，相距 1.10 度。"));
+        var repeat=observation("复测＃1.10",60d,null);
+        var second=journal.submit(id,STEP_IP,"repeat",repeat);
+        assertEquals(4,second.step());
+        assertEquals(2,second.observation().round());
+        assertEquals(first.sources().get(9).az_deg(),second.observation().az());
+        assertEquals(second,journal.submit(id,STEP_IP,"repeat",repeat));
+        assertEquals(second.observation(),journal.latest(id));
+        for(String wrong:List.of("#3.1","#2.123456","#2","#1.10.2","第2步#2.10")){
+            assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,statement("note",wrong)));
+        }
+        var action=json.readValue("""
+            {"type":"note","text":"对照2.10号天体、编号1.10与#1.1。","references":[{"number":"2.10"}]}
+            """,RunJournal.Action.class);
+        journal.submit(id,STEP_IP,null,action);
+        var steps=journal.agentTimeline(id,0).steps();
+        assertTrue(steps.get(2).references().isEmpty());
+        assertEquals(List.of(new RunJournal.Citation(4,new CatalogNumber(2,10)),
+                new RunJournal.Citation(2,new CatalogNumber(1,10)),new RunJournal.Citation(2,new CatalogNumber(1,1))),
+                steps.getLast().references());
+        assertThrows(tools.jackson.core.JacksonException.class,()->json.readValue(
+                "{\"type\":\"note\",\"references\":[{\"number\":2.10}]}",RunJournal.Action.class));
+    }
+
+    @Test void oldIntegerCatalogsKeepTheirNumbersAndCountTowardsFutureRounds(){
+        String id=(String)register(invitation(),REG_IP,new RunJournal.Registration("历史存档","test","test")).get("runId");
+        var action=observation("基准",0d,null);
+        var reply=journal.submit(id,STEP_IP,"old",action);
+        var old=json.valueToTree(reply);
+        ((tools.jackson.databind.node.ObjectNode)old.get("observation")).remove("round");
+        int ordinal=0;
+        for(var source:old.at("/observation/sources"))
+            ((tools.jackson.databind.node.ObjectNode)source).put("number",++ordinal);
+        var target=Arrays.stream(journal.frame(id,1)).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
+        var frame=(tools.jackson.databind.node.ObjectNode)json.valueToTree(target);
+        frame.put("number",1);
+        db.update("UPDATE observatory_step SET response=?,sky=? WHERE run_id=? AND step_no=1",
+                journal.zip(old),journal.zip(List.of(frame)),id);
+        assertEquals(old,json.valueToTree(journal.submit(id,STEP_IP,"old",action)));
+        var follow=journal.submit(id,STEP_IP,null,observation("复核第1步#1",60d,null)).observation();
+        assertEquals(2,follow.round());
+        assertEquals(target.az(),follow.az());
+        assertEquals(List.of(new RunJournal.Citation(1,new CatalogNumber(0,1))),
+                journal.agentTimeline(id,0).steps().getLast().references());
+    }
+
     @Test void capturesAreNumberedAndImmutableAndReferencesArePrivate() {
         String invite=invitation();
         var reg=new RunJournal.Registration("巡天","test harness","test model");
@@ -583,18 +635,18 @@ class RunJournalTest {
         var first=observation("全天基准",0d,null);
         var result=journal.submit(key,STEP_IP,"obs-1",first);
         var rows=result.observation().sources();assertTrue(rows.size()>2);
-        for(int i=0;i<rows.size();i++)assertEquals(i+1,rows.get(i).number());
+        for(int i=0;i<rows.size();i++)assertEquals(new CatalogNumber(1,i+1),rows.get(i).number());
         assertEquals(result,journal.submit(key,"198.51.100.27","obs-1",first));
         assertEquals(409,assertThrows(ResponseStatusException.class,()->journal.submit(key,STEP_IP,"obs-1",observation("改变时刻",1d,null))).getStatusCode().value());
-        assertThrows(ResponseStatusException.class,()->journal.submit(other,STEP_IP,null,statement("note","引用第1步#1")));
+        assertThrows(ResponseStatusException.class,()->journal.submit(other,STEP_IP,null,statement("note","引用#1.1")));
         assertEquals(0,journal.status(other).get("steps"));
-        var next=journal.submit(key,STEP_IP,null,observation("用第1步#1的原始方向复测",60d,null)).observation();
+        var next=journal.submit(key,STEP_IP,null,observation("用#1.1的原始方向复测",60d,null)).observation();
         assertEquals(rows.get(0).az_deg(),next.az());assertEquals(rows.get(0).alt_deg(),next.alt());
         assertEquals(next,journal.latest(key));assertEquals(result,journal.savedReply(id,1));
         var sky=journal.frame(id,1);
         var named=Arrays.stream(sky).filter(s->s.number()!=null&&s.details().spectral_type()!=null).findFirst().orElseThrow();
         assertNotNull(journal.frameTarget(id,1,named.ref()).absolute_kind());
-        var measured=rows.get(named.number()-1);
+        var measured=rows.get(named.number().ordinal()-1);
         assertEquals(measured.mag_g(),named.mag());
         assertEquals(measured.spectral_type(),named.details().spectral_type());
         var oldFrame=List.of(Map.of("az",named.az(),"alt",named.alt(),"mag",named.mag(),"name",named.name(),"ref",named.ref(),"number",named.number()));
@@ -603,13 +655,13 @@ class RunJournalTest {
         assertEquals(named.mag(),recovered.mag());assertEquals(named.ref(),recovered.ref());
         assertEquals(measured.mag_bp(),recovered.details().mag_bp());
         assertEquals(measured.spectral_type(),recovered.details().spectral_type());
-        var selected=Arrays.stream(sky).filter(t->Integer.valueOf(1).equals(t.number())).findFirst().orElseThrow();
+        var selected=Arrays.stream(sky).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
         var events=(List<?>)journal.archive(id).get("steps");
         assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());
         assertEquals(STEP_IP,((RunJournal.Event)events.get(0)).sourceIp());
         var blind=journal.agentTimeline(id,0);
         assertEquals(2,blind.totalSteps());assertFalse(blind.finished());
-        assertEquals(List.of(new RunJournal.Citation(1,1)),blind.steps().get(1).references());
+        assertEquals(List.of(new RunJournal.Citation(1,new CatalogNumber(1,1))),blind.steps().get(1).references());
         assertEquals(blind.steps().subList(1,2),journal.agentTimeline(id,1).steps());
         assertTrue(journal.agentTimeline(id,2).steps().isEmpty());
         assertEquals("finished",journal.submit(key,STEP_IP,null,statement("final","复测结束")).status());

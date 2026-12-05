@@ -12,6 +12,7 @@ import socket
 import subprocess
 
 from PIL import Image
+from replay_style import SAIRA
 
 
 MODULE = Path(__file__).resolve().parents[1] / "src/main/resources/static/sky-canvas.js"
@@ -53,8 +54,9 @@ class Canvas:
         motion = Path(__file__).with_name("replay_motion.mjs")
         imports = [json.dumps("data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode("ascii"))
                    for p in (module, motion)]
+        font_url = json.dumps("data:font/ttf;base64," + base64.b64encode(SAIRA.read_bytes()).decode("ascii"))
         expression = (f"Promise.all([import({imports[0]}),import({imports[1]})])"
-                      f".then(([api,motion])=>motion.createReplayCanvas(api,{self.width},{self.height}))")
+                      f".then(([api,motion])=>motion.createReplayCanvas(api,{self.width},{self.height},{font_url}))")
         self.handle = self.result(self.command("Runtime.evaluate", {"expression": expression, "awaitPromise": True}))["objectId"]
 
     def command(self, method, params):
@@ -128,9 +130,13 @@ class Canvas:
         return key
 
     def image(self, sky, camera, previous_sky=None, amount=1.0):
+        return self.frame(sky, camera, previous_sky, amount)[0]
+
+    def frame(self, sky, camera, previous_sky=None, amount=1.0, target_name=None):
         old_key = self.load_sky(previous_sky) if amount < 1 else None
         key = self.load_sky(sky)
-        return self.decode(self.call("frame", key, asdict(camera), old_key, amount))
+        frame = self.call("frame", key, asdict(camera), old_key, amount, target_name)
+        return self.decode(frame["image"]), frame["targetLabel"]
 
     def station_image(self, left, right, camera, amount, site):
         if left is right:

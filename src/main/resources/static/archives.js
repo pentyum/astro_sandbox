@@ -135,7 +135,7 @@ document.addEventListener('alpine:init',()=>{
    if(cache.size>6)cache.delete(cache.keys().next().value);
    viewer.set('sky',rows,null,null,true,'bary');return rows;
   },
-  refLabel(ref){return '第 '+ref.step+' 步 #'+ref.number+(this.blind?'':' · '+ref.name);},
+  refLabel(ref){return '#'+ref.number+' · 第 '+ref.step+' 步'+(this.blind?'':' · '+ref.name);},
   async reference(ref,version){
    const rows=await this.frame(ref.step,version);if(!rows)return;
    const target=this.blind?rows.find(s=>s.number===ref.number):rows.find(s=>s.id===ref.ref);

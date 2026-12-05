@@ -20,7 +20,7 @@
 <div class="matches" x-show="q.trim()" x-cloak><template x-for="o in matches()" :key="o.id"><button @click="pick(o.id,true)" x-text="o.display_name"></button></template><p x-show="!matches().length">没有匹配的可见天体</p></div>
 </div></div></template>
 <template x-if="god"><div class="tabs" aria-label="视图"><button :disabled="switching" @click="sky.switchMode('sky')" :class="{active:sky.mode==='sky'}">地面天球</button><button :disabled="switching" @click="sky.switchMode('orbit')" :class="{active:sky.mode==='orbit'}">恒星系全览</button><button :disabled="switching" @click="sky.switchMode('galaxy')" :class="{active:sky.mode==='galaxy'}">银道巡览</button></div></template>
-<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><div class="watch-search finder" x-show="runId || following" x-cloak><label>搜索本步序号<input type="search" x-model="query" autocomplete="off"></label><div class="matches" x-show="query.trim()"><template x-for="r in results()" :key="r.id"><button @click="pick(r,true)" x-text="'#'+r.number"></button></template><p class="note" x-show="!results().length">本次星表无匹配。</p></div></div></div></template></div>
+<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><div class="watch-search finder" x-show="runId || following" x-cloak><label>搜索本轮星表编号<input placeholder="如 2.10" type="search" x-model="query" autocomplete="off"></label><div class="matches" x-show="query.trim()"><template x-for="r in results()" :key="r.id"><button @click="pick(r,true)" x-text="'#'+r.number"></button></template><p class="note" x-show="!results().length">本次星表无匹配。</p></div></div></div></template></div>
 <div class="watch-layout">
 <aside class="watch-panel" aria-label="对局信息">
 <template x-if="god"><div class="role-controls" x-sky-controls="watch"><section class="sidecard roster" aria-labelledby="roster-heading">
@@ -73,7 +73,7 @@
  <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><section class="sidecard" x-show="runId" x-cloak><h3>观测参数</h3><form @submit.prevent="observe($el)"><div class="twocol"><label>方位角 / °<input type="number" step="any" x-model.number="az"></label><label>高度角 / °<input type="number" min="-90" max="90" step="any" x-model.number="alt"></label></div>
 <label>天区半径 / °<input type="number" min="0.001" max="180" step="any" x-model.number="radius"></label>
 <label>曝光时间 / 秒<input type="number" min="0.001" max="3600" step="0.001" required x-model.number="exposureSeconds"></label>
-<label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label><label>选择理由<textarea rows="2" required maxlength="5000" x-model="reason" placeholder="可用 #3 或 第2步#3 引用先前观测"></textarea></label>
+<label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label><label>选择理由<textarea rows="2" required maxlength="5000" x-model="reason" placeholder="例如 #2.10 代表第 2 轮观测的第 10 个目标"></textarea></label>
 <button class="wide" :disabled="!runId || busy || finished">提交这步观测</button></form></section></div></template></div></div>
 <template x-if="god && watch.mode==='galaxy'"><section class="sidecard watch-dossier" x-sky-controls="watch">
 <h2>银道观测位置</h2><p class="note">日心银道直角坐标，距太阳最远 10 pc。</p>

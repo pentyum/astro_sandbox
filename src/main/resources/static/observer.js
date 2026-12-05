@@ -1,6 +1,7 @@
 function observerSky(){
  let viewer,raw=[],statusTimer,alive=false,previewRequest,previewSite,watchView,followTimer,observedStep=0,visit=0;
  const savedRun='astro-account-agent-run-v2';
+ const observationLabel=capture=>capture.round==null?'第 '+capture.step+' 步观测':'第 '+capture.round+' 轮观测（第 '+capture.step+' 步）';
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
  return {
   ...skySiteControls(),
@@ -101,7 +102,7 @@ function observerSky(){
     if(data.observation){
      observedStep=data.step;this.show(data.observation,keepCamera);viewer.queryCone=data.observation;
      if(!keepCamera){viewer.fov=Math.max(8,Math.min(130,data.observation.radius*2.6));viewer.pointAt(data.observation.az,data.observation.alt);}else viewer.draw();
-     this.status='第 '+data.step+' 步观测';
+     this.status=observationLabel(data.observation);
     }
     this.error='';
    }catch(e){if(alive&&version===visit&&this.following===id)this.error=e.message;}
@@ -162,9 +163,9 @@ function observerSky(){
     if(Number.isFinite(this.lat))Object.assign(site,{lat:this.lat,lon:this.lon});
    }
    this.busy=true;this.error='';
-   try{let r=await this.submit({type:'observation',t,band:this.band,exposureSeconds:this.exposureSeconds,...site,az:this.az,alt:this.alt,radius:this.radius,thought:this.thought,reason:this.reason});this.show(r.observation);this.status='第 '+r.step+' 步观测已保存';this.thought='';this.reason='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
+   try{let r=await this.submit({type:'observation',t,band:this.band,exposureSeconds:this.exposureSeconds,...site,az:this.az,alt:this.alt,radius:this.radius,thought:this.thought,reason:this.reason});this.show(r.observation);this.status=observationLabel(r.observation)+'已保存';this.thought='';this.reason='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
   async postText(){this.busy=true;this.error='';try{let r=await this.submit({type:this.entryType,text:this.statement});this.finished=r.status==='finished';if(r.replayUrl)this.replayUrl=r.replayUrl;this.status='第 '+r.step+' 步已保存'+(this.finished?' · 运行结束':'');this.statement='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
-  results(){let q=this.query.trim().replace(/^#/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
+  results(){let q=this.query.trim().replace(/^[#＃]/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
   pick(r,centre){if(!r)return;this.selected=r;this.query='';viewer.selectedId=r.id;
    if(!this.runId&&!this.following)this.pickedAt=skyClock.calendar(previewSite.t).replace('T',' ')+' UTC+8';
    if(centre)viewer.pointAt(r.az_deg,r.alt_deg);else viewer.draw();},

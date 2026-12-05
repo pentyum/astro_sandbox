@@ -33,22 +33,29 @@ export function skyProjection({az,alt,fov},w,h){
   return {project,f,p};
 }
 
+// Use the printed digits, not a JS number: Gaia source IDs exceed integer precision.
+export function compactGaiaLabel(name){
+  const match=/^Gaia DR3 (\d{4})\d+$/i.exec(name);
+  return match ? 'Gaia DR3 '+match[1]+'...' : name;
+}
+
 // Lay out names after the stars so faint sources cannot paint over the text.
-function drawLabels(c,w,h,labels,occupied){
+function drawLabels(c,w,h,labels,occupied,fontFamily){
   if(!labels.length)return;
   labels.sort((a,b)=>b.selected-a.selected || b.local-a.local || a.mag-b.mag || a.name.localeCompare(b.name));
-  c.save();c.textAlign='left';c.textBaseline='middle';c.font='12px sans-serif';
+  c.save();c.textAlign='left';c.textBaseline='middle';c.font='12px '+(fontFamily||'sans-serif');
   c.lineJoin='round';c.lineWidth=3;c.strokeStyle='#0a121c';c.fillStyle='#cfdddd';
   const limit=Math.min(36,Math.max(4,Math.floor(w*h/9000)));
   let count=0;
   for(const {x,y,size,name} of labels){
-    const width=c.measureText(name).width, gap=size+5;
+    const caption=compactGaiaLabel(name);
+    const width=c.measureText(caption).width, gap=size+5;
     for(const [left,mid] of [[x+gap,y-6],[x-gap-width,y-6],[x+gap,y+9],[x-gap-width,y+9],
                              [x-width/2,y-gap-14],[x-width/2,y+gap+14]]){
       const box=[left-2,mid-8,left+width+2,mid+8];
       if(box[0]<2 || box[1]<2 || box[2]>w-2 || box[3]>h-2)continue;
       if(occupied.some(([l,t,r,b])=>l<box[2] && r>box[0] && t<box[3] && b>box[1]))continue;
-      c.strokeText(name,left,mid);c.fillText(name,left,mid);
+      c.strokeText(caption,left,mid);c.fillText(caption,left,mid);
       occupied.push(box);count++;break;
     }
     if(count===limit)break;
@@ -64,7 +71,7 @@ export function drawSky(c,w,h,view){
   if(view.grid){c.lineWidth=.65;c.strokeStyle='#53718550';for(let aa=0;aa<360;aa+=15)path(view.mode==='sky'?0:-90,90,2,s=>[aa,s]);for(let pp=view.mode==='sky'?15:-75;pp<90;pp+=15)path(0,360,2,s=>[s,pp]);}
   const hz=h*.5+f*Math.tan(p);
   if(view.mode==='sky'){if(hz<h){c.fillStyle='#111c20';c.fillRect(0,Math.max(0,hz),w,h);let grad=c.createLinearGradient(0,hz,0,hz+40);grad.addColorStop(0,'#21302c');grad.addColorStop(1,'#111c20');c.fillStyle=grad;c.fillRect(0,hz,w,Math.min(40,h-hz));}
-   c.strokeStyle='#8caa91aa';c.lineWidth=1;path(0,360,.8,s=>[s,0]);c.font='11px ui-monospace,monospace';c.textAlign='center';
+   c.strokeStyle='#8caa91aa';c.lineWidth=1;path(0,360,.8,s=>[s,0]);c.font='11px '+(view.fontFamily||'ui-monospace,monospace');c.textAlign='center';
    for(let i=0;i<8;i++){const aa=i*Math.PI/4,q=project(Math.cos(aa),Math.sin(aa),0);if(q&&q[0]>=0&&q[0]<w&&q[1]<h-12){c.fillStyle='#a5bbb4';c.fillText(['北 N','东北','东 E','东南','南 S','西南','西 W','西北'][i],q[0],q[1]+15);occupied.push([q[0]-14,q[1]+2,q[0]+14,q[1]+18]);}}}
   const cone=view.queryCone;
   if(cone && cone.radius<179.99){
@@ -95,7 +102,7 @@ export function drawSky(c,w,h,view){
    if(view.selectedId===r.id){c.strokeStyle='#a8e7da';c.lineWidth=1;c.beginPath();c.arc(q[0],q[1],Math.max(7,size+3),0,ta);c.stroke();}
    points.push({x:q[0],y:q[1],size,r,name:b?.name||r.display_name||r.id});
   }
-  drawLabels(c,w,h,labels,occupied);
+  drawLabels(c,w,h,labels,occupied,view.fontFamily);
   c.strokeStyle='#dec19bac';c.lineWidth=1;c.beginPath();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){c.moveTo(w*.5+dx*5,h*.5+dy*5);c.lineTo(w*.5+dx*11,h*.5+dy*11);}c.stroke();
   return points;
 }

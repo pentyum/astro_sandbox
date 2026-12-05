@@ -110,10 +110,11 @@ class SpectatorApi {
         var shuffled=new ArrayList<>(field.sources());
         var random=java.util.concurrent.ThreadLocalRandom.current();
         Collections.shuffle(shuffled,random);
+        // Each free-browsing request is a standalone catalog outside any Agent run.
         var stars=new ArrayList<RunJournal.Numbered>();
         for(var row:shuffled){
             Double magnitude=detector.measure(band.magnitude(row),limit,random);
-            if(magnitude!=null)stars.add(RunJournal.Numbered.measured(stars.size()+1,row,band,magnitude));
+            if(magnitude!=null)stars.add(RunJournal.Numbered.measured(new CatalogNumber(1,stars.size()+1),row,band,magnitude));
         }
         boolean hidden=!game.rule().revealStartCoordinates() && lat==null && lon==null;
         return new Preview(time,hidden?null:site.lat(),hidden?null:site.lon(),stars,band);

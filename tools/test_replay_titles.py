@@ -1,8 +1,21 @@
 import unittest
+from replay_style import font
 from render_replay import exposure_caption, model_icon, observation_time, opening_pages, rule_narration, storyboard
 
 
 class ReplayTitleTest(unittest.TestCase):
+    def test_mixed_subtitles_use_the_same_font_advances_for_drawing_and_wrapping(self):
+        face = font(23)
+        text = "方位角 2.10°，Gaia DR3"
+        runs = list(face.runs(text))
+        self.assertEqual("".join(run for _,run in runs), text)
+        self.assertIs(runs[0][0], face.chinese)
+        self.assertEqual(runs[-1][0].getname()[0], "Saira")
+        self.assertEqual(face.getlength("11.11"), face.getlength("88.88"))
+        measured = sum(f.getlength(run, features=["tnum"]) for f, run in runs)
+        self.assertEqual(measured, face.getlength(text))
+        self.assertAlmostEqual(face.mask(text)[0].width, measured, delta=3)
+
     def test_observation_time(self):
         for value, expected in ((0,"0 秒"),(.012,"12 毫秒"),(.0002,"不足 1 毫秒"),
                                 (59.9997,"1 分钟"),(-7200,"−2 小时"),(90061.25,"1 天 1 小时 1 分钟 1.25 秒"),

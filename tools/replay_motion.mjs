@@ -1,5 +1,10 @@
 // Playback between archived skies. All frames use the same projection and drawing code as the web viewer.
-export function createReplayCanvas(api, width, height) {
+export async function createReplayCanvas(api, width, height, fontUrl) {
+  const latin = new FontFace('Replay Saira', 'url('+fontUrl+')', {
+    variationSettings: '"wght" 450, "wdth" 112', featureSettings: '"tnum" 1'
+  });
+  document.fonts.add(await latin.load());
+  const fontFamily = '"Replay Saira","HarmonyOS Sans SC","Noto Sans CJK SC",sans-serif';
   document.documentElement.lang = 'zh-CN';
   const makeCanvas = () => {
     const canvas = document.createElement('canvas');
@@ -13,7 +18,8 @@ export function createReplayCanvas(api, width, height) {
   let currentTransition;
 
   function paint(context, camera, stars, cone) {
-    api.drawSky(context, width, height, {...camera, mode: 'sky', grid: true, godView: true, queryCone: cone, stars, names: {}});
+    api.drawSky(context, width, height, {...camera, mode: 'sky', grid: true, godView: true,
+      queryCone: cone, stars, names: {}, fontFamily});
   }
 
   // Each matched pair follows a short arc on the celestial sphere. A tangent basis also
@@ -125,7 +131,7 @@ export function createReplayCanvas(api, width, height) {
       ctx.save(); ctx.globalAlpha=t; ctx.drawImage(incoming,0,0); ctx.restore();
       return canvas.toDataURL('image/png').split(',')[1];
     },
-    frame(key, camera, oldKey, amount) {
+    frame(key, camera, oldKey, amount, targetName) {
       const to = skies.get(key) ?? empty, from = skies.get(oldKey) ?? empty;
       if (amount === 1 || to === from) paint(ctx, camera, to.stars, to.cone);
       else if (amount === 0) paint(ctx, camera, from.stars, from.cone);
@@ -134,7 +140,7 @@ export function createReplayCanvas(api, width, height) {
           currentTransition = transition(from, to);
         currentTransition.draw(camera, amount);
       }
-      return canvas.toDataURL('image/png').split(',')[1];
+      return {image: canvas.toDataURL('image/png').split(',')[1], targetLabel: api.compactGaiaLabel?.(targetName) ?? targetName};
     },
   };
 }

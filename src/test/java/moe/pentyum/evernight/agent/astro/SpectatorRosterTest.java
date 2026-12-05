@@ -52,7 +52,7 @@ class SpectatorRosterTest {
         }
         assertEquals(realStars.length,points.size());
         for(int i=0;i<realStars.length;i++){
-            assertEquals(i+1,initial.stars().get(i).number());
+            assertEquals(new CatalogNumber(1,i+1),initial.stars().get(i).number());
             var truth=realStars[i];var row=points.get(i);
             assertEquals(truth.az(),row.az_deg());assertEquals(truth.alt(),row.alt_deg());
             assertEquals(row.radial_velocity_kms(),truth.details().radial_velocity_kms());

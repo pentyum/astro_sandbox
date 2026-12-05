@@ -55,6 +55,25 @@ class ReplayCitationsTest(unittest.TestCase):
         self.assertEqual([(c.focus.name, c.sky.step) for c in cues], [("甲", 1), ("乙", 2)])
         self.assertFalse(any(p.heading == "观测站移动" for p in pages))
 
+    def test_round_ids_on_different_action_steps_have_distinct_spoken_cues(self):
+        a = dict(ref="A", name="甲", number="1.10", az=12, alt=30)
+        b = dict(ref="B", name="乙", number="2.10", az=80, alt=42)
+        c = dict(ref="C", name="丙", number="2.1", az=1, alt=44)
+        steps = [dict(type="note", step=1, text="开场。"), observation(2, 0, 10, [a]),
+                 dict(type="note", step=3, text="视星等 2.10。"), observation(4, 0, 10, [b, c]),
+                 dict(type="final", step=5, text="视星等 2.10。复核#2.10、第1.10号天体和编号2.1。",
+                      references=[dict(step=2, **a), dict(step=4, **b), dict(step=4, **c)])]
+        pages, _ = storyboard(dict(steps=steps))
+        page = next(p for p in pages if p.cues)
+        self.assertEqual([("2.10", 4, "乙"), ("1.10", 2, "甲"), ("2.1", 4, "丙")],
+                         [(c.focus.number, c.sky.step, c.focus.name) for c in page.cues])
+        self.assertIn("星等 2.10", page.speech)
+        self.assertIn("#2.10", "".join(page.lines))
+        for cue, words in zip(page.cues, ["第2轮第10号", "第1轮第10号天体", "第2轮第1号"], strict=True):
+            self.assertTrue(page.speech[cue.offset:].startswith(words))
+        self.assertNotIn("号号", page.speech)
+        self.assertNotIn("第第", page.speech)
+
     def test_surface_distance_precedes_coordinate_inference_and_only_observations_announce(self):
         steps = [observation(1, 0, 30, [], move=dict(bearingDeg=90, distanceKm=12.5)),
                  dict(type="note", step=2, text="继续测量。", lat=0, lon=30),

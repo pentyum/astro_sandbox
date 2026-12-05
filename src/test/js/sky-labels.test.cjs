@@ -46,3 +46,21 @@ test('crowded labels stay on canvas and favour the brightest candidates independ
     for(const b of names.slice(i+1))assert(Math.abs(a.x-b.x)>=24 || Math.abs(a.y-b.y)>=16);
   }
 });
+
+test('Gaia captions show the first four digits even when identical and preserve distinct picked objects',async()=>{
+  const {drawSky,prepareSkyRows,compactGaiaLabel}=await sky;
+  const a='Gaia DR3 1234567890123456789', b='Gaia DR3 1734567890123456789';
+  const c='Gaia DR3 1234567890123456790';
+  for(const name of ['天狼星','HIP 12345','Gaia DR3 1234','Gaia DR3 1234567890123456789 b']){
+    assert.equal(compactGaiaLabel(name),name);
+  }
+  assert.equal(compactGaiaLabel('Gaia DR3 0123456789'),'Gaia DR3 0123...');
+  const rows=[a,b,c].map((name,i)=>({id:'s'+i,starLabel:name,display_name:name,az_deg:330+i*28,alt_deg:30,mag_g:1}));
+  const labels=[],view={mode:'galaxy',az:0,alt:30,fov:100,stars:prepareSkyRows(rows),names:{}};
+  const points=drawSky(drawing(labels),1000,580,{...view,godView:true});
+  assert.deepEqual(labels.map(p=>p.name).sort(),['Gaia DR3 1234...','Gaia DR3 1234...','Gaia DR3 1734...']);
+  assert.deepEqual(points.map(p=>p.name).sort(),[a,b,c].sort());
+  labels.length=0;
+  drawSky(drawing(labels),1000,580,{...view,godView:false});
+  assert.equal(labels.length,0);
+});

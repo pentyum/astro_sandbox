@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from render_replay import Cue, Focus, MAP, Page, page_shots, read_sky, sky_image, station_sky
 from replay_canvas import Camera, web_canvas
@@ -40,6 +41,20 @@ class ReplayMotionTest(unittest.TestCase):
                 after = canvas.image(named, camera)
                 self.assertNotEqual(before.crop(label).tobytes(), after.crop(label).tobytes())
                 self.assertEqual(before.getpixel((x, y)), after.getpixel((x, y)))
+
+    def test_movie_reticle_uses_the_first_four_gaia_digits(self):
+        bright = "Gaia DR3 1234567890123456789"
+        target = "Gaia DR3 1734567890123456789"
+        stars = [dict(source("A", 1, 10), name=bright, starLabel=bright), dict(source("B", 2, 20), name=target)]
+        sky = snapshot(1, stars)
+        with TemporaryDirectory() as tmp, web_canvas(Path(tmp), MAP) as canvas:
+            camera = Camera(0, 26, 84)
+            self.assertEqual(canvas.frame(sky, camera, target_name=target)[1], "Gaia DR3 1734...")
+            self.assertEqual(canvas.frame(sky, camera, target_name=bright)[1], "Gaia DR3 1234...")
+            self.assertEqual(canvas.frame(sky, camera, target_name="天狼星")[1], "天狼星")
+            with patch("render_replay.write") as caption:
+                sky_image(canvas, sky, camera, Focus(1, "12.1000", target, 20, 26))
+            self.assertEqual(caption.call_args.args[3], "#12.1000 Gaia DR3 1734...")
 
     def test_common_star_travels_across_zero_and_numbers_do_not_link_unrelated_sources(self):
         old = snapshot(1, [source("same", 1, 350), source("departing", 8, 345, 34)])
