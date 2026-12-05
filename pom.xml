@@ -9,7 +9,7 @@
   </parent>
   <groupId>moe.pentyum.evernight.agent.astro</groupId>
   <artifactId>observatory</artifactId>
-  <version>1.2.3</version>
+  <version>1.2.4</version>
   <name>长夜月 · 原星观测台</name>
   <properties>
     <java.version>21</java.version>
@@ -17,7 +17,7 @@
     <resource.delimiter>@@</resource.delimiter>
   </properties>
   <dependencies>
-    <dependency><groupId>moe.pentyum.evernight.agent</groupId><artifactId>evernight-video</artifactId><version>0.2.4</version></dependency>
+    <dependency><groupId>moe.pentyum.evernight.agent</groupId><artifactId>evernight-video</artifactId><version>0.2.5</version></dependency>
     <dependency><groupId>moe.pentyum.evernight.agent</groupId><artifactId>evernight-server</artifactId><version>0.2.0</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jdbc</artifactId></dependency>
