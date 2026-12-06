@@ -25,10 +25,12 @@ export function managementTools(signal,onGameCreated){
    }else throw Error('无效的管理目标');
    ownerKey=(await request(path,'POST')).ownerKey;
    this.world=await request('/world');
-   this.stationChoice=this.editKey=this.world.stationKey;
+   this.editKey=this.world.stationKey;
+   this.stationChoice=this.landableBodies().some(b=>b.key===this.editKey)?this.editKey:'';
    this.loadEdit();
   },
   solids(){return this.world?.bodies.filter(b=>b.kind!=='star')||[];},
+  landableBodies(){return this.solids().filter(b=>!(this.world.solar && b.key==='earth'));},
   loadEdit(){let b=this.world.bodies.find(b=>b.key===this.editKey);this.edit={aKm:b.orbit.aKm,e:b.orbit.e,inc:b.orbit.inc,node:b.orbit.node,peri:b.orbit.peri,mean:b.orbit.mean,spinDays:b.spin.days,tilt:b.spin.tilt,spinNode:b.spin.node,phase:b.spin.phase,precessionYears:b.spin.precessionYears,albedo:b.albedo,bond:b.bond,greenhouse:b.greenhouse,radiusKm:b.radiusKm,massEarth:b.massEarth};editOriginal={...this.edit};},
   async selectPanel(panel){
    this.panel=panel;this.regenConfirm=false;this.dialogError='';this.message='';

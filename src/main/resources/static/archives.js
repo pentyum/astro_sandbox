@@ -4,7 +4,7 @@ document.addEventListener('alpine:init',()=>{
  const voiceVersions={narrator:0,observer:0};
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const pendingVideo=status=>['queued','rendering','cancelling','other'].includes(status);
- const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'};
+ const kinds={observation:'观测',note:'操作笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束',build_site:'设立台址',equip:'更换设备'};
  async function request(path,options={},base="/api/archives"){
   const r=await fetch(base+path,{credentials:'same-origin',cache:'no-store',...options});
   if(r.status===401){location.replace('/login');throw Error('需要重新验证身份');}
@@ -116,7 +116,7 @@ document.addEventListener('alpine:init',()=>{
     if(version!==openVersion)return;
     if(update.steps.length)this.data.steps=this.data.steps.concat(update.steps);
     this.data.harness=update.harness;this.data.model=update.model;
-    this.data.finished=update.finished;this.data.elapsedObservationSeconds=update.elapsedObservationSeconds;this.data.totalExposureSeconds=update.totalExposureSeconds;this.data.unmeteredObservations=update.unmeteredObservations;
+    this.data.totalSpent=update.totalSpent;this.data.finished=update.finished;this.data.elapsedObservationSeconds=update.elapsedObservationSeconds;this.data.totalExposureSeconds=update.totalExposureSeconds;this.data.unmeteredObservations=update.unmeteredObservations;
     if(this.index<0 && this.data.steps.length)await this.show(0);
    }catch(e){if(version===openVersion)this.error=e.message;}
    if(version===openVersion&&!this.data.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
@@ -172,7 +172,7 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(ticket===v){this.error=e.message;this.stop();}}
   },
   togglePlay(){if(this.playing){this.stop();return;}this.playing=true;this.show(this.index+1>=this.data.steps.length?0:this.index);},
-  described(){const e=this.current;return e?[['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['假设或目的',e.thought],['选择理由',e.reason],[this.kind(e.type)==='观测'?'观测备注':this.kind(e.type),e.text]].filter(x=>x[1]):[];},
+  described(){const e=this.current;return e?[['本步经费',formatBusinessCharge(e.charge)],['台址视宁度',formatSeeing(e.seeingArcsec)],['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['假设或目的',e.thought],['选择理由',e.reason],[this.kind(e.type)==='观测'?'观测备注':this.kind(e.type),e.text]].filter(x=>x[1]):[];},
   manageWorld(){
    if(!this.admin||!this.selectedId)return;
    location.assign('/watch?archive='+encodeURIComponent(this.selectedId));

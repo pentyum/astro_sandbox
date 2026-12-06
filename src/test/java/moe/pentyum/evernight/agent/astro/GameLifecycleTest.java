@@ -25,23 +25,25 @@ class GameLifecycleTest {
     }
     @Test void specifiedLandingUsesTheSameRangeAndGenerationAsThePicker(){
         var small=population.search("solar","planet",true,"");
-        assertEquals(0,small.minimumCharacters());assertEquals(8,small.total());assertEquals(8,small.items().size());
-        var earth=small.items().stream().filter(l->l.id().bodyKey().equals("earth")).findFirst().orElseThrow();
+        assertEquals(0,small.minimumCharacters());assertEquals(7,small.total());assertEquals(7,small.items().size());
+        var mars=small.items().stream().filter(l->l.id().bodyKey().equals("mars")).findFirst().orElseThrow();
         assertTrue(population.search("extra","moon",true,"").items().isEmpty());
         assertTrue(population.search("any","any",false,"地").items().isEmpty());
-        assertTrue(population.search("any","any",false,"地球").items().stream().anyMatch(l->l.id().equals(earth.id())));
+        assertTrue(population.search("any","any",false,"地球").items().stream().noneMatch(l->l.id().bodyKey().equals("earth")));
         var payload=json.createObjectNode().put("area","solar").put("target","planet").put("realOnly",true);
-        payload.set("landing",json.valueToTree(earth.id()));
+        payload.set("landing",json.valueToTree(new Population.LandingId(mars.id().generation(),"SUN","earth")));
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        payload.set("landing",json.valueToTree(mars.id()));
         var opts=json.treeToValue(payload,WorldFactory.Options.class);
         var result=(java.util.Map<?,?>)lobby.open(opts,new org.springframework.mock.web.MockHttpServletRequest(),
                 new org.springframework.mock.web.MockHttpServletResponse());
-        assertEquals("earth",store.runWorld(store.inviteOwner((String)result.get("agentKey"))).world().stationKey());
+        assertEquals("mars",store.runWorld(store.inviteOwner((String)result.get("agentKey"))).world().stationKey());
         payload.put("target","moon");
         assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
         payload.put("target","planet").put("area","extra");
         assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
         payload.put("area","solar");
-        payload.set("landing",json.valueToTree(new Population.LandingId(-1,"SUN","earth")));
+        payload.set("landing",json.valueToTree(new Population.LandingId(-1,"SUN","mars")));
         assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
     }
     @Test void gameCreationInviteAndEarlyCloseRespectHiddenSurfaceStart(){
@@ -83,7 +85,7 @@ class GameLifecycleTest {
             assertEquals(disclose,rule.revealLandingScope());
             var fields=json.valueToTree(rule);
             if(disclose){
-                assertEquals(json.readTree("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false,\"allowedGeneratedLandingTypes\":[\"planet\",\"moon\"],\"catalogueStarsOnly\":true}"),fields.get("landingScope"));
+                assertEquals(json.readTree("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false,\"allowedGeneratedLandingTypes\":[\"planet\",\"moon\"],\"catalogueStarsOnly\":true,\"earthExcluded\":true}"),fields.get("landingScope"));
             }else assertFalse(fields.has("landingScope"));
             assertFalse(fields.toString().contains("ganymede"));
             if(disclose){assertNull(rule.lat());assertNull(rule.lon());}
@@ -96,6 +98,7 @@ class GameLifecycleTest {
                 new WorldStore.StationRule(true,30,120,false));
         var keys=store.manageGame(java.util.UUID.fromString(source.gameId()));
         var before=store.owner(keys.ownerKey());
+        assertThrows(ResponseStatusException.class,()->WorldApi.revised(store.ownerGame(keys.ownerKey()),new WorldApi.Revision("earth",null,null)));
         var req=new org.springframework.mock.web.MockHttpServletRequest();
         var res=new org.springframework.mock.web.MockHttpServletResponse();
         var result=(java.util.Map<?,?>)lobby.openRevision(keys.ownerKey(),new WorldApi.Revision("moon","moon",java.util.Map.of("albedo",0.45)),req,res);

@@ -45,9 +45,11 @@ class SpectatorApi {
         int step=((Number)row.get("step_count")).intValue();
         RunJournal.Event event=null;
         if(step>0)event=json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=?",String.class,run,step),RunJournal.Event.class);
-        double t=event==null?0:event.t(),lat=event==null?game.rule().lat():event.lat(),lon=event==null?game.rule().lon():event.lon();
-        var observations=db.queryForList("SELECT step_no FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",Integer.class,run);
-        var stars=observations.isEmpty()?journal.stationSky(game,t,lat,lon):journal.frame(run,observations.get(0),game.world());
+        var observations=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",String.class,run);
+        var observed=observations.isEmpty()?null:json.readValue(observations.getFirst(),RunJournal.Event.class);
+        // A purchase or remote dispatch can have a different site and time than the last captured sky.
+        double t=observed==null?0:observed.t(),lat=observed==null?game.rule().lat():observed.lat(),lon=observed==null?game.rule().lon():observed.lon();
+        var stars=observed==null?journal.stationSky(game,t,lat,lon):journal.frame(run,observed.step(),game.world());
         var result=snapshot(game,t,lat,lon,stars);
         result.put("gameRule",game.rule());
         result.put("step",event==null?null:feed.visible(event));
@@ -72,7 +74,7 @@ class SpectatorApi {
     WorldStore.Keys manageEarth(jakarta.servlet.http.HttpSession session){
         var keys=(WorldStore.Keys)session.getAttribute("earthManagement");
         if(keys==null){
-            keys=worlds.store.save(earth.world(),earth.rule());
+            keys=worlds.store.earthManagementTemplate(earth.world(),new WorldStore.Coordinates(HANGZHOU_LAT,HANGZHOU_LON));
             session.setAttribute("earthManagement",keys);
         }
         return keys;
@@ -102,8 +104,9 @@ class SpectatorApi {
     }
     private Preview preview(WorldStore.Game game,double time,Double lat,Double lon,CatalogDetector.Band band){
         var site=game.rule().resolve(lat,lon);
-        var detector=new CatalogDetector(game.rule());
-        double limit=CatalogDetector.limitingMagnitude(game.rule().fluxNoisePercent());
+        double width=Seeing.widthFactor(Seeing.at(game,site),1);
+        var detector=new CatalogDetector(game.rule().photometricNoise(),game.rule().fluxNoisePercent(),CatalogDetector.REFERENCE_SECONDS,width);
+        double limit=detector.limitingMagnitude();
         var sky=worlds.sky;
         var context=sky.context(game.world(),time,site.lat(),site.lon());
         var field=sky.catalogue(context,time,site.lat(),site.lon(),0,0,180,detector.candidateGLimit(band,limit),null);
@@ -114,7 +117,7 @@ class SpectatorApi {
         var stars=new ArrayList<RunJournal.Numbered>();
         for(var row:shuffled){
             Double magnitude=detector.measure(band.magnitude(row),limit,random);
-            if(magnitude!=null)stars.add(RunJournal.Numbered.measured(new CatalogNumber(1,stars.size()+1),row,band,magnitude));
+            if(magnitude!=null)stars.add(RunJournal.Numbered.measured(new CatalogNumber(1,stars.size()+1),row,band,magnitude,game.rule().astrometricNoise()?game.rule().astrometrySigmaArcsec()*width:0,false,random));
         }
         boolean hidden=!game.rule().revealStartCoordinates() && lat==null && lon==null;
         return new Preview(time,hidden?null:site.lat(),hidden?null:site.lon(),stars,band);
@@ -154,7 +157,7 @@ class SpectatorApi {
         var siteWorld=new World(world.salt(),world.hostKey(),world.title(),station,world.solar(),world.backgroundExclusions(),world.bodies());
         var rule=base.rule();
         var browseRule=new WorldStore.StationRule(WorldStore.Movement.coordinates,rule.lat(),rule.lon(),false,
-                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope());
+                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope(),rule.astrometricNoise(),rule.astrometrySigmaArcsec(),rule.management(),rule.seeing());
         return new WorldStore.Game(siteWorld,browseRule,base.gameVersion());
     }
     private Map<String,Object> snapshot(WorldStore.Game game,double t,double lat,double lon,RunJournal.Truth[] stars){

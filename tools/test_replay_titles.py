@@ -39,6 +39,13 @@ class ReplayTitleTest(unittest.TestCase):
         self.assertEqual(model_icon("glm","A").tobytes(),model_icon("zai","B").tobytes())
         self.assertNotEqual(model_icon("openai","some model").tobytes(),model_icon("unknown","some model").tobytes())
 
+    def test_management_narration_reads_unlimited_and_legacy_finite_rules(self):
+        unlimited = rule_narration({"management":{"fundingMode":"unlimited","buildCost":500}})
+        self.assertIn("无限经费", unlimited)
+        self.assertIn("累计支出", unlimited)
+        legacy = rule_narration({"management":{"budget":7500,"buildCost":500}})
+        self.assertIn("初始经费为7500", legacy)
+
     def test_saved_rules_are_spoken_in_order_using_narrator(self):
         rules = {"movementMode":"surface", "allowWebSearch":False,"timeForwardOnly":False,
                  "allowDaylightObservation":False, "revealLandingScope":False,"revealStartCoordinates":True,

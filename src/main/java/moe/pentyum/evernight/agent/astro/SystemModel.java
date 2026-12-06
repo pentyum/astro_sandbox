@@ -28,11 +28,13 @@ final class SystemModel {
             return new Body(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,
                     albedo,bond,greenhouse,colour,orbit,spin,v);
         }
+        double escapeKms(){return sqrt(2*GM_EARTH*massEarth/radiusKm);}
         boolean star(){return kind.equals("star");}
         boolean real(){return origin.equals("catalogue");}
     }
     record World(long salt,String hostKey,String title,String stationKey,boolean solar,List<String> backgroundExclusions,List<Body> bodies){
         Body body(String key){return bodies.stream().filter(b->b.key.equals(key)).findFirst().orElseThrow();}
+        boolean isEarth(String key){return solar && "earth".equals(key);}
         Body station(){return body(stationKey);}
     }
     record State(Vec p,Vec v){

@@ -15,9 +15,9 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 final class WorldFactory {
     record Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly,
                    WorldStore.Movement movementMode,Boolean revealStartCoordinates,Boolean allowDaylightObservation,
-                   Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing,Boolean allowWebSearch,Boolean revealLandingScope){
+                   Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing,Boolean allowWebSearch,Boolean revealLandingScope, String gameMode,Boolean astrometricNoise,Double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Boolean seeingEnabled,Double seeingCorrelationDeg,Double seeingMedianArcsec,Double seeingLogScatter,Double seeingEscapeKms){
         Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly){
-            this(area,target,realOnly,planets,moons,binary,host,allowStationMove,timeForwardOnly,null,null,null,null,null,null,null,null);
+            this(area,target,realOnly,planets,moons,binary,host,allowStationMove,timeForwardOnly,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
         }
     }
     private final Stars stars;

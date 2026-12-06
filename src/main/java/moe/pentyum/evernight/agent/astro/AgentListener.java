@@ -24,7 +24,7 @@ class AgentListener {
     private static final Set<String> PUBLIC_READ=Set.of("/login","/signup.js","/spectator/login","/observe","/replay","/replay-key","/api/account/session",
         "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js","/sky-canvas.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
-    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/galactic","/api/watch/galactic/target","/api/watch/preview","/api/watch/sky","/api/watch/target");
+    private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/management-defaults","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/galactic","/api/watch/galactic/target","/api/watch/preview","/api/watch/sky","/api/watch/target");
     private static void redirect(HttpServletResponse res,String to){
         res.setStatus(303);res.setHeader("Location",to);
     }
@@ -35,7 +35,7 @@ class AgentListener {
                 String path=req.getRequestURI(),method=req.getMethod();
                 boolean get="GET".equals(method),read=get||"HEAD".equals(method),post="POST".equals(method);
                 boolean agentRoute=(read&&Set.of("/api/agent/AGENT.md","/api/agent/astro.py","/api/agent/manifest").contains(path))
-                    ||(get&&Set.of("/api/agent/catalog","/api/agent/run","/api/agent/code-audit").contains(path))
+                    ||(get&&Set.of("/api/agent/catalog","/api/agent/run","/api/agent/rules","/api/agent/code-audit").contains(path))
                     ||("PUT".equals(method)&&path.equals("/api/agent/code-audit"))
                     ||(post&&Set.of("/api/agent/runs","/api/agent/steps").contains(path));
                 res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","same-origin");res.setHeader("X-Content-Type-Options","nosniff");

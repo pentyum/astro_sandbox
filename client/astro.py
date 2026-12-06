@@ -163,6 +163,18 @@ def action(args):
     if args.command in TEXT_STEPS:
         return {"type": args.command, "text": draft(args.file or args.command + ".txt", files)}, files
     body = {"type": "observation", "thought": draft(args.thought_file, files), "reason": draft(args.reason_file, files)}
+    if args.command in ("build-site", "equip"):
+        body["type"] = "build_site" if args.command == "build-site" else "equip"
+        body["telescope"] = args.telescope
+        if args.t is not None:
+            body["t"] = args.t
+        if args.command == "equip":
+            body["siteId"] = args.site
+        elif args.survey_step is not None:
+            body["surveyStep"] = args.survey_step
+        return body, files
+    if args.site is not None:
+        body["siteId"] = args.site
     for name in ("t", "lat", "lon", "az", "alt", "radius", "mag", "band"):
         value = getattr(args, name)
         if value is not None:
@@ -240,6 +252,9 @@ def run(args):
             raise ValueError("旧版运行凭据已停用。请在新目录中使用账号生成的平台 Key 和对局提示词。")
         if args.command in ("status", "catalog"):
             return call(state["api"], "run" if args.command == "status" else "catalog", state["apiKey"], run=state["runId"])
+        if args.command == "rules":
+            path = "rules?" + parse.urlencode({"topic": args.topic})
+            return call(state["api"], path, state["apiKey"], run=state["runId"])
         if args.command == "upload-audit":
             return upload_audit(state, args)
         return submit(state, args)
@@ -269,6 +284,17 @@ def arguments():
     observe.add_argument("--thought-file", default="thought.txt")
     observe.add_argument("--reason-file", default="reason.txt")
     observe.add_argument("--exposure-seconds", type=finite_number, help="单次曝光秒数，默认 60，支持 0.001 至 3600")
+    observe.add_argument("--site", type=int, help="经营模式中的远程台址编号；省略时便携勘测")
+    for name, label in (("build-site", "在已勘测位置设站并安装设备"), ("equip", "更换台址设备")):
+        op = commands.add_parser(name, help=label)
+        op.add_argument("--telescope", required=True, help="本局设备代号")
+        if name == "equip":
+            op.add_argument("--site", type=int, required=True)
+        else:
+            op.add_argument("--survey-step", type=int, help="本次运行的勘测步骤号，默认最近一次")
+        op.add_argument("--t", type=finite_number)
+        op.add_argument("--thought-file", default="thought.txt")
+        op.add_argument("--reason-file", default="reason.txt")
     observe.add_argument("--band", type=str.upper, choices=("G", "BP", "RP", "V"), help="本步观测波段，省略时为 G")
     observe.add_argument("--file", help="可选的观测备注文件")
     for field in ("t", "lat", "lon", "az", "alt", "radius", "mag", "bearing-deg", "distance-km"):
@@ -279,6 +305,8 @@ def arguments():
     audit.add_argument("paths", nargs="*", help="工作区内的分析文件或目录，可指定多项")
     audit.add_argument("--zip", help="上传已有 ZIP 文件")
     commands.add_parser("status", help="查看本次运行的状态和规则")
+    rules = commands.add_parser("rules", help="读取本局规则总览或指定主题")
+    rules.add_argument("topic", nargs="?", default="overview", help="省略以查看本局可查询的主题")
     commands.add_parser("catalog", help="重读最近一次星表")
     commands.add_parser("retry", help="用原请求和原幂等键重试待确认的提交")
     return parser.parse_args()
@@ -294,13 +322,18 @@ def main():
         return 1
     except (error.URLError, TimeoutError, ConnectionError, HTTPException) as exc:
         print(f"连接中断：{exc}", file=sys.stderr)
-        if args.command in (*TEXT_STEPS, "observe", "retry"):
+        if args.command in (*TEXT_STEPS, "observe", "build-site", "equip", "retry"):
             print("请在同一目录执行 python astro.py retry 确认本步。", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(json.dumps(result, ensure_ascii=False))
+    if args.command == "rules":
+        print(result["title"], *result["lines"], sep="\n\n")
+        for topic, title in result.get("topics", {}).items():
+            print(f"  rules {topic}  {title}")
+    else:
+        print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

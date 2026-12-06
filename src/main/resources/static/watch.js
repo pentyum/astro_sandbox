@@ -45,7 +45,7 @@ function spectatorSky(){
    this.cancelGalaxy();this.clearInvitation();active=false;listVersion++;rosterVersion++;ticket++;clearTimeout(poll);
    this.stopBrowsing();stream?.close();stream=null;this.dialog='';
   },
-  gameLabel(g){return g.systemName+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
+  gameLabel(g){return g.systemName+' · '+(g.gameMode==='management'?'天文台经营':'经典')+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
   async refreshList(preferred){
    clearTimeout(poll);const v=++listVersion;
    try{
@@ -302,6 +302,10 @@ function spectatorSky(){
   get gameRuleRows(){
    const r=this.gameRule;if(!r)return [];
    return [
+    ['模式',r.management?'天文台经营模式':'经典模式'],
+    ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['勘测上限',r.management.surveyMaxSeconds+' 秒']]:[]),
+    ['大气视宁度',r.seeing?'中位数 '+r.seeing.medianArcsec+'″ · 相关长度 '+r.seeing.correlationDeg+'° · 对数标准差 '+r.seeing.logScatter+' · 逃逸速度阈值 '+r.seeing.escapeThresholdKms+' km/s':'关闭'],
+    ['定位误差',r.astrometricNoise?r.astrometrySigmaArcsec+' 角秒（参考每轴）':'关闭'],
     ['开局限定范围',formatLandingScope(r.landingScope)||'未记录'],
     ['向 Agent 告知范围',r.revealLandingScope?'是':'否'],
     ['起始经纬度',r.revealStartCoordinates?'公开':'隐藏'],
@@ -313,13 +317,16 @@ function spectatorSky(){
     ['参考通量标准差',r.fluxNoisePercent+'%（2 等源，60 秒）']
    ];
   },
-  lines(){const e=this.event;return e?[['观测波段',e.band],['曝光时间',e.exposureSeconds!=null && e.exposureSeconds+' 秒'],['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
-  kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束'})[k]||k;},
+  lines(){const e=this.event;return e?[['经营记录',formatBusinessCharge(e.charge)],['台址视宁度',formatSeeing(e.seeingArcsec)],['观测波段',e.band],['曝光时间',e.exposureSeconds!=null && e.exposureSeconds+' 秒'],['地表移动',e.move&&('方位角 '+e.move.bearingDeg+'° · '+e.move.distanceKm+' km')],['观测目的',e.thought],['理由',e.reason],['记录',e.text]].filter(p=>p[1]):[];},
+  kind(k){return ({observation:'观测',note:'笔记',conclusion:'阶段结论',final:'最终结论',game_end:'对局结束',build_site:'设立台址',equip:'更换设备'})[k]||k;},
   async openGame(){
    if(!this.landingValid())return;
    this.busy=true;this.error='';
    try{
-    const game=await get('/api/watch/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(this.filters)});
+    const settings={...this.filters};
+    if(settings.gameMode!=='management')delete settings.management;
+    else if(settings.management.fundingMode==='unlimited')settings.management={...settings.management,budget:undefined};
+    const game=await get('/api/watch/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
     this.dialog='';await this.selectOpenedGame(game);
    }catch(e){if(e.message.includes('行星目录已更新'))this.landingRangeChanged();this.error=e.message;}finally{this.busy=false;}
   },

@@ -71,6 +71,14 @@ class ClientTest(unittest.TestCase):
 
             def do_GET(self):
                 test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
+                if self.path.startswith("/api/agent/rules?topic="):
+                    test.assertEqual("Bearer demo-key",self.headers.get("Authorization"))
+                    test.assertEqual("demo-run",self.headers.get("X-Astro-Run"))
+                    pages = {"overview": {"title": "本局规则", "lines": ["允许移动"], "topics": {"seeing": "台址条件"}},
+                             "seeing": {"title": "台址条件", "lines": ["15°"]}}
+                    page = pages.get(self.path.split("=", 1)[1])
+                    self.answer(200 if page else 404, page or {"error": "本局没有该主题"})
+                    return
                 if self.headers["Authorization"] == "Bearer demo-key" and self.path in ("/api/agent/run", "/api/agent/catalog"):
                     self.answer(200, {"runId": "demo-run", "steps": len(test.replies)})
                 else:
@@ -121,6 +129,28 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(body, (self.work / (name + ".sent.txt")).read_text(encoding="utf-8"))
         self.assertEqual(4, len(self.actions))
         self.assertEqual(4, self.invoke("catalog")["steps"])
+
+    def test_rules_read_only_the_requested_topic_using_the_run_credentials(self):
+        self.join()
+        for args, expected in (([], "rules seeing"), (["seeing"], "15°")):
+            result = subprocess.run([sys.executable, str(CLIENT), "rules", *args], cwd=self.work,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(expected, result.stdout)
+        self.assertIn("404",self.invoke("rules", "operations", ok=False))
+        self.assertEqual([],self.actions)
+
+    def test_site_operations_send_reasons_and_remote_site_identifiers(self):
+        self.join()
+        for cmd, fields in ((["build-site", "--telescope", "wide", "--survey-step", "3"], {"type": "build_site", "telescope": "wide", "surveyStep": 3}),
+                            (["equip", "--site", "2", "--telescope", "deep", "--t", "10"],
+                             {"type": "equip", "siteId": 2, "telescope": "deep", "t": 10}),
+                            (["observe", "--site", "2", "--band", "BP"],
+                             {"type": "observation", "siteId": 2, "band": "BP"})):
+            for name in ("thought", "reason"):
+                (self.work/(name+".txt")).write_text(name)
+            self.invoke(*cmd)
+            self.assertEqual(self.actions[-1][1], dict(fields, thought="thought", reason="reason"))
 
     def test_analysis_upload_keeps_relative_names_and_excludes_local_state(self):
         self.join()

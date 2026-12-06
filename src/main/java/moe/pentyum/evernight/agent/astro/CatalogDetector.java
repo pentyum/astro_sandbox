@@ -27,27 +27,36 @@ final class CatalogDetector {
     private final double relativeExposure;
     private final double fraction;
     private final boolean scatter;
+    private final double readVariance;
 
     CatalogDetector(WorldStore.StationRule rule){
         this(rule,REFERENCE_SECONDS);
     }
     CatalogDetector(WorldStore.StationRule rule,double seconds){
-        relativeExposure=seconds/REFERENCE_SECONDS;
-        fraction=rule.fluxNoisePercent()/100;
-        scatter=rule.photometricNoise() && fraction>0;
+        this(rule.photometricNoise(),rule.fluxNoisePercent(),seconds,1);
     }
-    double sigma(double flux){return fraction*sqrt(SHOT*flux*relativeExposure+(1-SHOT))/relativeExposure;}
+    CatalogDetector(boolean enabled,double percent,double effectiveSeconds,double widthFactor){
+        relativeExposure=effectiveSeconds/REFERENCE_SECONDS;
+        fraction=percent/100;
+        scatter=enabled && fraction>0;
+        readVariance=(1-SHOT)*widthFactor*widthFactor;
+    }
+    double sigma(double flux){return fraction*sqrt(SHOT*flux*relativeExposure+readVariance)/relativeExposure;}
+    double limitingMagnitude(){return limitingMagnitude(fraction,relativeExposure,readVariance);}
 
     static double limitingMagnitude(double percent){
         return limitingMagnitude(percent,REFERENCE_SECONDS);
     }
     static double limitingMagnitude(double percent,double seconds){
-        // Solve F^2 = (5p)^2 * (SHOT*F + 1-SHOT) and respect the working catalogue depth.
-        double k=DETECTION_SNR*(percent/100);
+        return limitingMagnitude(percent/100,seconds/REFERENCE_SECONDS,1-SHOT);
+    }
+    private static double limitingMagnitude(double fraction,double relativeExposure,double readVariance){
+        // Solve the same S/N equation used by sigma(), including the PSF-dependent read noise.
+        double k=DETECTION_SNR*fraction;
         if(k==0)return QUERY_LIMIT;
         double half=k*SHOT/2;
-        double threshold=k*(half+hypot(half,sqrt(1-SHOT)));
-        return min(QUERY_LIMIT,REFERENCE_MAG+Bands.mag(threshold*REFERENCE_SECONDS/seconds));
+        double threshold=k*(half+hypot(half,sqrt(readVariance)));
+        return min(QUERY_LIMIT,REFERENCE_MAG+Bands.mag(threshold/relativeExposure));
     }
     double candidateGLimit(Band band,double limit){
         // A red/blue brightening or an upward noise fluctuation can admit a source faint in true G.

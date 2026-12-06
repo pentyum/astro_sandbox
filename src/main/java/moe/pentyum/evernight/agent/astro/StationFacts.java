@@ -32,7 +32,7 @@ record StationFacts(String orbitCentre,String yearCarrier,String yearCentre,bool
         double radius=body.radiusKm(),gm=GM_EARTH*body.massEarth();
         return new StationFacts(centre(world,body.parent()),carrier.name(),centre(world,carrier.parent()),
                 world.bodies().stream().filter(Body::star).count()>1,
-                gm/(radius*radius)*1000,sqrt(2*gm/radius),body.massEarth()*5.9722e24/(4*PI/3*pow(radius,3)*1e12),
+                gm/(radius*radius)*1000,body.escapeKms(),body.massEarth()*5.9722e24/(4*PI/3*pow(radius,3)*1e12),
                 toDegrees(atan2(node.len(),cosTilt)),polar?"极轴横置":cosTilt>0?"顺行":"逆行",
                 year.periodDays(),tropical,!hasEquinox?"无唯一春分点":tropical==null?"无有限回归周期":"",
                 solar,polar?"极轴横置，无唯一平均值":solar==null?"同步，无有限平太阳日":"");

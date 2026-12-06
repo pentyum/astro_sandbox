@@ -35,7 +35,8 @@
 <small>Harness</small><span x-text="r.harness||'未记录'"></span>
 <small title="最近一次提交的来源 IP，首次提交前显示登记 IP">来源 IP</small><span class="roster-address" x-text="r.sourceIp||'未记录'"></span></span>
 <span class="roster-metrics"><span><small>累计曝光</small><b x-text="formatDuration(r.totalExposureSeconds)" :title="r.totalExposureSeconds+' 秒'"></b><small x-show="r.unmeteredObservations" x-text="r.unmeteredObservations+' 次未计时'"></small></span>
-<span x-show="r.elapsedObservationSeconds!=null"><small>观测跨度</small><b x-text="formatDuration(r.elapsedObservationSeconds)" :title="r.elapsedObservationSeconds+' 秒'"></b></span></span>
+<span x-show="r.elapsedObservationSeconds!=null"><small>观测跨度</small><b x-text="formatDuration(r.elapsedObservationSeconds)" :title="r.elapsedObservationSeconds+' 秒'"></b></span>
+<span x-show="r.totalSpent!=null"><small>累计支出</small><b x-text="r.totalSpent"></b></span></span>
 <span class="roster-location" x-text="[r.systemName,r.parentName,r.stationName].filter(Boolean).join(' › ')||'未知落点'"></span>
 <span class="roster-site" x-text="siteText(r.lat,r.lon)"></span>
 <span class="roster-id"><span x-text="'运行 '+r.id.slice(0,8)"></span><span x-show="r.elapsedObservationSeconds==null" x-text="'观测时刻 '+formatObservationTime(r.t)"></span></span>
@@ -58,21 +59,32 @@
  <h3 x-text="sky.mode==='galaxy'?'观测时间':sky.clockMode==='browse'?sky.stationLabel+'自由浏览':'观测时间和位置'"></h3>
  <form id="sky-site-form" @submit.prevent="sky.applyTime()">
  <div class="twocol" x-show="sky.showSiteFields"><label>纬度 / °<input type="number" min="-90" max="90" step="any" :required="sky.requireSiteFields" x-model.number="sky.lat" :disabled="sky.siteLocked"></label><label>东经 / °<input type="number" step="any" :required="sky.requireSiteFields" x-model.number="sky.lon" :disabled="sky.siteLocked"></label></div>
- <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><label>观测波段<select x-model="band" :disabled="clockMode==='live' || busy" @change="if(clockMode==='browse')refreshSkyTime(t,false)"><option>G</option><option>BP</option><option>RP</option><option value="V">Johnson V</option></select></label><p class="note" x-show="runId && limitingMag!=null" x-text="'上次曝光可报告至 '+Number(limitingMag).toFixed(2)+' 等'"></p><div x-show="runId || following" x-cloak>
+ <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><label>观测波段<select x-model="band" :disabled="clockMode==='live' || busy" @change="if(clockMode==='browse')refreshSkyTime(t,false)"><option>G</option><option :disabled="runId && management && !operatingSite">BP</option><option :disabled="runId && management && !operatingSite">RP</option><option value="V" :disabled="runId && management && !operatingSite">Johnson V</option></select></label><p class="note" x-show="runId && limitingMag!=null" x-text="'上次曝光可报告至 '+Number(limitingMag).toFixed(2)+' 等'"></p><div x-show="runId || following" x-cloak>
+<p class="note" x-show="seeingArcsec!=null" x-text="'上次曝光的台址视宁度 · '+formatSeeing(seeingArcsec)"></p>
 <p class="note" x-show="lat==null && lon==null" x-text="runId && movementMode==='coordinates'?'起始经纬度未公开。留空即可在原地观测。':'站点经纬度未公开。'"></p>
 <p class="note" x-show="runId && movementMode==='fixed'">本局禁止移动。</p>
-<div x-show="runId && movementMode==='surface' && !finished"><div class="twocol">
-<label>移动方位角 / °<input type="number" step="any" placeholder="0° 北，90° 东" x-model.number="bearing" :required="distance!=null && distance!==''" :disabled="movementMode!=='surface'||finished"></label>
-<label>地表距离 / km<input type="number" min="0" step="any" x-model.number="distance" :required="bearing!=null && bearing!==''" :disabled="movementMode!=='surface'||finished"></label></div>
+<div x-show="runId && movementMode==='surface' && !operatingSite && !finished"><div class="twocol">
+<label>移动方位角 / °<input type="number" step="any" placeholder="0° 北，90° 东" x-model.number="bearing" :required="distance!=null && distance!==''" :disabled="movementMode!=='surface'||!!operatingSite||finished"></label>
+<label>地表距离 / km<input type="number" min="0" step="any" x-model.number="distance" :required="bearing!=null && bearing!==''" :disabled="movementMode!=='surface'||!!operatingSite||finished"></label></div>
 <p class="note">从上一站沿大圆移动，两项留空即原地观测。</p></div></div></div></template>
  <label class="toggle" x-show="sky.clockMode==='browse'">同步系统时间<input type="checkbox" :checked="sky.syncTime" :disabled="!sky.clockReady" @change="sky.setClockSync($event.target.checked)"></label>
  <label>观测日期和时间（北京时间 UTC+8）<input type="datetime-local" step="1" required x-model="sky.date" :disabled="sky.syncTime || sky.clockMode==='live'" @change="if(sky.clockMode==='agent') sky.applyTime()"></label>
  <div class="browse-steps" x-show="sky.clockMode!=='live'"><button type="button" aria-label="回退一个步长" :disabled="sky.syncTime" @click="sky.applyTime(-sky.stepSeconds)">回退</button><select aria-label="时间步长" :disabled="sky.syncTime" x-model.number="sky.stepSeconds"><option value="60">1 分钟</option><option value="3600">1 小时</option><option value="86400">1 天</option><option value="604800">1 周</option></select><button type="button" aria-label="前进一个步长" :disabled="sky.syncTime" @click="sky.applyTime(sky.stepSeconds)">前进</button></div>
  <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><p class="note" x-show="runId && landingScope" x-text="'开局范围 · '+landingScopeLabel"></p><p class="note" x-show="runId" x-text="allowWebSearch?'本局允许联网搜索。':'本局禁止联网搜索。'"></p><p class="note" x-show="runId && !allowDaylightObservation">本局只允许在所有母恒星的亮面均不可见时观测。</p><p class="note" x-show="runId && timeForwardOnly">本局观测时间只可保持或前进。</p></div></template>
  <div class="watch-actions" x-show="sky.clockMode==='browse'"><button class="primary" :disabled="!sky.clockReady" x-text="sky.mode==='galaxy'?'应用时间':'应用时间和地点'"></button><button type="button" x-show="sky.mode!=='galaxy'" @click="sky.hangzhou()">杭州此刻</button></div></form></section>
- <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><section class="sidecard" x-show="runId" x-cloak><h3>观测参数</h3><form @submit.prevent="observe($el)"><div class="twocol"><label>方位角 / °<input type="number" step="any" x-model.number="az"></label><label>高度角 / °<input type="number" min="-90" max="90" step="any" x-model.number="alt"></label></div>
-<label>天区半径 / °<input type="number" min="0.001" max="180" step="any" x-model.number="radius"></label>
-<label>曝光时间 / 秒<input type="number" min="0.001" max="3600" step="0.001" required x-model.number="exposureSeconds"></label>
+ <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><section class="sidecard" x-show="runId" x-cloak><h3>观测参数</h3>
+<template x-if="management && operations"><section class="business-console"><h4>台址调度</h4>
+<p x-text="formatBusinessFunds(operations)"></p>
+<label>观测设备<select x-model="operatingSite" @change="chooseInstrument()"><option value="">便携勘测</option><template x-for="s in operations.sites" :key="s.siteId"><option :value="String(s.siteId)" x-text="'台址 '+s.siteId+' / '+s.telescope"></option></template></select></label>
+<p class="note" x-text="(activeScope?activeScope.apertureMm+' mm / 视场半径 '+activeScope.fieldRadiusDeg+'° / 每秒 '+activeScope.perSecond:'G 波段 / 最长 '+management.surveyMaxSeconds+' 秒 / 每秒 '+management.surveyPerSecond)+' 经费'"></p>
+<p class="note" x-text="'最早可用时刻 t = '+nextAvailable+' 秒'"></p>
+<label x-show="!operatingSite">建站依据（勘测步骤号）<input type="number" min="1" step="1" placeholder="最近一次勘测" x-model.number="buildSurveyStep"></label>
+<label>购置设备<select x-model="telescopeChoice"><template x-for="scope in management.telescopes" :key="scope.id"><option :value="scope.id" x-text="scope.name+' / '+scope.apertureMm+' mm / '+scope.price+' 经费'"></option></template></select></label>
+<button type="button" :disabled="busy||finished||!thought.trim()||!reason.trim()" @click="facilityAction()" x-text="operatingSite?'为所选台址换机':'在勘测点建站'"></button>
+<p class="note">建站与换机使用下方的观测目的和理由，默认在最早可用时刻执行。</p></section></template>
+<form @submit.prevent="observe($el)"><div class="twocol"><label>方位角 / °<input type="number" step="any" x-model.number="az"></label><label>高度角 / °<input type="number" min="-90" max="90" step="any" x-model.number="alt"></label></div>
+<label>天区半径 / °<input type="number" min="0.001" :max="activeScope?.fieldRadiusDeg??180" step="any" x-model.number="radius"></label>
+<label>曝光时间 / 秒<input type="number" min="0.001" :max="management && !operatingSite ? management.surveyMaxSeconds : 3600" step="0.001" required x-model.number="exposureSeconds"></label>
 <label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label><label>选择理由<textarea rows="2" required maxlength="5000" x-model="reason" placeholder="例如 #2.10 代表第 2 轮观测的第 10 个目标"></textarea></label>
 <button class="wide" :disabled="!runId || busy || finished">提交这步观测</button></form></section></div></template></div></div>
 <template x-if="god && watch.mode==='galaxy'"><section class="sidecard watch-dossier" x-sky-controls="watch">
@@ -93,10 +105,31 @@
 </section></div>
 <p class="dialog-error" role="alert" x-text="error || sky.error || (!god && observer.previewError) || ''"></p></main>
 <template x-if="god"><div class="role-controls" x-sky-controls="watch"><div class="backdrop" x-cloak x-show="dialog" @click.self="!busy && (dialog='')" @keydown.escape.window="!busy && (dialog='')">
-<section class="dialog" role="dialog" aria-modal="true" aria-labelledby="lobby-dialog-title"><div class="dialog-head"><h2 id="lobby-dialog-title" x-text="dialog==='new'?'新开一局':'结束本局'"></h2><button aria-label="关闭" @click="dialog=''" :disabled="busy">×</button></div>
-<form x-show="dialog==='new'" @submit.prevent="openGame()">
-<div x-html="gameSetupInputs"></div>
-<button class="primary wide" :disabled="busy || !matchRules.length || !landingValid()">开始对局</button></form>
+<section class="dialog" :class="{'business-dialog': dialog==='new' && configuringOperations}" role="dialog" aria-modal="true" aria-labelledby="lobby-dialog-title"><div class="dialog-head"><h2 id="lobby-dialog-title" x-text="dialog==='new'?(configuringOperations?'配置经费与望远镜':'新开一局'):'结束本局'"></h2><button aria-label="关闭" @click="dialog=''" :disabled="busy">×</button></div>
+<form x-show="dialog==='new'" @submit.prevent="configuringOperations ? configuringOperations=false : openGame()">
+<div x-show="!configuringOperations"><div x-html="gameSetupInputs"></div>
+<template x-if="filters.gameMode==='management' && filters.management"><section><p class="note">每个 Agent 独立经费。各台址只在当地夜间观测，不同台址可同时曝光。</p>
+<button type="button" @click="configuringOperations=true">配置经费与望远镜</button></section></template></div>
+<template x-if="configuringOperations && filters.management"><section class="business-settings" aria-label="天文台经营参数">
+<h3>经费与便携勘测</h3><div class="business-costs">
+<label>经费规则<select x-model="filters.management.fundingMode"><option value="finite">有限初始经费</option><option value="unlimited">无限经费</option></select></label>
+<template x-if="filters.management.fundingMode==='finite'"><label>初始经费<input type="number" required min="0" max="1000000000" step=".01" x-model.number="filters.management.budget"></label></template>
+<label>每个台址建站费<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="filters.management.buildCost"></label>
+<label>勘测每秒费用<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="filters.management.surveyPerSecond"></label>
+<label>勘测最长曝光 / 秒<input type="number" required min=".001" max="60" step=".001" x-model.number="filters.management.surveyMaxSeconds"></label>
+<label>勘测误差倍率<input type="number" required min="1" max="100" step="any" x-model.number="filters.management.surveyNoiseFactor"></label></div>
+<p class="note" x-show="filters.management.fundingMode==='unlimited'">按实际价格累计每位 Agent 的总支出，作为 benchmark 指标。</p>
+<h3>望远镜目录</h3><p class="note">口径决定集光面积，视场半径限制单次覆盖范围。建站和换机均按设备全价计费。</p>
+<div class="business-instruments"><template x-for="(scope,i) in filters.management.telescopes" :key="i"><fieldset><legend x-text="scope.name || '望远镜'"></legend><div class="twocol">
+<label>设备代号<input required maxlength="32" pattern="[a-z][a-z0-9_\-]*" x-model="scope.id"></label><label>名称<input required maxlength="40" x-model="scope.name"></label>
+<label>口径 / mm<input type="number" required min="20" max="2000" step="any" x-model.number="scope.apertureMm"></label>
+<label>视场半径 / °<input type="number" required min=".01" max="180" step="any" x-model.number="scope.fieldRadiusDeg"></label>
+<label>设备价格<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="scope.price"></label>
+<label>曝光每秒费用<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="scope.perSecond"></label></div>
+<button type="button" :disabled="filters.management.telescopes.length===1" @click="filters.management.telescopes.splice(i,1)">移除此设备</button></fieldset></template></div>
+<div class="archive-buttons"><button type="button" :disabled="filters.management.telescopes.length>=16" @click="filters.management.telescopes.push({...businessDefaults.telescopes[0],id:'',name:''})">添加设备</button>
+<button type="button" @click="if($el.form.reportValidity())configuringOperations=false">返回开局设置</button></div></section></template>
+<button x-show="!configuringOperations" class="primary wide" :disabled="busy || !matchRules.length || !landingValid()">开始对局</button></form>
 <form x-show="dialog==='end'" @submit.prevent="endGame()">
 <p x-text="'结束对局 '+gameId.slice(0,8)+' 后，将停止本局所有正在进行的 Agent，并关闭邀请。已有记录可继续复盘。'"></p>
 <p class="note" x-show="remembered">将使用此浏览器保存的本局结束密码。</p>
@@ -120,10 +153,10 @@
 <button type="button" :disabled="submitting" :aria-pressed="panel==='population'" :class="{active:panel==='population'}" @click="selectPanel('population')">行星生成设置</button></div>
 <p x-show="panel==='population' && loadingRules" role="status">正在读取行星目录…</p>
 <template x-if="panel==='edit'"><form @submit.prevent="saveEdit()">
-<label>观测站所在天体<select x-model="stationChoice" :disabled="world.stationRule.movementMode==='fixed'"><template x-for="b in solids()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
+<label>观测站所在天体<select required x-model="stationChoice" :disabled="world.stationRule.movementMode==='fixed'"><option disabled value="">请选择地球以外的落点</option><template x-for="b in landableBodies()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
 <p class="note" x-text="world?.bodies.find(b=>b.key===stationChoice)?.note"></p><details><summary>调整天体参数</summary><label>编辑天体<select x-model="editKey" @change="loadEdit()"><template x-for="b in solids()" :key="b.key"><option :value="b.key" x-text="b.name"></option></template></select></label>
 <div class="twocol"><template x-for="item in editFields" :key="item[0]"><label><span x-text="item[1]"></span><input type="number" step="any" x-model.number="edit[item[0]]"></label></template></div></details>
-<p class="note">保存为独立对局。修改过物理参数的天体会标为自定义。</p><button class="primary wide" :disabled="submitting">保存为新局</button></form></template>
+<p class="note">保存为独立对局。修改过物理参数的天体会标为自定义。</p><button class="primary wide" :disabled="submitting || !stationChoice">保存为新局</button></form></template>
 <template x-if="panel==='population' && rules"><form @submit.prevent="regenConfirm=true">
 <p class="note" x-text="'当前目录版本 '+popVersion+' · '+systems+' 个恒星系'"></p><label>生成种子<input x-model="rules.seed" required maxlength="120"></label>
 <div class="twocol"><template x-for="item in ruleFields" :key="item[0]"><label><span x-text="item[1]"></span><input type="number" :step="item[2]" x-model.number="rules[item[0]]" required></label></template></div>

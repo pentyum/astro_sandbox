@@ -42,6 +42,8 @@ TYPES = {
     "conclusion": "结论",
     "final": "最终结论",
     "game_end": "对局结束",
+    "build_site": "设立台址",
+    "equip": "更换设备",
 }
 
 
@@ -182,6 +184,14 @@ def rule_narration(rule):
     if not rule:
         return "本局规则未记录。"
     sentences = []
+    if business := rule.get("management"):
+        funding = ("本局使用无限经费，按每位观测者的累计支出计分" if business.get("fundingMode") == "unlimited"
+                   else f"每位观测者的初始经费为{business['budget']}")
+        sentences.append(f"天文台经营模式。{funding}，每个台址建站费为{business['buildCost']}。")
+    if seeing := rule.get("seeing"):
+        sentences.append(f"模拟大气视宁度，地表相关长度为{seeing['correlationDeg']}度，视宁度分布中位数为{seeing['medianArcsec']}角秒。")
+    if rule.get("astrometricNoise"):
+        sentences.append(f"启用定位误差，每轴参考标准差为{rule['astrometrySigmaArcsec']}角秒。")
     scope = rule.get("landingScope")
     if scope:
         area = {"solar": "太阳系内", "extra": "太阳系外", "any": "所有恒星系"}[scope["area"]]
@@ -261,10 +271,11 @@ def storyboard(job):
             else:
                 # Accepted exposures are stored in seconds to millisecond precision.
                 exposure_ms += int(Decimal(str(row["exposureSeconds"])) * 1000)
-            movement = movement_narration(previous_site, row)
-            if movement and row.get("journey"):
-                journey = StationJourney(row.pop("journey"), keys)
-            previous_site = station_site(row)
+            if (row.get("charge") or {}).get("activity") != "exposure":
+                movement = movement_narration(previous_site, row)
+                if movement and row.get("journey"):
+                    journey = StationJourney(row.pop("journey"), keys)
+                previous_site = station_site(row)
             last_sky = read_sky(row, step)
             skies[step] = last_sky
         pages = step_pages(row, step, index, kind, last_sky, skies, previous_step, movement)

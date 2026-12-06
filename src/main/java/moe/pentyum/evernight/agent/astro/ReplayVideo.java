@@ -298,7 +298,7 @@ final class ReplayVideo {
     void writeManifest(String id,Path file)throws IOException{writeManifest(id,file,speech,null);}
     private void writeManifest(String id,Path file,ReplaySpeech profile,Task task)throws IOException{
         var archive=journal.godView(id);
-        var game=journal.replayGame(id);
+        var game=journal.gameForRun(id);
         var site=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
         try(var out=json.createGenerator(file,tools.jackson.core.JsonEncoding.UTF8)){
             out.writeStartObject();
@@ -334,10 +334,12 @@ final class ReplayVideo {
                 node.remove("sourceIp");
                 for(var property:node.properties())out.writePOJOProperty(property.getKey(),property.getValue());
                 if(step.type().equals("observation")){
-                    var end=new WorldStore.Coordinates(step.lat(),step.lon());
-                    var journey=ReplayJourney.between(site,end,step.move(),game.world().station().radiusKm());
-                    site=end;
-                    if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
+                    if(step.charge()==null||step.charge().activity().equals("survey")){
+                        var end=new WorldStore.Coordinates(step.lat(),step.lon());
+                        var journey=ReplayJourney.between(site,end,step.move(),game.world().station().radiusKm());
+                        site=end;
+                        if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
+                    }
                     out.writePOJOProperty("stars",journal.frame(id,step.step(),game.world()));
                 }
                 out.writeEndObject();

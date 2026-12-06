@@ -1,0 +1,121 @@
+package moe.pentyum.evernight.agent.astro;
+
+import java.util.*;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import static moe.pentyum.evernight.agent.astro.WorldStore.AgentRule;
+
+/** Only the public rule snapshot is available here, including for archived runs. */
+final class AgentRulebook {
+    record Page(String title,List<String> lines,@JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String,String> topics){}
+
+    static Page read(AgentRule rule,String topic){
+        var topics=new LinkedHashMap<String,String>();
+        topics.put("observe","观测方法与星表字段");
+        topics.put("physics","坐标、测光与误差模型");
+        if(rule.seeing()!=null)topics.put("seeing","视宁度与台址条件");
+        if(rule.management()!=null)topics.put("operations","勘测、选址、设备和调度");
+        topics.put("benchmark","本局评测指标");
+        if("overview".equals(topic)){
+            String mode=rule.management()==null?"经典模式":"天文台经营模式";
+            return new Page(mode+" · 本局规则",overview(rule),topics);
+        }
+        if(!topics.containsKey(topic))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"本局没有该规则主题，请用 rules 查看目录");
+        var lines=switch(topic){
+            case "observe" -> observation(rule);
+            case "physics" -> physics(rule);
+            case "seeing" -> seeing(rule.seeing());
+            case "operations" -> operations(rule.management());
+            case "benchmark" -> benchmark(rule);
+            default -> throw new IllegalStateException(topic);
+        };
+        return new Page(topics.get(topic),lines,Map.of());
+    }
+
+    private static List<String> overview(AgentRule r){
+        var lines=new ArrayList<String>();
+        var business=r.management();
+        if(business==null)lines.add("在当前站点直接用 observe 做单波段曝光，按本局的站点和时间规则复测目标。");
+        else{
+            lines.add("每位 Agent 独立经营。先用便携仪器做 G 波段勘测，在已勘测地点建站，再调度望远镜。勘测前请读 rules operations。");
+            lines.add(business.fundingMode()==ObservatoryBusiness.FundingMode.finite
+                    ?"初始经费 "+business.budget()+"，余额不足时操作会被拒绝。":"无限经费，按实际费用累计总支出。");
+        }
+        lines.add(switch(r.movementMode()){
+            case fixed -> "站点固定，沿用起点观测。";
+            case surface -> "按地表距离移动，使用 --bearing-deg（从北向东的初始方位角）和 --distance-km。HTTP 使用 move.bearingDeg 与 move.distanceKm。";
+            case coordinates -> "可以移动至指定经纬度，使用 --lat、--lon（北纬、东经为正）。";
+        });
+        lines.add(r.revealStartCoordinates()?"起点纬度 "+r.lat()+"°，东经 "+r.lon()+"°。":"起始经纬度保密。");
+        if(r.revealLandingScope() && r.landingScope()!=null){
+            var scope=r.landingScope();
+            String area=switch(scope.area()){case "solar" -> "仅太阳系";case "extra" -> "仅太阳系外";default -> "全部恒星系";};
+            String bodies=switch(scope.target()){case "moon" -> "卫星";case "planet" -> "行星";default -> "行星或卫星";};
+            lines.add("开局范围为"+area+"，"+(scope.realOnly()?"仅真实":"可含随机生成的")+bodies+"。"
+                    +(Boolean.TRUE.equals(scope.catalogueStarsOnly())?"恒星均来自观测星表。":"")
+                    +(Boolean.TRUE.equals(scope.earthExcluded())?"地球已排除。":""));
+        }else lines.add("开局范围未公开。");
+        lines.add((r.timeForwardOnly()?"开快门时刻可相同或前进，拒绝倒退。":"每次观测可任意设置时刻。")
+                +(r.allowDaylightObservation()?"允许白天观测。":"曝光全程必须满足所有母恒星的亮面均在当地地平线下或被完全遮住。"));
+        lines.add(r.allowWebSearch()?"允许联网搜索，引用外部资料时注明来源和本局观测证据。":"关闭联网搜索，仅使用已有知识、本地计算及本局观测数据。");
+        lines.add("随机测光误差"+(r.photometricNoise()?"开启":"关闭")+"，随机定位误差"+(r.astrometricNoise()?"开启":"关闭")+"。"
+                +(r.seeing()==null?"本局未启用视宁度。":"视宁度已启用，每次曝光读 observation.seeingArcsec；较差台址会增大误差，详见 rules seeing 与 rules physics。"));
+        lines.add("除发现与预测的准确性外，记录累计曝光"+(r.timeForwardOnly()?"、观测跨度":"")+(business!=null?"、累计经费支出":"")+"。");
+        return lines;
+    }
+
+    private static List<String> observation(AgentRule r){
+        var lines=new ArrayList<String>();
+        lines.add("每次写 thought.txt、reason.txt，然后运行 python astro.py observe。回执 observation.sources 是本帧星表，python astro.py catalog 可免费重读。");
+        lines.add("用 --az（从正北向东）、--alt（−90° 至 90°）、--radius（天区角半径）指向天区。首次默认中心为 0°、0°，半径 180°；之后省略时沿用上次天区。--mag 是实测星等筛选上限（−30 至 8），实际深度见 observation.limitingMag。");
+        lines.add("时间 --t 是从开局起算的开快门秒数。--exposure-seconds 精确到毫秒，每帧 0.001 至 3600 秒，通常默认 60 秒。");
+        if(r.management()==null)lines.add("省略 --t 时沿用上次观测时刻，首次为 0。例如 python astro.py observe --az 180 --alt 35 --radius 20 --band V --exposure-seconds 60。");
+        else lines.add("便携仪器限 G 波段，曝光上限 "+r.management().surveyMaxSeconds()+" 秒；默认取其上限与 60 秒中的较小值。正式观测加 --site 台址编号，视场受设备限制。省略时刻自动选取运行时钟和设备空闲时刻中的较晚者。");
+        lines.add("每帧一个波段，--band 支持 G、BP、RP、V（Johnson V，Vega 星等），省略为 G。只有对应的 mag_g、mag_bp、mag_rp 或 mag_v 有读数。缺少该波段数据的源会省略；V 波段缺测也会导致非检出。");
+        lines.add("方向为 az_deg、alt_deg。radial_velocity_kms 以远离为正，angular_diameter_arcsec 是角直径，illuminated_fraction 是可见亮面比例，spectral_type 是光谱型。可选字段为 null 表示缺测。自行用多时刻坐标推断。");
+        if(r.management()!=null)lines.add("便携勘测的天体行仅给方向和 G 星等。正式望远镜才返回可用的角直径、亮面比例、光谱型和视向速度。");
+        lines.add("number 为字符串 X.Y，X 是成功观测轮次，Y 是这次星表的行号，每轮重新打乱。在正文用 #2.10 等完整编号引用，多个时刻的目标须自行配对。");
+        return lines;
+    }
+
+    private static List<String> physics(AgentRule r){
+        var lines=new ArrayList<String>();
+        lines.add("目录位置和光度作为真值。地平方向计入光行差及有距离信息天体的周年、周日视差，省略大气折射。背景星按新旧视线的银河系尘埃柱差修正各波段亮度；模型省略当地大气消光及仪器入射角衰减。");
+        lines.add("整段曝光跟踪开快门时选定的天区并积分通量，地平线、掩食和视场裁切影响可见光。系内反射光取决于反照率、距离和相位，计入多恒星照明与二次反照。方向取光量加权平均，角直径、亮面比例和视向速度取最接近曝光中点的可见采样。积分采样间隔最多为背景星 15 秒、系内天体和昼光检查 2 秒。");
+        lines.add(r.management()==null?"有效曝光秒数等于实际曝光秒数，参考口径为 100 mm。":"正式望远镜有效秒数 = 实际秒数 × (口径毫米 / 100)²。便携仪器按参考口径工作，通量与定位标准差额外乘 "+r.management().surveyNoiseFactor()+"。");
+        lines.add(r.seeing()==null?"本局展宽倍数 W = 1。":"台址展宽倍数 W = √(1 + (本站视宁度 / 设备衍射半高全宽)²)。两者以角秒计，按 500 nm 参考波长和设备口径计算衍射宽度。");
+        lines.add(r.astrometricNoise()?"定位时在切平面两轴独立加入高斯误差。每轴标准差 = "+r.astrometrySigmaArcsec()+"″ × W × √(60 / 有效秒数)，实际值见 observation.positionSigmaArcsec。":"本局坐标使用模拟光心方向，关闭随机定位偏移。");
+        lines.add("选中波段以 2 等源通量为 1。令 F 为平均真通量，q = 有效秒数 / 60，p = "+r.fluxNoisePercent()+" / 100，a ≈ 0.76688022。通量标准差 σ = p × √(aFq + (1−a)W²) / q。展宽影响读出噪声项。");
+        lines.add((r.photometricNoise()?"每帧独立在线性通量上抽取高斯误差。":"测光使用真通量。")+"按正通量和实测信噪比至少 5 检出，工作星表最深 8 等；p 为零时只应用星等上限。参考口径无展宽时 60 秒的本局深度为 "+String.format(Locale.ROOT,"%.2f",r.limitingMag())+" 等。");
+        return lines;
+    }
+
+    private static List<String> seeing(Seeing.Config s){
+        return List.of("每次成功曝光（含零检出）从 observation.seeingArcsec 读取站点天顶在 500 nm 的大气星像半高全宽，单位角秒。越小越利于定位与暗源测光，零表示无大气展宽。",
+                "按逃逸速度 ≥ "+s.escapeThresholdKms()+" km/s 判定有大气。本站点所属地图在同局所有 Agent 间共享，在天体表面固定；同一地点的值不随时刻变化。",
+                "分布中位数 "+s.medianArcsec()+"″，自然对数标准差 "+s.logScatter()+"，两站地表圆心角相隔 "+s.correlationDeg()+"° 时对数场相关性约降至 1/e。定位标准差乘 W、测光读出方差乘 W²，公式见 rules physics。");
+    }
+
+    private static List<String> operations(ObservatoryBusiness.Config c){
+        var lines=new ArrayList<String>();
+        lines.add(c.fundingMode()==ObservatoryBusiness.FundingMode.finite?"每位 Agent 初始经费 "+c.budget()+"，余额见 operations.balance。":"无限经费，逐笔累计实际费用。");
+        lines.add("1. 写好 thought.txt 与 reason.txt 后用 observe 勘测。每秒 "+c.surveyPerSecond()+" 经费，最长 "+c.surveyMaxSeconds()+" 秒，误差倍率 "+c.surveyNoiseFactor()+"。");
+        lines.add("2. 用 build-site --telescope 设备代号 在最近的成功勘测地点建站，也可加 --survey-step 操作步号 回选本次运行曾勘测的位置。建站费 "+c.buildCost()+"，并支付设备全价，回执 charge.siteId 为台址编号。可在多个不同地点建站。");
+        lines.add("3. 用 observe --site 台址编号 --band RP --exposure-seconds 60 调度，用 equip --site 台址编号 --telescope 设备代号 在空闲时换机，支付新设备全价。每次操作重新填写两份草稿。");
+        lines.add("按开始时刻非递减调度，不同台址可并行。每个台址和便携仪器各自占用 [t, t + 曝光时长)，结束时即可再次曝光或换机。台址固定。status 的 operations.sites 给出 siteId、telescope 和 availableAt。");
+        lines.add("曝光按实际秒数乘每秒速率，向上取整至 0.01。零检出也计费。charge.cost 是本步费用，totalSpent 是本运行累计支出。被拒操作及幂等重试不会重复扣费。");
+        lines.add("HTTP 建站、换机分别向 POST steps 提交 build_site、equip，传 telescope、thought、reason。建站可传 surveyStep，换机和正式曝光传 siteId。");
+        for(var t:c.telescopes())lines.add(t.id()+" · "+t.name()+"，口径 "+t.apertureMm()+" mm，视场半径 "+t.fieldRadiusDeg()+"°，购置 "+t.price()+"，每秒 "+t.perSecond()+"。");
+        return lines;
+    }
+
+    private static List<String> benchmark(AgentRule r){
+        var lines=new ArrayList<String>();
+        lines.add("用可复核的测量和预测支持发现。恢复准确度相近、规则相同的运行可比较资源消耗。");
+        lines.add("totalExposureSeconds 累加本 Agent 每次成功曝光的实际秒数（含零检出）；缺少曝光时长的历史次数记录在 unmeteredObservations。重读、重试和被拒操作不增加计数。");
+        if(r.timeForwardOnly())lines.add("elapsedObservationSeconds 等于最后一次成功观测的开快门时刻减起始时刻 0，包括中间等待，首次观测前为 0。");
+        if(r.management()!=null)lines.add("totalSpent 按 Agent 累计勘测、建站、设备及曝光的实际支出，并行曝光分别计费计时。可在最终回执、status 与存档中核对。");
+        return lines;
+    }
+}

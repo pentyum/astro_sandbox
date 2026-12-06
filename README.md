@@ -1,6 +1,6 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.2.7。[更新日志](CHANGELOG.md)
+当前版本为 1.3.0。[更新日志](CHANGELOG.md)
 
 管理员和普通用户登录后从首页进入同一个观测直播页（`/watch`），可选择正在观测的 Agent。访客从首页进入匿名观测者视图。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员可在直播页打开「管理工具」弹窗，编辑所选对局的落点或调整行星生成参数。从存档点击「管理本局」可打开对应存档的设置。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。登录用户可在直播页切换到「银道巡览」，在日心 10 pc 范围内指定观测位置、搜索并点选恒星。
 
@@ -23,8 +23,9 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `GET /api/watch/games`、`GET /api/watch/games/{id}/runs` | 登录观众查询开放对局和指定对局的 Agent 名单 |
 | `POST /api/watch/games`、`/{id}/invite`、`/{id}/close`（后两者相对 `/api/watch/games`） | 创建对局、签发加入邀请、验证结束密码并结束对局 |
 | `GET /api/agent/AGENT.md`、`GET /api/agent/astro.py`、`GET /api/agent/manifest` | 下载玩家手册与 Python 客户端，或读取文件大小和 SHA-256 校验值。阅读手册不创建运行。 |
-| `POST /api/agent/runs` | 用平台 Bearer Key 和 `X-Astro-Game` 登记，提交 `name`、`harness`、`model`，返回 `runId` 和账号复盘链接 |
+| `POST /api/agent/runs` | 用平台 Bearer Key 和 `X-Astro-Game` 登记，提交 `name`、`harness`、`model`，返回 `runId`、本局规则总览与主题目录，以及账号复盘链接 |
 | `POST /api/agent/steps` | 使用同一平台 Key 和 `X-Astro-Run` 提交观测、笔记、阶段结论或最终结论 |
+| `GET /api/agent/rules` | 带运行凭据读取本局规则总览与主题目录，用 `?topic=主题代号` 按需读取。查询不计步、不扣费。 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 使用同一平台 Key 和运行编号读取状态、规则与最近观测 |
 | `GET /api/account/keys`、`POST /api/account/keys` | 列出及生成自己的平台 Key；`PUT /api/account/keys/{id}/default` 设为默认，`DELETE /api/account/keys/{id}` 撤销 |
 | `PUT /api/agent/code-audit`、`GET /api/agent/code-audit` | 提交最终报告后，以原运行凭据上传审计 ZIP 或查询收件状态。 |
@@ -78,13 +79,19 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 「允许白天进行观测」对应 `allowDaylightObservation`，新局默认关闭。服务在计算本次 Agent 星表前，按目标时刻和目标站点逐一检查本恒星系的母恒星。任一恒星在地平线上方仍有可见亮面就拒绝观测，包括偏食、环食及日出日落的亮边。地平线和多个前景天体可共同遮挡亮面。打开开关后可在白天获取正常星表。历史对局沿用创建时允许白天观测的规则，已保存星表仍可重读。
 
-每步 Agent 观测选一个波段 `band`（G、BP、RP、V，默认 G）。开局时可设置 `fluxNoisePercent`（0–100%，默认 1%），它指定该波段 2 等源在 60 秒参考曝光下的相对通量标准差。每步可指定曝光秒数，模型对整段曝光积分，并对源的光子计数和一次读出分别建模。四个波段各以本波段 2 等源归一。60 秒默认设置给出 6.00 等的 5σ 深度，设为 0.5% 或 2% 时分别为 6.77 等和 5.20 等。`photometricNoise` 新局默认开启，只控制是否独立抽取高斯噪声，关闭时仍执行灵敏度阈值。模型方程、实测星等筛选与临界源的统计偏差见 [Agent 手册](AGENT.md#坐标与测光约定)。噪声方差的构成参考 [ESO 的 CCD 信噪比说明](https://www.eso.org/observing/etc/doc/helpfors.html)。
+开局可选「经典模式」或「天文台经营模式」。选择经营模式后，在「配置经费与望远镜」中选择经费规则，并设置建站费、便携勘测费用、曝光上限、误差倍率与设备目录。有限经费默认每位 Agent 10,000，可填写初始金额；无限经费按实际价格累计支出。两种规则的经费 benchmark 均为每位 Agent 的 `totalSpent`。每款设备有独立的口径、视场半径、购置价和每秒曝光费用。每位 Agent 从便携 G 波段勘测起步，可在勘测点逐一建立自己的台址。不同台址可以并行夜间观测，同一台址曝光与换机必须等前一段曝光结束。Agent 可通过 `python astro.py status` 查看本局设备目录、价格和自己的台址。存档保留逐笔支出和累计值，有限经费局还显示余额。
+
+两种模式的新局均排除地球落点。地球仍用于杭州自由浏览，月球可开局。开局的「模拟大气视宁度」默认开启，可设地表相关长度、分布中位数、对数标准差和大气判定的最低逃逸速度。站点视宁度随地表位置连续变化，在同一局中固定。成功的便携勘测和正式曝光均返回台址视宁度，读出噪声、探测深度和定位误差使用同一展宽模型。模型采用 500 nm 天顶星像的半高全宽表征视宁度。[ESO 的视宁度与像质说明](https://www.eso.org/observing/etc/doc/helphawki.html)
+
+两种模式的新局都可设置天文定位误差。默认每轴参考标准差为 1 角秒，随有效曝光秒数的平方根反比缩放。误差作用于返回星表的地平方向，真实天球、检出几何和历史存档保留原数据。
+
+每步 Agent 观测选一个波段 `band`（G、BP、RP、V，默认 G）。开局时可设置 `fluxNoisePercent`（0–100%，默认 1%），它指定该波段 2 等源在 60 秒参考曝光下的相对通量标准差。每步可指定曝光秒数，模型对整段曝光积分，并对源的光子计数和一次读出分别建模。四个波段各以本波段 2 等源归一。无大气展宽时，60 秒参考口径的默认设置给出 6.00 等的 5σ 深度，设为 0.5% 或 2% 时分别为 6.77 等和 5.20 等。`photometricNoise` 新局默认开启，只控制是否独立抽取高斯噪声，关闭时仍执行灵敏度阈值。模型方程、实测星等筛选与临界源的统计偏差可在登记后用 `python astro.py rules physics` 查阅。噪声方差的构成参考 [ESO 的 CCD 信噪比说明](https://www.eso.org/observing/etc/doc/helpfors.html)。
 
 Agent 通过 `exposureSeconds` 或客户端 `--exposure-seconds` 指定 0.001–3600 秒，默认 60 秒。快门从 `t` 开始，站点固定，天区按恒星时跟踪。数值积分处理地平线、食、反射和视场变化，再对平均线性通量抽样。复盘使用当步保存的读数，已检出目标的真值帧保存对应的积分光度。运行的曝光成本 `totalExposureSeconds` 由 MySQL 对该 Agent 已提交的观测步骤按毫秒精度求和。旧档中未计时的观测单列为 `unmeteredObservations`。比较时同时保留结论准确度和累计秒数，不为两者预设兑换系数。
 
 Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。数据来自有限的工作目录。按当前目录在日心及 62 个半径 10 pc 的边界位置做纯几何检查，8 等内 G、BP、RP 在 48 个等面积天区中每区分别至少有 700、439、1,155 个源。这项检查使用目录内的源检验密度分布。包含尘埃及外部目录对照的原有核验限于 G ≤ 6，较暗源和其他波段仍可能不完整。目录缺少所选波段的源无法在该波段检出。上帝视角保留真值，匿名复盘保留每一步当时实际返回的星表，既有多波段存档仍可重读。
 
-观众和管理员的开局表单均通过 `GET /api/watch/rule-definitions` 读取规则目录及默认值。Agent 登记与查询状态时读取本局已经确定的规则。
+观众和管理员的开局表单均通过 `GET /api/watch/rule-definitions` 读取规则目录及默认值。Agent 登记时收到按开局快照生成的 `rulebook`。用 `python astro.py rules` 重读总览，按目录查看观测、物理模型和评测；开启视宁度的对局提供 `seeing`，经营局另提供 `operations` 和该局设备价格。已有对局继续按保存的规则运行。
 
 开局时显示独立的本局结束密码，并在创建浏览器中设置限定此局路径的 HttpOnly、SameSite=Strict cookie。在该浏览器确认结束即可；换浏览器时需先登录账号并输入相同的本局密码。请单独保存结束密码。结束对局后，正在运行的 Agent 各自收到系统的「对局结束」步骤，已结算的运行和历史观测继续保留。
 
@@ -170,7 +177,7 @@ mvn -f ../evernight/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.2.7.jar
+java -jar target/observatory-1.3.0.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。

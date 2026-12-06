@@ -5,13 +5,14 @@ function observerSky(){
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
  return {
   ...skySiteControls(),
-  key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,unmeteredObservations:0,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,unmeteredObservations:0,seeingArcsec:null,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  management:null,operations:null,operatingSite:'',telescopeChoice:'',buildSurveyStep:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'正在读取星空',
   ready:false,joinDialog:false,joinError:'',following:'',previewBody:'earth',previewGame:'',previewError:'',pickedAt:'',
   async enter(renderer,view){
    const version=++visit;
    viewer=renderer;alive=true;watchView=view;observedStep=0;previewSite=null;this.ready=true;
-   this.following=view?.run||'';this.error='';this.selected=null;
+   this.seeingArcsec=null;this.following=view?.run||'';this.error='';this.selected=null;
    this.rows=[];raw=[];this.query='';this.runId='';this.finished=false;this.joinDialog=false;
    this.previewGame=view?.browseGame||'';this.previewBody=view?.body||'earth';this.stepSeconds=view?.stepSeconds||3600;
    viewer.queryCone=null;viewer.selectedId=null;
@@ -40,6 +41,7 @@ function observerSky(){
        this.agentName=st.name;this.harness=st.harness;this.model=st.model;this.applyRule(st.stationRule);this.showCost(st);this.date=skyClock.calendar(this.t);
        this.scheduleStatus();this.status='已恢复 '+st.name+' · '+st.steps+' 步';
        if(st.steps){try{this.show(await this.call('/catalog'));}catch(e){if(e.status!==422)throw e;}}
+       if(this.management)this.chooseInstrument();
       }
      }
     }
@@ -72,7 +74,7 @@ function observerSky(){
    finally{if(previewRequest===request)previewRequest=null;}
   },
   get clockMode(){return this.following||this.finished?'live':this.runId?'agent':'browse';},
-  get siteLocked(){return this.clockMode==='live'||(!!this.runId&&this.movementMode!=='coordinates');},
+  get siteLocked(){return !!this.operatingSite||this.clockMode==='live'||(!!this.runId&&this.movementMode!=='coordinates');},
   get showSiteFields(){return !this.siteLocked || Number.isFinite(this.lat)&&Number.isFinite(this.lon);},
   get requireSiteFields(){return this.clockMode==='browse' && (!this.previewGame || Number.isFinite(this.lat) || Number.isFinite(this.lon));},
   get clockReady(){return this.ready&&this.clockMode==='browse';},
@@ -126,8 +128,37 @@ function observerSky(){
    try{const r=await this.call('/steps',action,this.key,this.pending.id);this.pending=null;this.showCost(r);return r;}
    catch(e){if(e.status===409&&(await this.call('/run')).status==='finished'){this.finished=true;this.status='本次运行已结束，可在账号存档中复盘。';}throw e;}
   },
-  showCost(result){this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;this.unmeteredObservations=result.unmeteredObservations??0;},
-  applyRule(rule){this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode||(rule.allowStationMove===false?'fixed':'coordinates');this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
+  get activeScope(){
+   const site=this.operations?.sites.find(s=>s.siteId===Number(this.operatingSite));
+   return this.management?.telescopes.find(s=>s.id===site?.telescope);
+  },
+  get nextAvailable(){
+   const site=this.operations?.sites.find(s=>s.siteId===Number(this.operatingSite));
+   return Math.max(this.operations?.clock||0,site?.availableAt??this.operations?.surveyAvailableAt??0);
+  },
+  chooseInstrument(){
+   const site=this.operations?.sites.find(s=>s.siteId===Number(this.operatingSite));
+   const scope=this.activeScope;
+   this.radius=scope?.fieldRadiusDeg??180;
+   this.exposureSeconds=scope?60:this.management.surveyMaxSeconds;
+   this.lat=site?site.lat??null:this.operations?.surveyLat??null;this.lon=site?site.lon??null:this.operations?.surveyLon??null;
+   if(!scope)this.band='G';
+   this.date=skyClock.calendar(Math.ceil(this.nextAvailable));
+  },
+  async facilityAction(){
+   this.busy=true;this.error='';
+   try{
+    const action={type:this.operatingSite?'equip':'build_site',telescope:this.telescopeChoice,thought:this.thought,reason:this.reason};
+    if(this.operatingSite)action.siteId=Number(this.operatingSite);
+    else if(Number.isInteger(this.buildSurveyStep))action.surveyStep=this.buildSurveyStep;
+    const r=await this.submit(action);this.showCost(await this.call('/run'));this.operatingSite=String(r.charge.siteId);
+    this.chooseInstrument();this.thought='';this.reason='';this.status=formatBusinessCharge(r.charge);
+   }catch(e){this.error=e.message;}finally{this.busy=false;}
+  },
+  showCost(result){if(result.operations){this.operations=result.operations;this.lastTime=result.operations.clock;}this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;this.unmeteredObservations=result.unmeteredObservations??0;},
+  applyRule(rule){this.management=rule.management||null;this.operations=null;this.operatingSite='';this.buildSurveyStep=null;
+   this.telescopeChoice=this.management?.telescopes[0]?.id||'';if(this.management){this.band='G';this.exposureSeconds=this.management.surveyMaxSeconds;}
+   this.seeingArcsec=null;this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode||(rule.allowStationMove===false?'fixed':'coordinates');this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
   get landingScopeLabel(){
    return formatLandingScope(this.landingScope);
   },
@@ -149,21 +180,22 @@ function observerSky(){
    if(j.keyId && j.userId)sessionStorage.setItem(savedRun,JSON.stringify({keyId:j.keyId,userId:j.userId,runId:j.runId}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status='已登记 '+j.name+'，填写假设与理由后开始观测。';
   },
   async join(){this.busy=true;this.error='';this.joinError='';try{await this.start(this.entry.trim());this.joinDialog=false;}catch(e){this.joinError=e.message;}finally{this.busy=false;}},
-  show(j,keepCamera=false){this.band=j.band||'G';this.exposureSeconds=j.exposureSeconds??60;this.limitingMag=j.limitingMag??null;this.t=j.t_seconds;this.date=skyClock.calendar(this.t);this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movementMode=j.movement_mode||this.movementMode;this.bearing=null;this.distance=null;
+  show(j,keepCamera=false){this.band=j.band||'G';this.exposureSeconds=j.exposureSeconds??60;this.limitingMag=j.limitingMag??null;this.seeingArcsec=j.seeingArcsec??null;this.t=j.t_seconds;this.date=skyClock.calendar(this.t);this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movementMode=j.movement_mode||this.movementMode;this.bearing=null;this.distance=null;
    raw=numberedRows(j.sources);this.rows=raw;this.query='';this.selected=raw[0]||null;viewer.selectedId=this.selected?.id;
    viewer.set('sky',raw,null,null,true,'bary');if(!keepCamera&&j.radius<90)viewer.pointAt(j.az,j.alt);},
   async observe(form){if(!document.getElementById('sky-site-form').reportValidity()||!form.reportValidity())return;
    const t=this.dateSeconds();
    if(this.timeForwardOnly&&t<this.lastTime){this.error='本局观测时间不可倒退。';return;}
    const site={};
-   if(this.movementMode==='surface'&&Number.isFinite(this.distance)&&Number.isFinite(this.bearing))
+   if(!this.operatingSite&&this.movementMode==='surface'&&Number.isFinite(this.distance)&&Number.isFinite(this.bearing))
     site.move={bearingDeg:this.bearing,distanceKm:this.distance};
-   if(this.movementMode==='coordinates'){
+   if(!this.operatingSite&&this.movementMode==='coordinates'){
     if(Number.isFinite(this.lat)!==Number.isFinite(this.lon)){this.error='指定新站点时须同时填写经纬度。';return;}
     if(Number.isFinite(this.lat))Object.assign(site,{lat:this.lat,lon:this.lon});
    }
+   if(this.operatingSite)site.siteId=Number(this.operatingSite);
    this.busy=true;this.error='';
-   try{let r=await this.submit({type:'observation',t,band:this.band,exposureSeconds:this.exposureSeconds,...site,az:this.az,alt:this.alt,radius:this.radius,thought:this.thought,reason:this.reason});this.show(r.observation);this.status=observationLabel(r.observation)+'已保存';this.thought='';this.reason='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
+   try{let r=await this.submit({type:'observation',t,band:this.band,exposureSeconds:this.exposureSeconds,...site,az:this.az,alt:this.alt,radius:this.radius,thought:this.thought,reason:this.reason});this.show(r.observation);if(this.management){this.showCost(await this.call('/run'));this.date=skyClock.calendar(Math.ceil(this.nextAvailable));}this.status=observationLabel(r.observation)+'已保存';this.thought='';this.reason='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
   async postText(){this.busy=true;this.error='';try{let r=await this.submit({type:this.entryType,text:this.statement});this.finished=r.status==='finished';if(r.replayUrl)this.replayUrl=r.replayUrl;this.status='第 '+r.step+' 步已保存'+(this.finished?' · 运行结束':'');this.statement='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
   results(){let q=this.query.trim().replace(/^[#＃]/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
   pick(r,centre){if(!r)return;this.selected=r;this.query='';viewer.selectedId=r.id;

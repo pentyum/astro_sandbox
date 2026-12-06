@@ -8,6 +8,23 @@ function observationPrompt(apiKey,gameId){
  return '请通过以下 HTTP 请求获取 AGENT.md，并按手册参与本局。\nGET '+url+'\nAuthorization: Bearer '+apiKey+'\nX-Astro-Game: '+gameId;
 }
 
+function formatSeeing(value){
+ if(value==null)return '';
+ return value===0?'无大气视宁度贡献':Number(value).toLocaleString('zh-CN',{maximumSignificantDigits:3})+' 角秒';
+}
+
+function formatBusinessCharge(c){
+ if(!c)return '';
+ const source=c.siteId?'台址 '+c.siteId+' / '+c.telescope:'便携勘测';
+ return source+'，支出 '+c.cost+(c.spent!=null?'，累计 '+c.spent:'')+(c.balance!=null?'，余额 '+c.balance:'');
+}
+
+function formatBusinessFunds(operations){
+ if(!operations)return '';
+ const funding=operations.fundingMode==='unlimited'?'无限经费':'余额 '+operations.balance;
+ return funding+' · 累计支出 '+operations.spent;
+}
+
 function matchInvitation(){
  let revision=0;
  return {
@@ -70,16 +87,16 @@ function formatLandingScope(scope){
 // Shared by the spectator and administrator game-creation forms. All rule values and labels come from the server.
 function matchRuleForm(){
  return {
-  filters:{area:'any',target:'any',realOnly:false,landing:null},matchRules:[],ruleLoadError:'',
+  filters:{area:'any',target:'any',realOnly:false,landing:null},matchRules:[],configuringOperations:false,businessDefaults:null,ruleLoadError:'',
   landingText:'',landingItems:[],landingMinimum:2,landingTotal:null,landingMatches:0,landingRequest:0,landingOpen:false,landingError:'',
   gameSetupInputs:`<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
 <label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
 <label class="toggle">仅限真实落点<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
-<p class="note">未勾选时，落点可包含随机生成的行星或卫星。恒星和伴星均有真实观测记录。</p>
+<p class="note">未勾选时，落点可包含随机生成的行星或卫星。恒星和伴星均有真实观测记录。地球仅供自由浏览。</p>
 <div x-html="landingInput"></div>
 <div x-html="matchRuleInputs"></div>
 <p class="note">每局从数据库中已有的系统抽取。站点位于距太阳 10 pc 以内，探测深度由测光误差决定。</p>`,
-  prepareGameForm(){this.landingRangeChanged();this.loadMatchRules();},
+  prepareGameForm(){this.configuringOperations=false;this.landingRangeChanged();this.loadMatchRules();},
   landingLabel(l){return [l.systemName,l.parentName,l.name].filter(Boolean).join(' · ');},
   landingKey(l){return JSON.stringify([l.id.generation,l.id.hostKey,l.id.bodyKey]);},
   landingRangeChanged(){
@@ -137,18 +154,22 @@ function matchRuleForm(){
     const response=await fetch('/api/watch/rule-definitions',{cache:'no-store'});
     if(!response.ok)throw Error('读取对局规则失败');
     const controls=await response.json();
-    for(const {field,parameter} of controls){
+    const prices=await fetch('/api/watch/management-defaults',{cache:'no-store'});
+    if(!prices.ok)throw Error('读取经营参数失败');
+    this.businessDefaults=await prices.json();
+    this.filters.management=JSON.parse(JSON.stringify(this.businessDefaults));
+    for(const {field,parameter,extraParameters=[]} of controls){
      this.filters[field.key]=field.defaultValue;
-     if(parameter)this.filters[parameter.key]=parameter.defaultValue;
+     for(const p of [parameter,...extraParameters].filter(Boolean))this.filters[p.key]=p.defaultValue;
     }
     this.matchRules=controls;
    }catch(error){this.ruleLoadError=error.message;}
   },
   matchRuleInputs:`
-   <template x-for="r in matchRules" :key="r.field.key"><div>
+   <template x-for="r in matchRules.filter(r=>filters.gameMode!=='management'||!['timeForwardOnly','allowDaylightObservation'].includes(r.field.key))" :key="r.field.key"><div>
     <template x-if="typeof r.field.defaultValue==='boolean'"><label class="toggle"><span x-text="r.label"></span><input type="checkbox" x-model="filters[r.field.key]"></label></template>
     <template x-if="typeof r.field.defaultValue!=='boolean'"><label><span x-text="r.label"></span><select x-model="filters[r.field.key]"><template x-for="choice in r.field.choices" :key="choice"><option :value="choice" :selected="filters[r.field.key]===choice" x-text="r.choiceLabels[choice]"></option></template></select></label></template>
-    <template x-if="r.parameter"><label><span x-text="r.parameter.label"></span><input type="number" step="any" required :min="r.parameter.min" :max="r.parameter.max" x-model.number="filters[r.parameter.key]"></label></template>
+    <template x-for="p in [r.parameter,...(r.extraParameters||[])].filter(Boolean)" :key="p.key"><label x-show="r.field.key!=='seeingEnabled'||filters.seeingEnabled"><span x-text="p.label"></span><input type="number" step="any" required :disabled="r.field.key==='seeingEnabled'&&!filters.seeingEnabled" :min="p.min" :max="p.max" x-model.number="filters[p.key]"></label></template>
     <p class="note" x-show="r.hint" x-text="r.hint"></p>
    </div></template>
    <div x-show="ruleLoadError"><span role="alert" x-text="ruleLoadError"></span> <button type="button" @click="loadMatchRules()">重试</button></div>`

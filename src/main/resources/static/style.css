@@ -148,3 +148,17 @@
 .portrait-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
 .portrait-grid figure{margin:0}.portrait-grid img{width:100%;height:220px;object-fit:contain;background:#0d1520;border-radius:7px}
 .portrait-grid figcaption{display:flex;align-items:baseline;justify-content:space-between;padding:10px 0}.portrait-grid small{color:var(--muted)}
+
+.business-settings,.business-console{display:grid;gap:.75rem}
+.dialog.business-dialog{width:min(100%,1040px)}
+.business-dialog .dialog-head{margin-bottom:1rem}
+.business-costs,.business-instruments{display:grid;gap:.75rem}
+.business-costs{grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr))}
+.business-instruments{grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr))}
+.business-settings label,.business-settings .note{margin:0}
+.business-settings .twocol{row-gap:.6rem}
+.business-settings fieldset button{margin-top:.75rem}
+.business-settings fieldset{min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px}
+.business-settings legend{padding:0 5px;color:var(--aqua)}
+.business-settings h3,.business-console h4,.business-console p{margin:0}
+.business-console{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}

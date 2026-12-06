@@ -15,8 +15,20 @@ final class ObservationRules {
     }
     static final NumberParameter FLUX_SIGMA = new NumberParameter(
             "fluxNoisePercent","60 秒曝光时 2 等源的通量相对标准差 / %",1,0,100);
-    record Control(String label, Field<?> field, Map<String,String> choiceLabels, String hint, NumberParameter parameter) {}
+    static final NumberParameter POSITION_SIGMA=new NumberParameter("astrometrySigmaArcsec","参考定位误差 / 角秒（每轴，60 秒）",1,0,60);
+    static final NumberParameter SEEING_LENGTH=new NumberParameter("seeingCorrelationDeg","地表相关长度 / 圆心角（度）",15,.1,180);
+    static final NumberParameter SEEING_MEDIAN=new NumberParameter("seeingMedianArcsec","视宁度分布中位数 / 角秒",1.5,.05,20);
+    static final NumberParameter SEEING_SCATTER=new NumberParameter("seeingLogScatter","视宁度自然对数的标准差",.4,0,1.5);
+    static final NumberParameter SEEING_ESCAPE=new NumberParameter("seeingEscapeKms","大气判定的最低逃逸速度 / km/s",5,.1,100);
+    record Control(String label, Field<?> field, Map<String,String> choiceLabels, String hint, NumberParameter parameter,
+                   List<NumberParameter> extraParameters) {
+        Control(String label,Field<?> field,Map<String,String> choices,String hint,NumberParameter parameter){
+            this(label,field,choices,hint,parameter,List.of());
+        }
+    }
     static final List<Control> CONTROLS = List.of(
+        new Control("对局模式",Field.choice("gameMode","classic",List.of("classic","management")),
+                Map.of("classic","经典模式","management","天文台经营模式"),"",null),
         new Control("观测站移动方式",Field.choice("movementMode","coordinates",List.of("fixed","surface","coordinates")),
                 Map.of("fixed","禁止移动","surface","按地表距离移动","coordinates","移动至任意经纬度"),"",null),
         flag("revealLandingScope","告知开局限定范围",true,"向 Agent 公开恒星系范围、落点类型和是否仅限真实天体。指定的天体名称与编号保密。"),
@@ -25,7 +37,9 @@ final class ObservationRules {
         flag("timeForwardOnly","观测时间不可倒退",true,""),
         flag("allowDaylightObservation","允许白天进行观测",false,"关闭时，所有母恒星在地平线上方的亮面都须被完全遮住。"),
         new Control("加入随机测光误差",Field.flag("photometricNoise",true),Map.of(),
-                "检出要求信噪比达到 5。60 秒曝光、误差设为 1% 时可达 6.00 等，2% 时为 5.20 等。关闭随机抽样后仍使用此灵敏度。",FLUX_SIGMA)
+                "检出要求信噪比达到 5。60 秒曝光、误差设为 1% 时可达 6.00 等，2% 时为 5.20 等。关闭随机抽样后仍使用此灵敏度。",FLUX_SIGMA),
+        new Control("加入随机定位误差",Field.flag("astrometricNoise",true),Map.of(),"在天球切平面上分别采样两个方向的误差。",POSITION_SIGMA),
+        new Control("模拟大气视宁度",Field.flag("seeingEnabled",true),Map.of(),"相关长度越大，相似的台址条件覆盖的地表范围越广。每次成功曝光都会返回台址视宁度。",SEEING_LENGTH,List.of(SEEING_MEDIAN,SEEING_SCATTER,SEEING_ESCAPE))
     );
     private static final RuleSchema<Object> SCHEMA = new RuleSchema<Object>(CONTROLS.stream().map(Control::field).toList());
 
@@ -44,11 +58,21 @@ final class ObservationRules {
             input.put("allowDaylightObservation",opts.allowDaylightObservation());
             input.put("allowWebSearch",opts.allowWebSearch());
             input.put("photometricNoise",opts.photometricNoise());
+            input.put("astrometricNoise",opts.astrometricNoise());
+            input.put("seeingEnabled",opts.seeingEnabled());
+            input.put("gameMode",WorldFactory.valid(opts.gameMode(),"classic","classic","management"));
         }
         var rules=SCHEMA.snapshot(input);
+        boolean operating="management".equals(rules.values().get("gameMode"));
+        ObservatoryBusiness.Config config=null;
+        if(operating)config=opts.management()==null?ObservatoryBusiness.DEFAULT:opts.management();
+        Seeing.Config seeing=rules.enabled("seeingEnabled")?new Seeing.Config(
+                SEEING_LENGTH.resolve(opts==null?null:opts.seeingCorrelationDeg()),SEEING_MEDIAN.resolve(opts==null?null:opts.seeingMedianArcsec()),
+                SEEING_SCATTER.resolve(opts==null?null:opts.seeingLogScatter()),SEEING_ESCAPE.resolve(opts==null?null:opts.seeingEscapeKms())):null;
         return new WorldStore.StationRule(WorldStore.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,
-                rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),rules.enabled("allowDaylightObservation"),
+                operating||rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),!operating&&rules.enabled("allowDaylightObservation"),
                 rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()),rules.enabled("allowWebSearch"),
-                rules.enabled("revealLandingScope"),Population.LandingScope.from(opts));
+                rules.enabled("revealLandingScope"),Population.LandingScope.from(opts),rules.enabled("astrometricNoise"),
+                POSITION_SIGMA.resolve(opts==null?null:opts.astrometrySigmaArcsec()),config,seeing);
     }
 }

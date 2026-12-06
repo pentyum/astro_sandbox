@@ -31,6 +31,7 @@ final class GameLobbyApi {
         res.addHeader("Set-Cookie",c.toString());
     }
     @GetMapping("/api/watch/rule-definitions") List<ObservationRules.Control> ruleDefinitions(){return ObservationRules.CONTROLS;}
+    @GetMapping("/api/watch/management-defaults") ObservatoryBusiness.Config managementDefaults(){return ObservatoryBusiness.DEFAULT;}
     @GetMapping("/api/watch/landings")
     Population.LandingPage landings(@RequestParam(defaultValue="any") String area,@RequestParam(defaultValue="any") String target,
             @RequestParam(defaultValue="false") boolean realOnly,@RequestParam(defaultValue="") String q){
@@ -38,7 +39,7 @@ final class GameLobbyApi {
     }
     @GetMapping(BASE) Object games(){
         return db.queryForList("""
-            SELECT g.id,w.settings->>'$.title' AS systemName,
+            SELECT g.id,w.settings->>'$.title' AS systemName,COALESCE(w.settings->>'$.stationRule.gameMode','classic') AS gameMode,
                    (SELECT COUNT(*) FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished) AS activeRuns
             FROM observatory_game g JOIN observatory_world w ON w.owner_hash=g.owner_hash
             WHERE g.closed_at IS NULL AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run a
@@ -75,7 +76,7 @@ final class GameLobbyApi {
     List<Map<String,Object>> active(byte[] owner){
         var agents=db.queryForList("""
             SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
-                   COALESCE(CAST(JSON_VALUE(s.event,'$.sourceIp') AS CHAR CHARACTER SET ascii),h.registration_ip) AS sourceIp,m.elapsedObservationSeconds,
+                   COALESCE(CAST(JSON_VALUE(s.event,'$.sourceIp') AS CHAR CHARACTER SET ascii),h.registration_ip) AS sourceIp,m.elapsedObservationSeconds,m.totalSpent,
                    COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,
                    LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
                    station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,

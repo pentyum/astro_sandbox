@@ -101,6 +101,13 @@ class AccountHttpTest {
         String auditUrl="/api/agent/code-audit";
         var headers=new org.springframework.http.HttpHeaders();
         headers.setBearerAuth(secret); headers.set("X-Astro-Run",id);
+        api.perform(get("/api/agent/rules").headers(headers)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("经典模式 · 本局规则")).andExpect(jsonPath("$.topics.observe").exists())
+                .andExpect(jsonPath("$.topics.operations").doesNotExist());
+        api.perform(get("/api/agent/rules").param("topic","operations").headers(headers)).andExpect(status().isNotFound());
+        api.perform(get("/api/agent/rules").param("topic","physics").headers(headers)).andExpect(status().isOk());
+        api.perform(get("/api/agent/rules").header("Authorization","Bearer "+secret).header("X-Astro-Run",java.util.UUID.randomUUID().toString()))
+                .andExpect(status().isNotFound());
         var bytes=new java.io.ByteArrayOutputStream();
         try(var zip=new java.util.zip.ZipOutputStream(bytes)){
             zip.putNextEntry(new java.util.zip.ZipEntry("analysis/data.json"));
@@ -175,6 +182,7 @@ class AccountHttpTest {
         api.perform(delete("/api/video-queue/"+adminTask).session(admin)).andExpect(status().isOk());
         api.perform(delete("/api/account/keys/"+key.id()).session(owner)).andExpect(status().isOk());
         api.perform(get("/api/agent/run").header("Authorization","Bearer "+secret).header("X-Astro-Run",id)).andExpect(status().isUnauthorized());
+        api.perform(get("/api/agent/rules").headers(headers)).andExpect(status().isUnauthorized());
         api.perform(get("/api/archives/"+id).session(owner)).andExpect(status().isOk());
     }
 }

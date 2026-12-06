@@ -108,6 +108,7 @@ final class WorldApi {
     }
     static WorldStore.Game revised(WorldStore.Game game,Revision req){
         World w=game.world();String station=req.stationKey()==null?w.stationKey():req.stationKey();
+        if(w.isEarth(station))throw WorldFactory.bad("地球不能作为开局落点");
         if(!game.rule().allowStationMove()&&!station.equals(w.stationKey()))throw WorldFactory.bad("本局已锁定观测天体和站点");
         if(w.bodies().stream().noneMatch(b->b.key().equals(station)&&!b.star()))throw WorldFactory.bad("落点必须为本局行星或卫星");
         List<Body> out=new ArrayList<>(w.bodies());var v=req.values();

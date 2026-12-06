@@ -113,8 +113,9 @@ final class Population {
     }
     record LandingPage(int total,int matches,int minimumCharacters,List<Landing> items){}
     record LandingScope(String area,String target,boolean realOnly,
-                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean catalogueStarsOnly){
-        LandingScope(String area,String target,boolean realOnly){this(area,target,realOnly,true);}
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean catalogueStarsOnly,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean earthExcluded){
+        LandingScope(String area,String target,boolean realOnly){this(area,target,realOnly,true,true);}
         LandingScope {
             area=WorldFactory.valid(area,"any","any","solar","extra");
             target=WorldFactory.valid(target,"any","any","moon","planet");
@@ -144,7 +145,7 @@ final class Population {
                 if(!factory.canonicalHost(rs.getString(1)))continue;
                 var w=json.readValue(rs.getString(2),World.class);
                 for(var b:w.bodies()){
-                    if(b.star())continue;
+                    if(b.star()||w.isEarth(b.key()))continue;
                     var parent=b.kind().equals("moon")?w.body(b.parent()):null;
                     entries.add(new Landing(new LandingId(generation,w.hostKey(),b.key()),b.name(),w.title(),
                             parent==null?"":parent.name(),b.kind(),b.real(),w.solar()));
@@ -174,6 +175,7 @@ final class Population {
         Landing selected;
         var requested=o.landing();
         if(requested!=null){
+            if("SUN".equals(requested.hostKey()) && "earth".equals(requested.bodyKey()))throw WorldFactory.bad("地球不能作为开局落点");
             if(requested.generation()!=version)throw WorldFactory.bad("行星目录已更新，请重新选择开局天体。");
             selected=allowed.stream().filter(l->l.id.equals(requested)).findFirst()
                     .orElseThrow(()->WorldFactory.bad("指定的开局天体不在本次筛选范围内"));

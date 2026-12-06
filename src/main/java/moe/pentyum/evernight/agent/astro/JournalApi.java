@@ -66,6 +66,11 @@ final class JournalApi {
         String id=runId(auth,req);var result=journal.status(id);result.put("replayUrl",replayUrl(req,id));return result;
     }
     record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl,Map<String,Object> codeAudit){}
+    @GetMapping("/api/agent/rules") AgentRulebook.Page rules(@RequestHeader("Authorization") String auth,
+            @RequestParam(defaultValue="overview") String topic,HttpServletRequest req){
+        var game=journal.gameForRun(runId(auth,req));
+        return AgentRulebook.read(game.rule().forAgent(),topic);
+    }
     @PostMapping("/api/agent/steps") Object record(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,@RequestBody RunJournal.Action action,HttpServletRequest req){
         String id=runId(auth,req);
