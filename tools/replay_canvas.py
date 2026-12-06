@@ -59,6 +59,22 @@ class Canvas:
                       f".then(([api,motion])=>motion.createReplayCanvas(api,{self.width},{self.height},{font_url}))")
         self.handle = self.result(self.command("Runtime.evaluate", {"expression": expression, "awaitPromise": True}))["objectId"]
 
+    def load_globe(self, film, size):
+        script = Path(os.environ.get("ASTRO_SKY_MODULE", MODULE)).with_name("site-globe.js").read_text(encoding="utf-8")
+        self.result(self.command("Runtime.evaluate", {"expression": script}))
+        self.result(self.command("Runtime.callFunctionOn", {
+            "objectId": self.handle,
+            "functionDeclaration": "function(film,n){this.globe=SiteGlobe.movie(n);this.globe.load(film);this.globes=(...args)=>this.globe.frames(...args)}",
+            "arguments": [{"value": film}, {"value": size}]
+        }))
+
+    def globe_frames(self, step, start, frames, fps, moving=False):
+        for offset in range(0, frames, 12):
+            images = self.call("globes", step, start+offset, min(12, frames-offset), fps, moving)
+            for data in images:
+                with Image.open(BytesIO(base64.b64decode(data))) as image:
+                    yield image.convert("RGBA")
+
     def command(self, method, params):
         # One synchronous request at a time. Chromium's private debugging pipe uses NUL-framed JSON.
         self.request_id += 1

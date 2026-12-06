@@ -66,7 +66,7 @@
 <div x-show="runId && movementMode==='surface' && !operatingSite && !finished"><div class="twocol">
 <label>移动方位角 / °<input type="number" step="any" placeholder="0° 北，90° 东" x-model.number="bearing" :required="distance!=null && distance!==''" :disabled="movementMode!=='surface'||!!operatingSite||finished"></label>
 <label>地表距离 / km<input type="number" min="0" step="any" x-model.number="distance" :required="bearing!=null && bearing!==''" :disabled="movementMode!=='surface'||!!operatingSite||finished"></label></div>
-<p class="note">从上一站沿大圆移动，两项留空即原地观测。</p></div></div></div></template>
+<p class="note">从上一站沿指定的初始方位按地表弧长移动，两项留空即原地观测。</p></div></div></div></template>
  <label class="toggle" x-show="sky.clockMode==='browse'">同步系统时间<input type="checkbox" :checked="sky.syncTime" :disabled="!sky.clockReady" @change="sky.setClockSync($event.target.checked)"></label>
  <label>观测日期和时间（北京时间 UTC+8）<input type="datetime-local" step="1" required x-model="sky.date" :disabled="sky.syncTime || sky.clockMode==='live'" @change="if(sky.clockMode==='agent') sky.applyTime()"></label>
  <div class="browse-steps" x-show="sky.clockMode!=='live'"><button type="button" aria-label="回退一个步长" :disabled="sky.syncTime" @click="sky.applyTime(-sky.stepSeconds)">回退</button><select aria-label="时间步长" :disabled="sky.syncTime" x-model.number="sky.stepSeconds"><option value="60">1 分钟</option><option value="3600">1 小时</option><option value="86400">1 天</option><option value="604800">1 周</option></select><button type="button" aria-label="前进一个步长" :disabled="sky.syncTime" @click="sky.applyTime(sky.stepSeconds)">前进</button></div>
@@ -76,7 +76,7 @@
 <template x-if="management && operations"><section class="business-console"><h4>台址调度</h4>
 <p x-text="formatBusinessFunds(operations)"></p>
 <label>观测设备<select x-model="operatingSite" @change="chooseInstrument()"><option value="">便携勘测</option><template x-for="s in operations.sites" :key="s.siteId"><option :value="String(s.siteId)" x-text="'台址 '+s.siteId+' / '+s.telescope"></option></template></select></label>
-<p class="note" x-text="(activeScope?activeScope.apertureMm+' mm / 视场半径 '+activeScope.fieldRadiusDeg+'° / 每秒 '+activeScope.perSecond:'G 波段 / 最长 '+management.surveyMaxSeconds+' 秒 / 每秒 '+management.surveyPerSecond)+' 经费'"></p>
+<p class="note" x-text="(activeScope?activeScope.apertureMm+' mm / 视场半径 '+activeScope.fieldRadiusDeg+'° / 每秒 '+activeScope.perSecond:management.surveyApertureMm+' mm / G 波段 / 最长 '+management.surveyMaxSeconds+' 秒 / 每秒 '+management.surveyPerSecond)+' 经费'"></p>
 <p class="note" x-text="'最早可用时刻 t = '+nextAvailable+' 秒'"></p>
 <label x-show="!operatingSite">建站依据（勘测步骤号）<input type="number" min="1" step="1" placeholder="最近一次勘测" x-model.number="buildSurveyStep"></label>
 <label>购置设备<select x-model="telescopeChoice"><template x-for="scope in management.telescopes" :key="scope.id"><option :value="scope.id" x-text="scope.name+' / '+scope.apertureMm+' mm / '+scope.price+' 经费'"></option></template></select></label>
@@ -108,7 +108,7 @@
 <section class="dialog" :class="{'business-dialog': dialog==='new' && configuringOperations}" role="dialog" aria-modal="true" aria-labelledby="lobby-dialog-title"><div class="dialog-head"><h2 id="lobby-dialog-title" x-text="dialog==='new'?(configuringOperations?'配置经费与望远镜':'新开一局'):'结束本局'"></h2><button aria-label="关闭" @click="dialog=''" :disabled="busy">×</button></div>
 <form x-show="dialog==='new'" @submit.prevent="configuringOperations ? configuringOperations=false : openGame()">
 <div x-show="!configuringOperations"><div x-html="gameSetupInputs"></div>
-<template x-if="filters.gameMode==='management' && filters.management"><section><p class="note">每个 Agent 独立经费。各台址只在当地夜间观测，不同台址可同时曝光。</p>
+<template x-if="filters.gameMode==='management' && filters.management"><section><p class="note">起始经纬度隐藏。便携勘测按方位角和地表距离（公里）移动，调度时刻只能持平或前进。每位 Agent 经费独立，不同台址可同时夜间曝光。</p>
 <button type="button" @click="configuringOperations=true">配置经费与望远镜</button></section></template></div>
 <template x-if="configuringOperations && filters.management"><section class="business-settings" aria-label="天文台经营参数">
 <h3>经费与便携勘测</h3><div class="business-costs">
@@ -116,6 +116,7 @@
 <template x-if="filters.management.fundingMode==='finite'"><label>初始经费<input type="number" required min="0" max="1000000000" step=".01" x-model.number="filters.management.budget"></label></template>
 <label>每个台址建站费<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="filters.management.buildCost"></label>
 <label>勘测每秒费用<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="filters.management.surveyPerSecond"></label>
+<label>便携望远镜口径 / 毫米<input type="number" required min="20" max="2000" step="any" x-model.number="filters.management.surveyApertureMm"></label>
 <label>勘测最长曝光 / 秒<input type="number" required min=".001" max="60" step=".001" x-model.number="filters.management.surveyMaxSeconds"></label>
 <label>勘测误差倍率<input type="number" required min="1" max="100" step="any" x-model.number="filters.management.surveyNoiseFactor"></label></div>
 <p class="note" x-show="filters.management.fundingMode==='unlimited'">按实际价格累计每位 Agent 的总支出，作为 benchmark 指标。</p>

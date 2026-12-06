@@ -7,6 +7,9 @@ import static moe.pentyum.evernight.agent.astro.WorldFactory.bad;
 
 /** A run owns its survey instrument, clock, account and independently bookable telescopes. */
 final class ObservatoryBusiness {
+    static final double DEFAULT_SURVEY_APERTURE_MM=50;
+    static final double REFERENCE_APERTURE_MM=100;
+    static double collectingAreaRatio(double apertureMm){return Math.pow(apertureMm/REFERENCE_APERTURE_MM,2);}
     record Telescope(String id,String name,double apertureMm,double fieldRadiusDeg,BigDecimal price,BigDecimal perSecond){
         Telescope {
             if(id==null||!id.matches("[a-z][a-z0-9_-]{0,31}"))throw bad("设备代号须由小写字母开头，最多 32 个字符");
@@ -15,12 +18,12 @@ final class ObservatoryBusiness {
             GalaxyApi.range(fieldRadiusDeg,.01,180,"视场半径");
             money(price,"设备价格");money(perSecond,"设备每秒曝光费");
         }
-        double lightFactor(){return Math.pow(apertureMm/100,2);}
+        double lightFactor(){return collectingAreaRatio(apertureMm);}
     }
     enum FundingMode { finite, unlimited }
     record Config(FundingMode fundingMode,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal budget,
                   BigDecimal buildCost,BigDecimal surveyPerSecond,double surveyMaxSeconds,
-                  double surveyNoiseFactor,List<Telescope> telescopes){
+                  double surveyNoiseFactor,Double surveyApertureMm,List<Telescope> telescopes){
         Config {
             if(fundingMode==null)fundingMode=FundingMode.finite;
             if(fundingMode==FundingMode.unlimited)budget=null;
@@ -30,6 +33,8 @@ final class ObservatoryBusiness {
             GalaxyApi.range(surveyMaxSeconds,.001,60,"勘测最长曝光");
             if(BigDecimal.valueOf(surveyMaxSeconds).stripTrailingZeros().scale()>3)throw bad("曝光上限最多三位小数");
             GalaxyApi.range(surveyNoiseFactor,1,100,"勘测误差倍率");
+            if(surveyApertureMm==null)surveyApertureMm=DEFAULT_SURVEY_APERTURE_MM;
+            GalaxyApi.range(surveyApertureMm,20,2000,"便携望远镜口径（毫米）");
             if(telescopes==null||telescopes.isEmpty()||telescopes.size()>16||telescopes.stream().anyMatch(Objects::isNull))
                 throw bad("请配置 1 至 16 款望远镜");
             telescopes=List.copyOf(telescopes);
@@ -40,7 +45,7 @@ final class ObservatoryBusiness {
             return telescopes.stream().filter(t->t.id.equals(id)).findFirst().orElseThrow(()->bad("请指定设备目录中的 telescope"));
         }
     }
-    static final Config DEFAULT=new Config(FundingMode.finite,amount("10000"),amount("500"),amount("0.20"),5,5,List.of(
+    static final Config DEFAULT=new Config(FundingMode.finite,amount("10000"),amount("500"),amount("0.20"),5,5,DEFAULT_SURVEY_APERTURE_MM,List.of(
             new Telescope("wide","广域巡天镜",80,60,amount("700"),amount("0.50")),
             new Telescope("standard","通用望远镜",150,15,amount("1500"),amount("1")),
             new Telescope("deep","深场望远镜",400,3,amount("3500"),amount("2.50"))));
@@ -84,7 +89,7 @@ final class ObservatoryBusiness {
     record Plan(State next,Charge charge,WorldStore.Coordinates location,boolean hidden,double time,
                 BigDecimal exposure,double maxRadius,double lightFactor,double noiseFactor){}
     static boolean facility(String type){return "build_site".equals(type)||"equip".equals(type);}
-    static Plan plan(WorldStore.StationRule rule,State state,BigDecimal previouslySpent,RunJournal.Action a,int step,double radiusKm,SurveyPoint selected){
+    static Plan plan(WorldStore.StationRule rule,State state,BigDecimal previouslySpent,RunJournal.Action a,int step,Ellipsoid shape,SurveyPoint selected){
         Config cfg=rule.management();
         boolean build="build_site".equals(a.type()),equip="equip".equals(a.type());
         boolean scout=!build&&!equip&&a.siteId()==null;
@@ -94,7 +99,7 @@ final class ObservatoryBusiness {
         WorldStore.Coordinates loc=site==null?state.surveyLocation:site.location;
         boolean hidden=site==null?state.surveyHidden:site.hidden;
         if(scout){
-            loc=rule.nextSite(loc,hidden,a.lat(),a.lon(),a.move(),radiusKm);
+            loc=rule.nextSite(loc,hidden,a.lat(),a.lon(),a.move(),shape);
             if(a.lat()!=null&&a.lon()!=null)hidden=false;
         }
         double ready=site==null?state.surveyAvailableAt:site.availableAt;
@@ -144,6 +149,6 @@ final class ObservatoryBusiness {
         if(build)sourceSurvey=a.surveyStep()==null?state.surveyStep:a.surveyStep();
         var charge=new Charge(activity,scout?null:id,scout?null:instrument.id,cost,balance,spent,sourceSurvey);
         return new Plan(next,charge,loc,hidden,t,exposure,scout?180:instrument.fieldRadiusDeg,
-                scout?1:instrument.lightFactor(),scout?cfg.surveyNoiseFactor:1);
+                scout?collectingAreaRatio(cfg.surveyApertureMm):instrument.lightFactor(),scout?cfg.surveyNoiseFactor:1);
     }
 }

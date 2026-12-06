@@ -52,6 +52,16 @@ class StationJourneyTest(unittest.TestCase):
         self.assertAlmostEqual(journey.view(.8,home)[3][1],0,places=7)
         self.assertEqual(journey.view(1,home)[3],(0,90))
 
+    def test_ellipsoid_journey_reports_normal_latitude_between_recorded_samples(self):
+        route=record(frame(0,0),frame(90,0),math.pi/2,0)
+        route["surfaceTrack"]={"shape":{"aKm":10,"bKm":8,"cKm":6},
+                               "u":{"x":1,"y":0,"z":0},"v":{"x":0,"y":0,"z":1}}
+        journey=StationJourney(route,count(-1,-1))
+        lat,lon,bearing=journey.position(math.pi/4)
+        self.assertAlmostEqual(lat,math.degrees(math.atan(10/6)))
+        self.assertAlmostEqual(lon,0)
+        self.assertAlmostEqual(bearing,0)
+
     def test_midroute_stars_follow_the_observers_horizon(self):
         # A star over longitude zero is due east at departure, at zenith midway, then due west.
         travel=record(frame(0,-45,source=["star:a",90,45,-2,0,0,0]),

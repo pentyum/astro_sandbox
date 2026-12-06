@@ -62,7 +62,7 @@ final class Stars {
     }
     private void add(Star s){s.index=all.size();all.add(s);keys.put(s.key,s);if(s.hip>0)byHip.put(s.hip,s);if(s.host)hosts.add(s);}
     record Eye(Vec p,Vec v,Vec dustOrigin){}
-    record Light(Star source,Vec dir,double g,Double bp,Double rp,Double johnsonV,double diameter,Double radialVelocity){}
+    record Light(Star source,Vec dir,double g,Double bp,Double rp,Double johnsonV,double diameter,Double radialVelocity,double rangeKm){}
     static Vec propagated(Star s,double time){return s.p.add(s.v.mul((time+(2016-s.epoch)*YEAR)/PC_KM));}
     private static Vec emittedOffset(Star s,Eye eye,double t){
         Vec geometric=propagated(s,t).sub(eye.p);
@@ -98,6 +98,9 @@ final class Stars {
         return observe(all,eye,t,limit,field,exclude);
     }
     List<Light> observe(Iterable<Star> candidates,Eye eye,double t,double limit,Filter field,Set<String> exclude){
+        return observe(candidates,eye,t,limit,field,exclude,null);
+    }
+    List<Light> observe(Iterable<Star> candidates,Eye eye,double t,double limit,Filter field,Set<String> exclude,Occultation.Horizon horizon){
         List<Light> found=new ArrayList<>();double[] cached=cache(eye.dustOrigin);
         for(Star s:candidates){
             if(exclude.contains(s.key))continue;
@@ -109,6 +112,8 @@ final class Stars {
                 distMag=5*log10(dist/(s.sun?10:s.d));ray=ray.mul(1/dist);
             }else{ray=s.u.add(s.proper.mul(dt)).unit();dist=Double.POSITIVE_INFINITY;distMag=0;}
             Vec apparent=aberrate(ray,eye.v);if(!field.accept(apparent))continue;
+            boolean below=horizon!=null && horizon.normal().dot(ray)+horizon.offset()<=0;
+            if(below && Double.isFinite(dist) && horizon.height(ray)<=-asin(clamp(s.radius*RS/(dist*PC_KM),0,1)))continue;
             // Original measured extinction caps the possible brightening when available.
             if(Double.isFinite(s.ag)&&s.g+distMag-s.ag>limit+.05)continue;
             double diff=extinctionDelta(s,eye.dustOrigin,cached);
@@ -125,8 +130,9 @@ final class Stars {
             }
             double angularRadius=Double.isFinite(dist)?s.radius*RS/(dist*PC_KM):
                 RS/(10*PC_KM)*sqrt(Bands.flux(g-Bands.extinction(0,s.colour,now)-4.67)/s.spectrum[0]);
+            if(below && !Double.isFinite(dist) && horizon.height(ray)<=-asin(clamp(angularRadius,0,1)))continue;
             found.add(new Light(s,apparent,g,bp,rp,vMag,2*toDegrees(asin(clamp(angularRadius,0,1)))*3600,
-                    s.radialVelocity(eye,ray)));
+                    s.radialVelocity(eye,ray),dist*PC_KM));
         }return found;
     }
     private static double correction(Star s,int band,double old,double now,double ds,double dv){

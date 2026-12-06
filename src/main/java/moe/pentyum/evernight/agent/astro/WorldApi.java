@@ -49,31 +49,53 @@ final class WorldApi {
         GalaxyApi.finite(t,"时刻");var coords=game.rule().resolve(lat,lon);World w=game.world();var objects=Photometry.scene(w,sky.stars.keys.get(w.hostKey()),t);
         Map<String,Vec> positions=new LinkedHashMap<>();positions.put("bary",ZERO);double sunlight=0;
         for(var o:objects){positions.put(o.body().key(),o.p());if(o.body().key().equals(w.stationKey()))sunlight=Photometry.incomingBolometric(o,objects);}
+        Map<String,Axes> surfaceAxes=new HashMap<>();
+        for(var o:objects)if(o.axes()!=null)surfaceAxes.put(o.body().key(),o.axes());
         Body s=w.station();double eq=temp(sunlight,s.bond(),0);
-        var place=objects.stream().filter(o->o.body()==s).findFirst().orElseThrow();
-        Site site=site(s,new State(place.p(),place.v()),t,coords.lat(),coords.lon(),sky.stars.keys.get(w.hostKey()));
+        var apparent=sky.context(w,t,coords.lat(),coords.lon());
+        Site site=apparent.site();
+        var horizon=Occultation.Horizon.at(site.up(),site.state().v());
         Map<String,Object> discs=new HashMap<>();
-        for(var obj:objects){
-            if(obj.body()==s)continue;Vec ray=obj.p().sub(site.state().p());double dist=ray.len(),angular=asin(clamp(obj.body().radiusKm()/dist,0,1));
+        for(var obj:apparent.foreground()){
+            if(obj.body()==s)continue;Vec ray=obj.p().sub(site.state().p());double dist=ray.len(),angular=asin(clamp(obj.boundRadius()/dist,0,1));
             if(angular/RAD*3600<.5)continue;Vec dir=ray.mul(1/dist),enu=Sky.enu(dir,site);double az=enu.lon()*RAD;
             Vec right=site.east().mul(cos(az)).sub(site.north().mul(sin(az))),up=right.cross(dir).unit();
-            List<Map<String,Double>> lamps=new ArrayList<>(),masks=new ArrayList<>();
-            for(var other:objects){if(other.body()==obj.body())continue;
+            double span=tan(angular);
+            var frame=new LimbProjection(dir,right.mul(span),up.mul(span));
+            var limb=LimbProjection.Figure.of(apparent.obs(),obj).project(frame);
+            if(limb==null)continue;
+            var masks=new ArrayList<LimbProjection.Hit>();
+            List<Map<String,Double>> lamps=new ArrayList<>();
+            var incident=Photometry.incidentScene(obj,apparent.scattering().get(obj.body().key()));
+            for(var other:incident){if(other.body()==obj.body())continue;
                 if(other.body().star()&&!obj.body().star()){
-                    Vec incident=other.p().sub(obj.p());double d=incident.len();Vec l=incident.mul(1/d);
-                    double vis=Photometry.visible(obj.p(),other.p(),other.body().radiusKm(),objects,other.body(),obj.body());
+                    Vec lightRay=other.p().sub(obj.p());double d=lightRay.len();Vec l=lightRay.mul(1/d);
+                    double vis=Photometry.visible(obj.p(),other.p(),other.body().radiusKm(),incident,other.body(),obj.body());
                     lamps.add(Map.of("x",l.dot(right),"y",l.dot(up),"z",-l.dot(dir),"weight",vis*other.body().luminosity()*pow(AU_KM/d,2)));
                 }
-                if(other.body()==s)continue;Vec d=other.p().sub(site.state().p());double z=d.len();
-                if(z>=dist||z<=other.body().radiusKm())continue;
-                Vec v=d.mul(1/z);double a=angle(v,dir),r=asin(other.body().radiusKm()/z);if(a>=r+angular)continue;
-                double scale=a<1e-15?0:a/(sin(a)*angular);
-                masks.add(Map.of("x",v.dot(right)*scale,"y",v.dot(up)*scale,"r",r/angular));
             }
-            discs.put(obj.body().key(),Map.of("lamps",lamps,"masks",masks,"distanceKm",dist));
+            for(var other:apparent.foreground()){
+                if(other.body()==s || other.body()==obj.body())continue;
+                Vec sight=other.p().sub(apparent.obs());
+                if(!Occultation.candidate(sight,dir,dist+obj.boundRadius(),sin(angular),cos(angular),other.boundRadius()))continue;
+                var mask=LimbProjection.Figure.of(apparent.obs(),other).project(frame);
+                if(mask!=null)masks.add(mask);
+            }
+            double equiv=asin(clamp(obj.diskRadius(ray)/dist,0,1));
+            var disc=new HashMap<String,Object>(Map.of("lamps",lamps,"masks",masks,"distanceKm",dist,"limb",limb,
+                    "span",span,"boundScale",span/tan(equiv),"angularDiameterArcsec",2*equiv/RAD*3600));
+            if(horizon.height(dir)<angular)disc.put("horizon",new double[]{horizon.normal().dot(dir),
+                    horizon.normal().dot(frame.x()),horizon.normal().dot(frame.y()),horizon.offset()});
+            if(obj.axes()!=null){
+                var shape=obj.body().shape();double bound=shape.aKm();
+                Vec x=shape.unscale(obj.fixed(right)).mul(bound),y=shape.unscale(obj.fixed(up)).mul(bound);
+                Vec z=shape.unscale(obj.fixed(dir.mul(-1))).mul(bound);
+                disc.put("quad",new double[]{x.dot(x),y.dot(y),z.dot(z),x.dot(y),x.dot(z),y.dot(z)});
+            }
+            discs.put(obj.body().key(),disc);
         }
-        if(s.star())return Map.of("discs",discs,"positionsKm",positions);
-        return Map.of("stationFacts",StationFacts.at(w,sky.stars.keys.get(w.hostKey()),t),"discs",discs,"positionsKm",positions,"equilibriumK",eq,"surfaceEstimateK",eq+s.greenhouse(),"incidentEarthFlux",sunlight);
+        if(s.star())return Map.of("discs",discs,"surfaceAxes",surfaceAxes,"positionsKm",positions);
+        return Map.of("stationFacts",StationFacts.at(w,sky.stars.keys.get(w.hostKey()),t),"discs",discs,"surfaceAxes",surfaceAxes,"positionsKm",positions,"equilibriumK",eq,"surfaceEstimateK",eq+s.greenhouse(),"incidentEarthFlux",sunlight);
     }
     @GetMapping("/world/sky") Object ownerSky(@RequestHeader("X-Owner-Key") String token,
             @RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
@@ -120,7 +142,7 @@ final class WorldApi {
             double a=get(v,"aKm",b.orbit().aKm(),1,3e11),e=get(v,"e",b.orbit().e(),0,.95);
             Body parent=w.bodies().stream().filter(q->q.key().equals(b.parent())).findFirst().orElse(null);
             double central=parent==null?w.bodies().stream().filter(Body::star).mapToDouble(Body::massEarth).sum():parent.massEarth();
-            if(parent!=null&&a*(1-e)<parent.radiusKm()+radius)throw WorldFactory.bad("近心点位于母体表面以内");
+            if(parent!=null&&a*(1-e)<parent.surface().aKm()+b.surface().aKm()*(radius/b.radiusKm()))throw WorldFactory.bad("近心点位于母体表面以内");
             if(b.kind().equals("moon")&&parent!=null&&parent.orbit()!=null&&(v.containsKey("aKm")||v.containsKey("e"))){
                 double centralStar=w.bodies().stream().filter(Body::star).mapToDouble(Body::massEarth).sum();
                 double hill=parent.orbit().aKm()*(1-parent.orbit().e())*cbrt(parent.massEarth()/(3*centralStar));
@@ -132,7 +154,8 @@ final class WorldApi {
             Spin spin=new Spin(days,get(v,"tilt",s.tilt(),0,180),get(v,"spinNode",s.node(),-720,720),get(v,"phase",s.phase(),-720,720),
                 get(v,"precessionYears",s.precessionYears(),-1e8,1e8),v.containsKey("tilt")?null:s.poleRa(),v.containsKey("tilt")?null:s.poleDec(),s.raRate(),s.decRate());
             Body changed=new Body(b.key(),b.name(),b.kind(),b.parent(),"customized","基于原局参数的自定义版本",mass,radius,0,0,0,0,0,get(v,"albedo",b.albedo(),0,2),
-                get(v,"bond",b.bond(),0,1),get(v,"greenhouse",b.greenhouse(),0,500),b.colour(),orb,spin);
+                get(v,"bond",b.bond(),0,1),get(v,"greenhouse",b.greenhouse(),0,500),b.colour(),orb,spin)
+                    .withShape(b.surface().scaled(radius/b.radiusKm()));
             out.set(out.indexOf(b),changed);
         }
         var revised=new World(new java.security.SecureRandom().nextLong(),w.hostKey(),w.title(),station,w.solar(),w.backgroundExclusions(),out);

@@ -237,6 +237,9 @@ final class ReplayVideo {
             Files.copy(Objects.requireNonNull(in,"Missing web sky renderer"),canvasModule);
         }
         builder.environment().put("ASTRO_SKY_MODULE",canvasModule.toString());
+        try(var in=ReplayVideo.class.getResourceAsStream("/static/site-globe.js")){
+            Files.copy(Objects.requireNonNull(in,"Missing site globe renderer"),dir.resolve("site-globe.js"));
+        }
         builder.environment().put("ASTRO_MEDIA_COMMAND",json.writeValueAsString(mediaCommand()));
         builder.environment().put("ASTRO_VIDEO_PROGRESS_FILE",dir.resolve("progress.json").toString());
         builder.environment().put("ASTRO_AUDIO_CACHE_DIR",root.resolve("speech-cache").toString());
@@ -311,6 +314,11 @@ final class ReplayVideo {
                     "narrator",profile.cacheIdentity(n,s.durationFactor())));
             for(String k:List.of("gameVersion","agentName","harness","model","modelFamily","stationRule","worldTitle","stationName"))
                 out.writePOJOProperty(k,archive.state().get(k));
+            if(archive.state().containsKey("siteFilm")){
+                out.writePOJOProperty("siteFilm",archive.state().get("siteFilm"));
+                var seeingMap=Seeing.surfaceMap(game);
+                if(seeingMap!=null)out.writePOJOProperty("seeingMap",seeingMap);
+            }
             var opening=stationFrame(game,0,site);
             out.writePOJOProperty("openingSky",opening);
             var model=observerPortraitModel(s.visualGroup(),(String)archive.state().get("modelFamily"),(String)archive.state().get("model"));
@@ -336,7 +344,7 @@ final class ReplayVideo {
                 if(step.type().equals("observation")){
                     if(step.charge()==null||step.charge().activity().equals("survey")){
                         var end=new WorldStore.Coordinates(step.lat(),step.lon());
-                        var journey=ReplayJourney.between(site,end,step.move(),game.world().station().radiusKm());
+                        var journey=ReplayJourney.between(site,end,step.move(),game.world().station().surface());
                         site=end;
                         if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
                     }
@@ -353,6 +361,7 @@ final class ReplayVideo {
         out.writeNumberProperty("angle",journey.travelAngle());
         out.writeNumberProperty("endPhase",journey.finalPhase());
         out.writeNumberProperty("bearing",journey.bearing());
+        if(!journey.track().shape().spherical())out.writePOJOProperty("surfaceTrack",journey.track());
         out.writeArrayPropertyStart("samples");
         for(double phase:journey.phases()){
             if(task!=null&&!rendering(task))throw new java.util.concurrent.CancellationException();

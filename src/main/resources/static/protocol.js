@@ -166,7 +166,7 @@ function matchRuleForm(){
    }catch(error){this.ruleLoadError=error.message;}
   },
   matchRuleInputs:`
-   <template x-for="r in matchRules.filter(r=>filters.gameMode!=='management'||!['timeForwardOnly','allowDaylightObservation'].includes(r.field.key))" :key="r.field.key"><div>
+   <template x-for="r in matchRules.filter(r=>filters.gameMode!=='management'||!r.classicOnly)" :key="r.field.key"><div>
     <template x-if="typeof r.field.defaultValue==='boolean'"><label class="toggle"><span x-text="r.label"></span><input type="checkbox" x-model="filters[r.field.key]"></label></template>
     <template x-if="typeof r.field.defaultValue!=='boolean'"><label><span x-text="r.label"></span><select x-model="filters[r.field.key]"><template x-for="choice in r.field.choices" :key="choice"><option :value="choice" :selected="filters[r.field.key]===choice" x-text="r.choiceLabels[choice]"></option></template></select></label></template>
     <template x-for="p in [r.parameter,...(r.extraParameters||[])].filter(Boolean)" :key="p.key"><label x-show="r.field.key!=='seeingEnabled'||filters.seeingEnabled"><span x-text="p.label"></span><input type="number" step="any" required :disabled="r.field.key==='seeingEnabled'&&!filters.seeingEnabled" :min="p.min" :max="p.max" x-model.number="filters[p.key]"></label></template>

@@ -46,6 +46,25 @@ class SeeingTest {
             assertTrue(near/variance>.95);
         }
     }
+    @Test void filmMapUsesTheObservedSurfaceAndPreservesConstantAndAbsentFields(){
+        var cfg=new Seeing.Config(15,1.5,.4,5);
+        var world=game(9731,1,cfg);
+        var map=Seeing.surfaceMap(world);
+        assertTrue(map.minimum()>0 && map.maximum()>map.minimum());
+        assertEquals(map.width()*map.height(),map.levels().length);
+        for(int y:new int[]{0,83,179,map.height()-1}){
+            for(int x:new int[]{0,124,411,map.width()-1}){
+                double value=sample(world,90-(y+.5)*180/map.height(),-180+(x+.5)*360/map.width());
+                int level=Byte.toUnsignedInt(map.levels()[y*map.width()+x]);
+                assertEquals(255*log(value/map.minimum())/log(map.maximum()/map.minimum()),level,.500001);
+            }
+        }
+        assertNull(Seeing.surfaceMap(game(9731,1,null)));
+        var vacuum=Seeing.surfaceMap(game(9731,.01,cfg));
+        assertEquals(0,vacuum.minimum());assertEquals(0,vacuum.maximum());
+        var uniform=Seeing.surfaceMap(game(9731,1,new Seeing.Config(15,2,0,5)));
+        assertEquals(2,uniform.minimum());assertEquals(2,uniform.maximum());
+    }
     @Test void seeingWidensTheImageAndChangesTheFiveSigmaDepthConsistently(){
         double width=Seeing.widthFactor(2d,1);
         assertEquals(1,Seeing.widthFactor(0d,16));assertEquals(1,Seeing.widthFactor(null,1));

@@ -208,9 +208,9 @@ function spectatorSky(){
    this.status=this.run?'直播中 · '+data.world.title:this.station+'自由浏览 · '+calendar(data.t).replace('T',' ')+' UTC+8';
    for(const b of this.bodies)data.world.skyKeys['body:'+b.key]=b.key;
    rows=data.stars.map(s=>{
-    const key=data.world.skyKeys[s.ref],body=key&&this.bodies.find(b=>b.key===key),dist=key&&data.scene.discs[key]?.distanceKm;
+    const key=data.world.skyKeys[s.ref],disc=data.scene.discs[key];
     return {id:s.ref,az_deg:s.az,alt_deg:s.alt,mag_g:s.mag,display_name:s.name,starLabel:s.starLabel,number:s.number,...s.details,
-     angular_diameter_arcsec:s.details?.angular_diameter_arcsec??(body&&dist?2*Math.asin(Math.min(1,body.radiusKm/dist))*180/Math.PI*3600:null)};
+     angular_diameter_arcsec:s.details?.angular_diameter_arcsec??disc?.angularDiameterArcsec??null};
    });
    if(this.mode==='galaxy'){this.refreshGalaxy();return;}
    this.q='';this.pickName='';viewer.selectedId=null;viewer.queryCone=this.run?data.step:null;this.draw();
@@ -303,7 +303,7 @@ function spectatorSky(){
    const r=this.gameRule;if(!r)return [];
    return [
     ['模式',r.management?'天文台经营模式':'经典模式'],
-    ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['勘测上限',r.management.surveyMaxSeconds+' 秒']]:[]),
+    ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['便携镜口径',r.management.surveyApertureMm+' mm'],['勘测上限',r.management.surveyMaxSeconds+' 秒']]:[]),
     ['大气视宁度',r.seeing?'中位数 '+r.seeing.medianArcsec+'″ · 相关长度 '+r.seeing.correlationDeg+'° · 对数标准差 '+r.seeing.logScatter+' · 逃逸速度阈值 '+r.seeing.escapeThresholdKms+' km/s':'关闭'],
     ['定位误差',r.astrometricNoise?r.astrometrySigmaArcsec+' 角秒（参考每轴）':'关闭'],
     ['开局限定范围',formatLandingScope(r.landingScope)||'未记录'],
@@ -325,7 +325,10 @@ function spectatorSky(){
    try{
     const settings={...this.filters};
     if(settings.gameMode!=='management')delete settings.management;
-    else if(settings.management.fundingMode==='unlimited')settings.management={...settings.management,budget:undefined};
+    else{
+     for(const control of this.matchRules)if(control.classicOnly)delete settings[control.field.key];
+     if(settings.management.fundingMode==='unlimited')settings.management={...settings.management,budget:undefined};
+    }
     const game=await get('/api/watch/games',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
     this.dialog='';await this.selectOpenedGame(game);
    }catch(e){if(e.message.includes('行星目录已更新'))this.landingRangeChanged();this.error=e.message;}finally{this.busy=false;}

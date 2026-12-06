@@ -16,7 +16,7 @@ final class ObservationRules {
     static final NumberParameter FLUX_SIGMA = new NumberParameter(
             "fluxNoisePercent","60 秒曝光时 2 等源的通量相对标准差 / %",1,0,100);
     static final NumberParameter POSITION_SIGMA=new NumberParameter("astrometrySigmaArcsec","参考定位误差 / 角秒（每轴，60 秒）",1,0,60);
-    static final NumberParameter SEEING_LENGTH=new NumberParameter("seeingCorrelationDeg","地表相关长度 / 圆心角（度）",15,.1,180);
+    static final NumberParameter SEEING_LENGTH=new NumberParameter("seeingCorrelationDeg","地表相关长度 / 圆心角（度）",10,.1,180);
     static final NumberParameter SEEING_MEDIAN=new NumberParameter("seeingMedianArcsec","视宁度分布中位数 / 角秒",1.5,.05,20);
     static final NumberParameter SEEING_SCATTER=new NumberParameter("seeingLogScatter","视宁度自然对数的标准差",.4,0,1.5);
     static final NumberParameter SEEING_ESCAPE=new NumberParameter("seeingEscapeKms","大气判定的最低逃逸速度 / km/s",5,.1,100);
@@ -24,6 +24,12 @@ final class ObservationRules {
                    List<NumberParameter> extraParameters) {
         Control(String label,Field<?> field,Map<String,String> choices,String hint,NumberParameter parameter){
             this(label,field,choices,hint,parameter,List.of());
+        }
+        @com.fasterxml.jackson.annotation.JsonProperty public boolean classicOnly(){
+            return switch(field.key()){
+                case "movementMode","revealStartCoordinates","timeForwardOnly","allowDaylightObservation" -> true;
+                default -> false;
+            };
         }
     }
     static final List<Control> CONTROLS = List.of(
@@ -70,9 +76,9 @@ final class ObservationRules {
                 SEEING_LENGTH.resolve(opts==null?null:opts.seeingCorrelationDeg()),SEEING_MEDIAN.resolve(opts==null?null:opts.seeingMedianArcsec()),
                 SEEING_SCATTER.resolve(opts==null?null:opts.seeingLogScatter()),SEEING_ESCAPE.resolve(opts==null?null:opts.seeingEscapeKms())):null;
         return new WorldStore.StationRule(WorldStore.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,
-                operating||rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),!operating&&rules.enabled("allowDaylightObservation"),
+                rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),rules.enabled("allowDaylightObservation"),
                 rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()),rules.enabled("allowWebSearch"),
                 rules.enabled("revealLandingScope"),Population.LandingScope.from(opts),rules.enabled("astrometricNoise"),
-                POSITION_SIGMA.resolve(opts==null?null:opts.astrometrySigmaArcsec()),config,seeing);
+                POSITION_SIGMA.resolve(opts==null?null:opts.astrometrySigmaArcsec()),config,seeing).forNewMatch();
     }
 }

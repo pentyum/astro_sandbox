@@ -30,7 +30,13 @@ export function skyProjection({az,alt,fov},w,h){
   const a=az*rad,p=alt*rad,A=Math.cos(a),B=Math.sin(a),C=Math.cos(p),D=Math.sin(p);
   const f=(w/2)/Math.tan(fov*rad/2);
   const project=(x,y,z)=>{const along=x*A+y*B,depth=along*C+z*D;if(depth<.03)return null;return [w*.5+f*(-x*B+y*A)/depth,h*.5-f*(-along*D+z*C)/depth,depth];};
-  return {project,f,p};
+  // Image of a local tangent, in units of f/depth. Away from the view centre,
+  // local horizontal and vertical directions turn relative to the screen.
+  const tangent=(x,y,z,q)=>{
+   const along=x*A+y*B,depth=along*C+z*D;
+   return [-x*B+y*A-(q[0]-w/2)*depth/f,along*D-z*C-(q[1]-h/2)*depth/f];
+  };
+  return {project,tangent,f,p};
 }
 
 // Use the printed digits, not a JS number: Gaia source IDs exceed integer precision.
@@ -64,7 +70,7 @@ function drawLabels(c,w,h,labels,occupied,fontFamily){
 }
 
 export function drawSky(c,w,h,view){
-  const {project,f,p}=skyProjection(view,w,h),points=[],labels=[];
+  const {project,tangent,f,p}=skyProjection(view,w,h),points=[],labels=[];
   const occupied=[[w*.5-12,h*.5-12,w*.5+12,h*.5+12]];
   const bg=c.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#080e19');bg.addColorStop(.58,'#0d1a29');bg.addColorStop(1,'#152636');c.fillStyle=bg;c.fillRect(0,0,w,h);
   const path=(start,end,step,point)=>{let pen=false;c.beginPath();for(let s=start;s<=end+.001;s+=step){const [aa,pp]=point(s),cp=Math.cos(pp*rad),q=project(cp*Math.cos(aa*rad),cp*Math.sin(aa*rad),Math.sin(pp*rad));if(!q||Math.abs(q[0])>w*6||Math.abs(q[1])>h*7){pen=false;continue;}if(!pen)c.moveTo(q[0],q[1]);else c.lineTo(q[0],q[1]);pen=true;}c.stroke();};
@@ -91,7 +97,11 @@ export function drawSky(c,w,h,view){
    const ang=(r.angular_diameter_arcsec||0)/7200*rad;let size=Math.max(clamp(2.4-.28*mag,.53,4.8),Math.min(h*2,Math.tan(ang)*f/q[2]));
    c.globalAlpha=clamp(1.0-.085*Math.max(0,mag),.47,1);c.fillStyle=col;
    if(b&&size>3&&view.sceneData?.discs?.[b.key]){
-    const texture=view.diskTexture(b,view.sceneData.discs[b.key]);c.drawImage(texture,q[0]-size,q[1]-size,2*size,2*size);
+    const style=view.sceneData.discs[b.key],texture=view.diskTexture(b,style);
+    const az=Math.atan2(s.y,s.x),sa=Math.sin(az),ca=Math.cos(az);
+    const right=tangent(-sa,ca,0,q),down=tangent(s.z*ca,s.z*sa,-Math.hypot(s.x,s.y),q);
+    size*=style.boundScale??1;
+    c.save();c.transform(...right,...down,q[0],q[1]);c.drawImage(texture,-size,-size,2*size,2*size);c.restore();
    }else{c.beginPath();c.arc(q[0],q[1],size,0,ta);c.fill();}
    if(mag<1&&(!b||b.kind==='star')&&size<12){const reach=Math.max(size*2.8,6-mag*.2),g=c.createRadialGradient(q[0],q[1],size*.4,q[0],q[1],reach);g.addColorStop(0,col+'88');g.addColorStop(1,col+'00');c.fillStyle=g;c.fillRect(q[0]-reach,q[1]-reach,reach*2,reach*2);}
    c.globalAlpha=1;

@@ -10,6 +10,12 @@ function describeStation(body, scene, world) {
   ['平均半径', number(body.radiusKm) + ' km'],
   ['质量', number(body.massEarth) + ' M⊕']
  ];
+ if (!star) {
+  const {aKm:a,bKm:b,cKm:c}=body.shape ?? {aKm:body.radiusKm,bKm:body.radiusKm,cKm:body.radiusKm};
+  physical.push(['参考形状',a===c?'球体':a===b?'旋转扁椭球':'三轴椭球'],
+   ['赤道长半轴 a',number(a,8)+' km'],['赤道短半轴 b',number(b,8)+' km'],['极半轴 c',number(c,8)+' km'],
+   ['极扁率 (a−c)/a',number(100*(a-c)/a,6)+'%'],['赤道扁率 (a−b)/a',number(100*(a-b)/a,6)+'%']);
+ }
  if (facts) physical.push(
   ['平均密度', number(facts.densityGcm3, 4) + ' g/cm³'],
   ['表面引力', number(facts.gravityMs2, 4) + ' m/s²'],

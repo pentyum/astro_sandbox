@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Select an ordered same-game cohort. Export private review evidence, not server credentials."""
+from decimal import Decimal
 import argparse
 import gzip
 import hashlib
@@ -89,6 +90,50 @@ def select(args, read):
     return cohort
 
 
+def business_summary(events, config):
+    """Use accepted charges and [start, end) bookings within this run's evidence snapshot."""
+    costs = {name: Decimal(0) for name in ("survey", "build_site", "equip", "exposure")}
+    sites, surveys, changes, boundaries = {}, {}, [], []
+    exposures = 0
+    for entry in events:
+        e = entry["event"]
+        c = e.get("charge")
+        if not c:
+            continue
+        kind, step = c["activity"], entry["step"]
+        costs[kind] += Decimal(str(c["cost"]))
+        if kind == "survey":
+            surveys[step] = {"step":step, "lat":e["lat"], "lon":e["lon"], "seeingArcsec":e.get("seeingArcsec")}
+        elif kind == "build_site":
+            sites[c["siteId"]] = {"siteId":c["siteId"], "builtAt":step, "surveyStep":c.get("surveyStep"),
+                                   "lat":e["lat"], "lon":e["lon"], "telescope":c["telescope"], "exposures":0}
+        elif kind == "equip":
+            site = sites[c["siteId"]]
+            changes.append({"step":step,"siteId":c["siteId"],"from":site["telescope"],"to":c["telescope"]})
+            site["telescope"] = c["telescope"]
+        elif kind == "exposure":
+            start = Decimal(str(e["t"]))
+            end = start + Decimal(str(e["exposureSeconds"]))
+            boundaries.extend(((start, 1), (end, -1)))
+            sites[c["siteId"]]["exposures"] += 1
+            exposures += 1
+    active = peak = 0
+    parallel = previous = Decimal(0)
+    for instant, delta in sorted(boundaries):
+        if active >= 2:
+            parallel += instant - previous
+        active += delta
+        peak = max(peak, active)
+        previous = instant
+    spent = sum(costs.values())
+    limited = config.get("fundingMode", "finite") == "finite"
+    return {"fundingMode":"finite" if limited else "unlimited", "totalSpent":str(spent),
+            "balance":str(Decimal(str(config["budget"])) - spent) if limited else None,
+            "costByActivity":{k:str(v) for k,v in costs.items()}, "surveyCount":len(surveys),
+            "exposureCount":exposures, "peakParallelSites":peak, "parallelSeconds":str(parallel),
+            "surveys":list(surveys.values()), "sites":list(sites.values()), "equipmentChanges":changes}
+
+
 def collect(args):
     read = db_reader(args.project)
     cohort = select(args, read)
@@ -107,6 +152,11 @@ def collect(args):
                    JOIN observatory_game g USING(owner_hash) WHERE g.id='{game}'""")
     if len(raw) != 1:
         raise ValueError("找不到该局唯一的世界设置")
+    world = json.loads(bytes.fromhex(raw[0]))
+    management = (world.get("stationRule") or {}).get("management")
+    if management:
+        for row in cohort:
+            row["operations"] = business_summary(row["events"], management)
     frames = []
     for ref in args.frame:
         source, number = ref.rsplit(":", 1)
@@ -120,7 +170,7 @@ def collect(args):
         def unpack(field):
             return None if field == "NULL" else json.loads(gzip.decompress(bytes.fromhex(field)))
         frames.append({"run": uid, "step": step, "response": unpack(values[0]), "sky": unpack(values[1])})
-    return {"game": game, "sources": sources, "runs": cohort, "world": json.loads(bytes.fromhex(raw[0])),
+    return {"game": game, "sources": sources, "runs": cohort, "world": world,
             "frames": frames}
 
 

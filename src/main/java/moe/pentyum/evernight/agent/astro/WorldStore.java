@@ -76,19 +76,14 @@ class WorldStore {
     record Coordinates(double lat, double lon) {}
     enum Movement { fixed, surface, coordinates }
     record SurfaceMove(Double bearingDeg, Double distanceKm) {
-        Coordinates destination(Coordinates from,double radiusKm){
+        Coordinates destination(Coordinates from,Ellipsoid shape){
             if(bearingDeg==null || distanceKm==null)
                 throw WorldFactory.bad("地表移动需要同时给出方位角 bearingDeg 和距离 distanceKm");
             GalaxyApi.finite(bearingDeg,"移动方位角");
             GalaxyApi.range(distanceKm,0,Double.MAX_VALUE,"移动距离（km）");
-            double arc=(distanceKm % (2*Math.PI*radiusKm))/radiusKm;
-            if(arc==0)return from;
-            double lat=Math.toRadians(from.lat()),lon=Math.toRadians(from.lon()%360);
-            double bearing=Math.toRadians(bearingDeg%360);
-            Vec up=Vec.polar(lon,lat),north=Vec.polar(lon,lat+Math.PI/2),east=new Vec(-Math.sin(lon),Math.cos(lon),0);
-            Vec along=north.mul(Math.cos(bearing)).add(east.mul(Math.sin(bearing)));
-            Vec next=up.mul(Math.cos(arc)).add(along.mul(Math.sin(arc)));
-            return new Coordinates(next.lat(),Math.IEEEremainder(next.lon(),360));
+            var track=SurfaceTrack.directed(shape,from,bearingDeg);
+            double phase=track.phase(distanceKm);
+            return phase==0?from:track.site(phase);
         }
     }
     record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly,
@@ -114,6 +109,11 @@ class WorldStore {
             this(allow?Movement.coordinates:Movement.fixed,lat,lon,timeForwardOnly,true,false);
         }
         boolean allowStationMove(){return movementMode!=Movement.fixed;}
+        StationRule forNewMatch(){
+            if(management==null)return this;
+            return new StationRule(Movement.surface,lat,lon,true,false,false,photometricNoise,fluxNoisePercent,
+                    allowWebSearch,revealLandingScope,landingScope,astrometricNoise,astrometrySigmaArcsec,management,seeing);
+        }
         AgentRule forAgent(){
             return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,
                     timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent,allowWebSearch,
@@ -128,11 +128,11 @@ class WorldStore {
             return new StationRule(movementMode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,
                     photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,scope,astrometricNoise,astrometrySigmaArcsec,management,seeing);
         }
-        Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,double radiusKm){
+        Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,Ellipsoid shape){
             if(move!=null){
                 if(movementMode!=Movement.surface||latitude!=null||longitude!=null)
                     throw WorldFactory.bad("仅按地表距离移动时可使用 move，且不能同时指定 lat 或 lon");
-                return move.destination(previous,radiusKm);
+                return move.destination(previous,shape);
             }
             if(latitude==null&&longitude==null)return previous;
             if(movementMode==Movement.surface || movementMode==Movement.fixed&&hidden)
@@ -179,7 +179,9 @@ class WorldStore {
         return persist(w,rule,true);
     }
     private Opening persist(World w,StationRule rule,boolean listed){
-        ObjectNode snapshot=json.valueToTree(factory.forNewGame(w));
+        // A new room cloned from a historical archive gets today's mode constraints.
+        rule=rule.forNewMatch();
+        ObjectNode snapshot=json.valueToTree(factory.withShapes(factory.forNewGame(w)));
         snapshot.put("gameVersion",version);
         snapshot.set("stationRule",json.valueToTree(rule));
         String owner=token(),invite=token(),password=listed?token():owner;
@@ -234,6 +236,8 @@ class WorldStore {
         ObjectNode node=(ObjectNode)json.readTree(settings);
         var saved=node.get("stationRule");
         if(saved instanceof ObjectNode rules){
+            if(rules.get("management") instanceof ObjectNode business && !business.hasNonNull("surveyApertureMm"))
+                business.put("surveyApertureMm",ObservatoryBusiness.REFERENCE_APERTURE_MM); // Historical surveys used unit collecting area.
             if(!rules.has("timeForwardOnly"))rules.put("timeForwardOnly",false);
             if(!rules.has("movementMode"))rules.put("movementMode",rules.path("allowStationMove").asBoolean(true)?"coordinates":"fixed");
             if(!rules.has("revealStartCoordinates"))rules.put("revealStartCoordinates",true);

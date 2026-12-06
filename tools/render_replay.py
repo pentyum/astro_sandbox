@@ -22,9 +22,11 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
+from icu import Locale, RuleBasedNumberFormat, URBNFRuleSetTag
 from PIL import Image, ImageDraw, ImageOps
 from replay_canvas import Camera, browser_executable, web_canvas
 from replay_layout import paginate
+from replay_seeing import seeing_panel
 from replay_style import BLACK, MUTED, PANEL as SURFACE, PAPER, RULE, SIGNAL, WHITE, fitted, font, write
 from replay_speech import HZ, audio_segments, spoken_text
 from replay_media import run as media_run
@@ -116,6 +118,10 @@ class StationJourney:
         cb, sb = math.cos(math.radians(self.bearing)), math.sin(math.radians(self.bearing))
         self.up = (cs*cl, cs*sl, sn)
         self.along = (-sn*cl*cb-sl*sb, -sn*sl*cb+cl*sb, cs*cb)
+        self.axes = (1.,1.,1.)
+        if track := record.get("surfaceTrack"):
+            self.axes = tuple(track["shape"][k] for k in ("aKm","bKm","cKm"))
+            self.up,self.along = (tuple(track[key][k] for k in "xyz") for key in ("u","v"))
         # Transport the camera with the route (also across a pole), returning it gently
         # to the geographic heading by arrival rather than flipping north in one frame.
         _, _, end_bearing = self.position(self.end_phase)
@@ -123,8 +129,8 @@ class StationJourney:
 
     def position(self, phase):
         c, s = math.cos(phase), math.sin(phase)
-        x, y, z = (a*c + b*s for a,b in zip(self.up,self.along))
-        dx, dy, dz = (b*c - a*s for a,b in zip(self.up,self.along))
+        x, y, z = ((a*c+b*s)/axis for a,b,axis in zip(self.up,self.along,self.axes))
+        dx, dy, dz = ((b*c-a*s)*axis for a,b,axis in zip(self.up,self.along,self.axes))
         lon = math.atan2(y,x)
         lat = math.atan2(z,math.hypot(x,y))
         east = -math.sin(lon)*dx + math.cos(lon)*dy
@@ -178,6 +184,13 @@ class Page:
     journey: StationJourney | None = None
     exposure_ms: int = 0
     unmetered: int = 0
+    board_step: int = 0
+    telescope_index: int | None = None
+    seeing_map: bool = False
+
+    @property
+    def uses_sky(self):
+        return self.telescope_index is None and not self.seeing_map
 
 
 def rule_narration(rule):
@@ -188,7 +201,7 @@ def rule_narration(rule):
         funding = ("本局使用无限经费，按每位观测者的累计支出计分" if business.get("fundingMode") == "unlimited"
                    else f"每位观测者的初始经费为{business['budget']}")
         sentences.append(f"天文台经营模式。{funding}，每个台址建站费为{business['buildCost']}。")
-    if seeing := rule.get("seeing"):
+    if not business and (seeing := rule.get("seeing")):
         sentences.append(f"模拟大气视宁度，地表相关长度为{seeing['correlationDeg']}度，视宁度分布中位数为{seeing['medianArcsec']}角秒。")
     if rule.get("astrometricNoise"):
         sentences.append(f"启用定位误差，每轴参考标准差为{rule['astrometrySigmaArcsec']}角秒。")
@@ -222,6 +235,76 @@ def rule_narration(rule):
     return "本局规则。" + "".join(sentences)
 
 
+def telescope_number(value):
+    return format(Decimal(str(value)).normalize(), "f")
+
+
+def telescope_catalogue(management):
+    installed = management.get("telescopes") or []
+    survey_keys = ("surveyMaxSeconds", "surveyNoiseFactor", "surveyPerSecond")
+    if not all(management.get(key) is not None for key in survey_keys):
+        return installed
+    # Video manifests exported before apertures were configurable used a 100 mm survey instrument.
+    portable = {"name": "便携望远镜", "apertureMm": management.get("surveyApertureMm",100), "fieldRadiusDeg": 180,
+                "price": 0, "perSecond": management["surveyPerSecond"],
+                "surveyMaxSeconds": management["surveyMaxSeconds"], "surveyNoiseFactor": management["surveyNoiseFactor"]}
+    return [portable, *installed]
+
+
+def telescope_introduction(scopes, index):
+    scope = scopes[index]
+    name = " ".join(scope["name"].split())
+    aperture = telescope_number(scope["apertureMm"])
+    radius = telescope_number(scope["fieldRadiusDeg"])
+    price = telescope_number(scope["price"])
+    rate = telescope_number(scope["perSecond"])
+    if "surveyMaxSeconds" in scope:
+        limit = telescope_number(scope["surveyMaxSeconds"])
+        noise = telescope_number(scope["surveyNoiseFactor"])
+        return (f"开局自带一台{aperture}毫米口径的便携望远镜，用于勘测候选台址。仅用G波段，"
+                f"查询半径最大{radius}度。单次最多曝光{limit}秒，每秒花费{rate}经费，勘测误差倍率为{noise}。")
+    first = int("surveyMaxSeconds" in scopes[0])
+    count, number = len(scopes)-first, index-first+1
+    if count == 1:
+        lead = f"本局可选一款台址望远镜，是{name}。"
+    elif number == 1:
+        amount = "两" if count == 2 else RuleBasedNumberFormat(URBNFRuleSetTag.SPELLOUT, Locale("zh_CN")).format(count)
+        lead = f"以下为{amount}款台址望远镜。第1款是{name}。"
+    elif number == count:
+        lead = f"最后一款是{name}。"
+    else:
+        lead = f"第{number}款是{name}。"
+    description = (f"{lead}口径{aperture}毫米，视场半径{radius}度。"
+                   f"购置需要{price}经费，曝光每秒花费{rate}。")
+    others = [other for i, other in enumerate(scopes) if i != index and "surveyMaxSeconds" not in other]
+    if others and all(scope["fieldRadiusDeg"] > other["fieldRadiusDeg"] for other in others):
+        description += "它是本局视场最宽的台址望远镜，适合搜索大范围天区。"
+    if others and all(scope["apertureMm"] > other["apertureMm"] for other in others):
+        description += "它是本局口径最大的台址望远镜，适合追踪较暗的目标。"
+    return description
+
+
+def seeing_introduction(surface, config):
+    if surface:
+        text = "以下为本局视宁度分布图。"
+        if surface["maximum"] == 0:
+            text += "这个天体没有大气造成的星像展宽，各地均为零角秒。"
+        elif surface["minimum"] == surface["maximum"]:
+            text += f"各地视宁度相同，均为{telescope_number(surface['minimum'])}角秒。"
+        else:
+            text += "颜色表示天顶视宁度，数值越小，星像越清晰。"
+    else:
+        text = "此存档未记录视宁度分布图。" if config else "本局未启用视宁度模拟。"
+    if config:
+        text += f"地表相关角距为{telescope_number(config['correlationDeg'])}度。"
+        if surface and surface["maximum"]>surface["minimum"]:
+            text += "相隔这个角距，对数视宁度的预期相关系数约为0.37。"
+        text += (f"模型中位数为{telescope_number(config['medianArcsec'])}角秒，"
+                 f"自然对数标准差为{telescope_number(config['logScatter'])}。"
+                 f"逃逸速度达到每秒{telescope_number(config['escapeThresholdKms'])}千米的天体计入大气展宽。")
+    return text
+
+
 def opening_pages(job, sky):
     harness = " ".join(field(job, "harness").split())
     model = " ".join(field(job, "model").split())
@@ -239,6 +322,17 @@ def opening_pages(job, sky):
     for heading, text in sections:
         for block in paginate(text, font(23)):
             pages.append(Page(0, 0, "opening", heading, block.lines, block.text, sky, speaker="narrator"))
+    management = (job.get("stationRule") or {}).get("management") or {}
+    scopes = telescope_catalogue(management)
+    for index in range(len(scopes)):
+        for block in paginate(telescope_introduction(scopes, index), font(23)):
+            pages.append(Page(0, 0, "opening", "望远镜介绍", block.lines, block.text, sky,
+                              speaker="narrator", telescope_index=index))
+    if management:
+        text = seeing_introduction(job.get("seeingMap"), job["stationRule"].get("seeing"))
+        for block in paginate(text, font(23)):
+            pages.append(Page(0, 0, "opening", "视宁度分布", block.lines, block.text, sky,
+                              speaker="narrator", seeing_map=True))
     for number, page in enumerate(pages, 1):
         page.page_no, page.pages = number, len(pages)
     return pages
@@ -278,9 +372,13 @@ def storyboard(job):
                 previous_site = station_site(row)
             last_sky = read_sky(row, step)
             skies[step] = last_sky
-        pages = step_pages(row, step, index, kind, last_sky, skies, previous_step, movement)
+        film = job.get("siteFilm")
+        dispatch = operation_narration(film["moments"][index], row) if film else None
+        pages = step_pages(row, step, index, kind, last_sky, skies, previous_step, movement, dispatch)
         for page in pages:
-            if page.speaker == "narrator":
+            moving = page.heading == "观测站移动" and page.speaker == "narrator"
+            page.board_step = index
+            if moving:
                 page.journey = journey
                 page.sky = journey.destination if journey else before_sky
                 page.exposure_ms, page.unmetered = before_exposure
@@ -354,7 +452,28 @@ def cited_targets(row, last_sky, skies):
     return targets
 
 
-def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, movement=None):
+def operation_narration(moment, row):
+    activity = moment["activity"]
+    if activity not in ("build_site", "equip", "exposure", "survey"):
+        return None
+    site = f"第{moment['siteId']}号台址" if moment.get("siteId") else ""
+    instrument = moment.get("instrument") or ""
+    if activity == "build_site":
+        source = (row.get("charge") or {}).get("surveyStep")
+        location = f"在第{source}步勘测的位置" if source is not None else "在勘测点"
+        text = f"观测者{location}建立了{site}，安装{instrument}。"
+    elif activity == "equip":
+        text = f"观测者为{site}换装了{instrument}。"
+    else:
+        duration = spoken_number(row["exposureSeconds"])
+        text = (f"观测者调度{site}的{instrument}进行{row.get('band') or 'G'}波段曝光，时长{duration}秒。"
+                if activity == "exposure" else f"观测者使用便携仪器勘测，曝光{duration}秒。")
+    if moment.get("cost") is not None:
+        text += f"本次支出{moment['cost']}。"
+    return text
+
+
+def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, movement=None, dispatch=None):
     pages = []
     title = TYPES.get(kind, "记录")
     targets = cited_targets(row, last_sky, skies)
@@ -405,6 +524,9 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
         content = (f"方位角 {fmt(last_sky.az)}°，高度角 {fmt(last_sky.alt)}°，查询半径 {fmt(last_sky.radius)}°。"
                    if kind == "observation" else "这一步没有文字记录。")
         add_pages(title, content)
+    if dispatch:
+        pages[:0] = [Page(step, index, kind, "台址调度", block.lines, block.text, last_sky, speaker="narrator")
+                     for block in paginate(dispatch, font(23))]
     if movement:
         pages[:0] = [Page(step, index, kind, "观测站移动", block.lines, block.text, last_sky, speaker="narrator")
                      for block in paginate(movement, font(23))]
@@ -557,32 +679,44 @@ def fit_field(draw, x, baseline, value, width, size, *, keep_suffix=False):
     write(draw, x, baseline, value, size, width=width)
 
 
-def overlay(page, job, steps, serial, total, sky_canvas, site=None):
-    im = Image.new("RGB", SIZE, PAPER)
+GLOBE_SIZE = 204
+GLOBE_ORIGIN = (602, 157)
+ACTIVITIES = {"survey":"便携勘测", "exposure":"台址曝光", "build_site":"建立台址", "equip":"更换设备",
+              "opening":"开局", "movement":"观测站移动", **{k:v for k,v in TYPES.items() if k not in ("build_site","equip")}}
+
+
+def business_panel(im, sky_canvas, film, moment, page, rule):
     draw = ImageDraw.Draw(im)
-    x0, y0 = ORIGIN
-    sx, sy, sw, sh = PANEL
-    right, bottom = sx+sw, sy+sh
-    opening = page.kind == "opening"
-    narrator = page.speaker == "narrator"
+    draw.rectangle((32,147,821,640),fill=SURFACE)
+    im.paste(sky_canvas.resize((550,324),Image.Resampling.LANCZOS),(32,155))
+    draw.line((590,151,590,480),fill=RULE)
+    count_sites = sum(s["builtAt"] <= moment["step"] for s in film["sites"])
+    write(draw,610,390,"台址分布",22,WHITE,"bold")
+    write(draw,610,418,f"已建 {count_sites} 座",17,MUTED)
+    write(draw,610,445,"金线 / 几何晨昏线",14,MUTED)
+    write(draw,610,470,"黄点 / 本步　空心 / 背面",14,MUTED)
+    draw.line((44,492,810,492),fill=RULE)
+    action = ACTIVITIES.get(moment["activity"],"记录")
+    if moment.get("siteId"):
+        action += f"　#{moment['siteId']}　{moment['instrument']}"
+    fit_field(draw,46,547,action,545,27)
+    if moment["activity"] == "opening":
+        movement = {"surface":"按方位和地表距离移动", "coordinates":"按经纬度移动", "fixed":"固定站点"}
+        notes = [movement.get(rule.get("movementMode")), "起点经纬度公开" if rule.get("revealStartCoordinates") else "起点经纬度隐藏",
+                 "时间只可持平或前进" if rule.get("timeForwardOnly") else "可调整观测时间"]
+        write(draw,46,600,"　·　".join(filter(None,notes)),16,MUTED,width=750)
+    elif moment["activity"] in ("survey","exposure") and page.sky:
+        sky=page.sky
+        write(draw,46,600,f"{field(sky.meta,'band')} 波段　 方位 {fmt(sky.az)}°　高度 {fmt(sky.alt)}°　视场半径 {fmt(sky.radius)}°",16,MUTED,width=540)
+    if moment["step"] and moment.get("seeing") is not None:
+        write(draw,610,545,"台址视宁度",16,MUTED)
+        fit_field(draw,610,600,f"{moment['seeing']:.3g}″",180,24)
 
-    # Masthead. Both version stamps and the observer identity stay above the film.
-    mark = observatory_mark()
-    im.paste(mark, (x0,26), mark)
-    write(draw, x0+63, 31, "// PROTOSTAR OBSERVATORY", 13, MUTED, "label")
-    write(draw, x0+63, 72, "长夜月 / 原星观测台", 34, WHITE, "bold")
-    for x, label, key in ((504, "当前版本", "renderVersion"), (662, "对局版本", "gameVersion")):
-        draw.line((x, 29, x, 73), fill=RULE)
-        write(draw, x+13, 41, label, 14, MUTED)
-        fit_field(draw, x+13, 70, version_string(job, key), 133, 23)
-    model, harness = field(job, "model"), field(job, "harness")
-    badge = model_icon(field(job, "modelFamily"), model)
-    im.paste(badge, (sx, 25), badge)
-    for y, label, value in ((30, "观测者", field(job, "agentName")), (52, "MODEL", model), (74, "HARNESS", harness)):
-        write(draw, sx+62, y, label, 13, MUTED, "label")
-        fit_field(draw, sx+150, y+1, value or "未登记", sw-150, 18, keep_suffix=True)
-    draw.line((x0, 87, right, 87), fill=RULE)
 
+def sky_panel(im, draw, page, job, sky_canvas):
+    x0,y0 = ORIGIN
+    _,sy,_,height = PANEL
+    bottom = sy + height
     # Instrument viewport. Place readouts in the rails outside the sky projection.
     draw.rectangle((x0, sy, x0+MAP[0]-1, y0-1), fill=SURFACE)
     write(draw, x0+14, sy+28, "// SKY", 13, MUTED, "label")
@@ -619,6 +753,96 @@ def overlay(page, job, steps, serial, total, sky_canvas, site=None):
     elif page.sky:
         write(draw, x0+14, rail+20, "地平坐标系", 14, MUTED)
 
+
+TELESCOPES_PER_SCREEN = 5
+
+
+def telescope_panel(draw, scopes, active):
+    left, right, top = ORIGIN[0], ORIGIN[0]+MAP[0], PANEL[1]
+    bottom = top+PANEL[3]
+    draw.rectangle((left,top,right-1,bottom-1),fill=SURFACE)
+    first = active // TELESCOPES_PER_SCREEN * TELESCOPES_PER_SCREEN
+    stop = min(first+TELESCOPES_PER_SCREEN,len(scopes))
+    write(draw,left+18,top+44,"本局望远镜",30,WHITE,"bold")
+    write(draw,right-18,top+41,f"{active+1:02d} / {len(scopes):02d}",20,MUTED,"label",align="right")
+    # Column ends are shared by the headers and right-aligned numeric values.
+    columns = ((418,"口径 / mm","apertureMm"),(538,"视场半径 / °","fieldRadiusDeg"),
+               (665,"购置经费","price"),(802,"经费 / 秒","perSecond"))
+    write(draw,left+20,top+92,"设备名称 / 代号",16,MUTED)
+    for x,title,_ in columns:
+        write(draw,x,top+92,title,16,MUTED,align="right")
+    draw.line((left+14,top+105,right-14,top+105), fill=RULE)
+    for i in range(first,stop):
+        scope=scopes[i]
+        y=top+112+(i-first)*76
+        if i==active:
+            draw.rectangle((left+8,y,right-8,y+72),fill="#35382a")
+            draw.rectangle((left+8,y,left+12,y+72),fill=SIGNAL)
+        ink=SIGNAL if i==active else WHITE
+        write(draw,left+22,y+32," ".join(scope["name"].split()),23,ink,"bold",width=247)
+        portable = "surveyMaxSeconds" in scope
+        detail = "开局自带 · G 波段" if portable else scope["id"]
+        write(draw,left+23,y+55,detail,15,MUTED,width=247)
+        for x,_,key in columns:
+            value=telescope_number(scope[key])
+            size=22 if font(22).getlength(value)<=108 else 16
+            write(draw,x,y+45,value,size,ink,width=112,align="right")
+        draw.line((left+15,y+75,right-15,y+75),fill=RULE)
+    current = scopes[active]
+    if "surveyMaxSeconds" in current:
+        limit = telescope_number(current["surveyMaxSeconds"])
+        noise = telescope_number(current["surveyNoiseFactor"])
+        note = f"便携勘测  ·  单次曝光上限 {limit} 秒  ·  误差倍率 {noise} 倍  ·  视场列为最大查询半径"
+    else:
+        note = "建站另计台址费，换机按新设备的购置价计费。"
+    write(draw,left+18,bottom-16,note,15,MUTED)
+
+
+def overlay(page, job, steps, serial, total, sky_canvas, site=None):
+    im = Image.new("RGB", SIZE, PAPER)
+    draw = ImageDraw.Draw(im)
+    x0, y0 = ORIGIN
+    sx, sy, sw, sh = PANEL
+    right, bottom = sx+sw, sy+sh
+    opening = page.kind == "opening"
+    narrator = page.speaker == "narrator"
+
+    # Masthead. Both version stamps and the observer identity stay above the film.
+    mark = observatory_mark()
+    im.paste(mark, (x0,26), mark)
+    write(draw, x0+63, 31, "// PROTOSTAR OBSERVATORY", 13, MUTED, "label")
+    write(draw, x0+63, 72, "长夜月 / 原星观测台", 34, WHITE, "bold")
+    for x, label, key in ((504, "当前版本", "renderVersion"), (662, "对局版本", "gameVersion")):
+        draw.line((x, 29, x, 73), fill=RULE)
+        write(draw, x+13, 41, label, 14, MUTED)
+        fit_field(draw, x+13, 70, version_string(job, key), 133, 23)
+    model, harness = field(job, "model"), field(job, "harness")
+    badge = model_icon(field(job, "modelFamily"), model)
+    im.paste(badge, (sx, 25), badge)
+    for y, label, value in ((30, "观测者", field(job, "agentName")), (52, "MODEL", model), (74, "HARNESS", harness)):
+        write(draw, sx+62, y, label, 13, MUTED, "label")
+        fit_field(draw, sx+150, y+1, value or "未登记", sw-150, 18, keep_suffix=True)
+    draw.line((x0, 87, right, 87), fill=RULE)
+
+    film = job.get("siteFilm")
+    moment = film["moments"][page.board_step] if film else None
+    if not page.uses_sky:
+        management = job["stationRule"]["management"]
+        if page.seeing_map:
+            seeing_panel(im,draw,job.get("seeingMap"),job["stationRule"].get("seeing"))
+        else:
+            telescope_panel(draw,telescope_catalogue(management),page.telescope_index)
+        if moment is None:
+            moment = {"t":0,"spent":0,"balance":management.get("budget")}
+    else:
+        sky_panel(im,draw,page,job,sky_canvas)
+    if film and page.uses_sky:
+        if page.speaker=="narrator" and page.heading=="观测站移动":
+            before=film["moments"][page.board_step-1]
+            moment={**moment,"activity":"movement","cost":None,"spent":before["spent"],"balance":before.get("balance"),
+                    "lat":None,"lon":None,"seeing":None}
+        business_panel(im, sky_canvas, film, moment, page, job.get("stationRule") or {})
+
     # The transcript is set on a shared baseline with the original portrait treatment.
     draw.rectangle((sx, sy, right-1, bottom-1), fill=SURFACE)
     if not narrator and (portrait := job.get("portraitLayer")) is not None:
@@ -638,8 +862,10 @@ def overlay(page, job, steps, serial, total, sky_canvas, site=None):
     for i, line in enumerate(page.lines):
         write(draw, inner, sy+178+i*36, line, 23)
     draw.line((inner, bottom-77, right-25, bottom-77), fill=RULE)
-    if page.sky:
+    if page.uses_sky and page.sky and not (opening and moment and not (job.get("stationRule") or {}).get("revealStartCoordinates")):
         lat, lon = site if site is not None else (page.sky.meta.get("lat"), page.sky.meta.get("lon"))
+        if moment and moment.get("lat") is not None:
+            lat,lon=moment["lat"],moment["lon"]
         loc = f"纬度 {fmt(lat,2)}°   /   经度 {fmt(lon,2)}°"
         write(draw, inner, bottom-48, loc, 15)
     write(draw, inner, bottom-18, "记录页", 14, MUTED)
@@ -647,13 +873,18 @@ def overlay(page, job, steps, serial, total, sky_canvas, site=None):
 
     # Footer metrics. Match the two upper columns and measure long historical values.
     draw.line((x0, 655, right, 655), fill=RULE)
-    for x, label, value in (
-        (x0, "模拟时刻" if page.sky and page.sky.meta.get("stationView") else "观测时刻",
-         observation_time(page.sky.meta.get("t")) if page.sky else "—"),
-        (440, "累计曝光", exposure_caption(page).removeprefix("累计曝光  ")),
-    ):
-        write(draw, x, 675, label, 14, MUTED)
-        fit_field(draw, x, 702, value, 386, 23)
+    if moment:
+        metrics = ((x0,232,"调度时刻",observation_time(moment["t"])),
+                   (280,153,"本步费用",str(moment["cost"]) if moment.get("cost") is not None else "—"),
+                   (456,158,"累计支出",str(moment["spent"])),
+                   (640,166,"剩余经费",str(moment["balance"]) if moment.get("balance") is not None else "无限"))
+    else:
+        clock = "模拟时刻" if page.sky and page.sky.meta.get("stationView") else "观测时刻"
+        metrics = ((x0,386,clock,observation_time(page.sky.meta.get("t")) if page.sky else "—"),
+                   (440,386,"累计曝光",exposure_caption(page).removeprefix("累计曝光  ")))
+    for x,width,label,value in metrics:
+        write(draw,x,675,label,14,MUTED)
+        fit_field(draw,x,702,value,width,23)
     write(draw, sx, 677, "回放进度", 15, MUTED)
     write(draw, right, 677, f"{page.index:02d} / {steps:02d} 步", 17, WHITE, "bold", align="right")
     draw.rectangle((sx, 692, right-1, 699), fill=SURFACE)
@@ -857,18 +1088,25 @@ def page_shots(page, previous, seconds, frames, fps, canvas, transition_frames):
 
 
 def video_clip(canvas, work, page, previous, job, steps, serial, total, frames, fps, transition_frames, encoder,
-               part=0, speech_samples=None):
+               part=0, speech_samples=None, start_frame=0):
     path = work / f"scene-{serial:05}-{part:03}.mp4"
     shift = min(transition_frames, frames - 1) if different_view(previous, page) else 0
     if page.journey:
         start = math.ceil(LEAD_SAMPLES * fps / HZ)
         shift = min(frames-1, math.ceil((LEAD_SAMPLES + speech_samples) * fps / HZ))
-    cmd = encoder.command(fps, frames, frames - shift - 1) + [str(path)]
+    film = job.get("siteFilm") if page.uses_sky else None
+    moving = page.speaker == "narrator" and page.heading == "观测站移动"
+    globes = canvas.globe_frames(page.board_step,start_frame,frames,fps,moving) if film else None
+    if not page.uses_sky:
+        shift = 0
+    cmd = encoder.command(fps, frames, 0 if film else frames - shift - 1) + [str(path)]
     with tempfile.TemporaryFile() as errors:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errors)
         try:
-            for k in range(shift + 1):
-                if page.journey:
+            for k in range(frames if film else shift + 1):
+                if not page.uses_sky:
+                    frame = overlay(page,job,steps,serial,total,None)
+                elif k <= shift and page.journey:
                     progress = max(0,(k-start)/max(1,shift-start))
                     u = progress*progress*(3-2*progress)
                     left,right,mix,site,camera = page.journey.view(u,page.camera)
@@ -877,18 +1115,22 @@ def video_clip(canvas, work, page, previous, job, steps, serial, total, frames, 
                     else:
                         cur = canvas.station_image(left,right,camera,mix,site)
                     frame = overlay(page,job,steps,serial,total,cur,site)
-                    proc.stdin.write(frame.tobytes())
-                    continue
-                # The final frame of the preceding clip is already at fraction zero.
-                f = (k + 1) / (shift + 1)
-                smooth = f * f * (3 - 2 * f)
-                camera = (
-                    previous.camera.blend(page.camera, smooth) if k < shift else page.camera
-                )
-                cur = sky_image(canvas, page.sky, camera, page.focus, page.kind == "opening", previous, smooth)
-                # Announce the new lock only once the camera has reached it.
-                shown = replace(page, focus=None) if page.focus and k < shift else page
-                frame = overlay(shown, job, steps, serial, total, cur)
+                elif k <= shift:
+                    # The final frame of the preceding clip is already at fraction zero.
+                    f = (k + 1) / (shift + 1)
+                    smooth = f * f * (3 - 2 * f)
+                    camera = (
+                        previous.camera.blend(page.camera, smooth) if k < shift else page.camera
+                    )
+                    cur = sky_image(canvas, page.sky, camera, page.focus, page.kind == "opening", previous, smooth)
+                    # Announce the new lock only once the camera has reached it.
+                    shown = replace(page, focus=None) if page.focus and k < shift else page
+                    frame = overlay(shown, job, steps, serial, total, cur)
+                if film:
+                    globe=next(globes)
+                    x,y=GLOBE_ORIGIN
+                    frame.paste(SURFACE,(x,y,x+GLOBE_SIZE,y+GLOBE_SIZE))
+                    frame.paste(globe,GLOBE_ORIGIN,globe)
                 proc.stdin.write(frame.tobytes())
             proc.stdin.close()
             if proc.wait():
@@ -934,7 +1176,10 @@ def render(input_file, output_file, fps):
         progress.report("video", 0)
         clips = []
         with web_canvas(work, MAP, browser) as canvas, (work / "track.pcm").open("wb") as track:
+            if job.get("siteFilm"):
+                canvas.load_globe(job["siteFilm"],GLOBE_SIZE)
             previous = None
+            movie_frame = 0
             for i, (page, voice) in enumerate(zip(pages, voices)):
                 # The movie and concatenated PCM track use the same exact integer frame clock.
                 size, speech_samples = append_audio(voice, track, page, fps)
@@ -947,7 +1192,8 @@ def render(input_file, output_file, fps):
                                        round(transition_seconds * fps))
                 for part, (length, transition, state) in enumerate(shots):
                     path = video_clip(canvas, work, state, previous, job, steps, i, len(pages), length, fps,
-                                      transition, encoder, part, speech_samples)
+                                      transition, encoder, part, speech_samples, movie_frame)
+                    movie_frame += length
                     clips.extend([f"file '{path.name}'", f"duration {length / fps:.9f}"])
                     previous = state
                 progress.report("video", i + 1)

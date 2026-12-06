@@ -44,7 +44,7 @@ final class AgentRulebook {
         }
         lines.add(switch(r.movementMode()){
             case fixed -> "站点固定，沿用起点观测。";
-            case surface -> "按地表距离移动，使用 --bearing-deg（从北向东的初始方位角）和 --distance-km。HTTP 使用 move.bearingDeg 与 move.distanceKm。";
+            case surface -> "按地表距离移动，使用 --bearing-deg（从北向东的初始方位角）和 --distance-km。路径沿天体中心截面，距离取截椭圆弧长。HTTP 使用 move.bearingDeg 与 move.distanceKm。";
             case coordinates -> "可以移动至指定经纬度，使用 --lat、--lon（北纬、东经为正）。";
         });
         lines.add(r.revealStartCoordinates()?"起点纬度 "+r.lat()+"°，东经 "+r.lon()+"°。":"起始经纬度保密。");
@@ -73,7 +73,7 @@ final class AgentRulebook {
         if(r.management()==null)lines.add("省略 --t 时沿用上次观测时刻，首次为 0。例如 python astro.py observe --az 180 --alt 35 --radius 20 --band V --exposure-seconds 60。");
         else lines.add("便携仪器限 G 波段，曝光上限 "+r.management().surveyMaxSeconds()+" 秒；默认取其上限与 60 秒中的较小值。正式观测加 --site 台址编号，视场受设备限制。省略时刻自动选取运行时钟和设备空闲时刻中的较晚者。");
         lines.add("每帧一个波段，--band 支持 G、BP、RP、V（Johnson V，Vega 星等），省略为 G。只有对应的 mag_g、mag_bp、mag_rp 或 mag_v 有读数。缺少该波段数据的源会省略；V 波段缺测也会导致非检出。");
-        lines.add("方向为 az_deg、alt_deg。radial_velocity_kms 以远离为正，angular_diameter_arcsec 是角直径，illuminated_fraction 是可见亮面比例，spectral_type 是光谱型。可选字段为 null 表示缺测。自行用多时刻坐标推断。");
+        lines.add("方向为 az_deg、alt_deg。radial_velocity_kms 以远离为正，angular_diameter_arcsec 是角直径，非球形天体取视线方向等投影面积的圆直径，illuminated_fraction 是可见亮面比例，spectral_type 是光谱型。可选字段为 null 表示缺测。自行用多时刻坐标推断。");
         if(r.management()!=null)lines.add("便携勘测的天体行仅给方向和 G 星等。正式望远镜才返回可用的角直径、亮面比例、光谱型和视向速度。");
         lines.add("number 为字符串 X.Y，X 是成功观测轮次，Y 是这次星表的行号，每轮重新打乱。在正文用 #2.10 等完整编号引用，多个时刻的目标须自行配对。");
         return lines;
@@ -81,9 +81,9 @@ final class AgentRulebook {
 
     private static List<String> physics(AgentRule r){
         var lines=new ArrayList<String>();
-        lines.add("目录位置和光度作为真值。地平方向计入光行差及有距离信息天体的周年、周日视差，省略大气折射。背景星按新旧视线的银河系尘埃柱差修正各波段亮度；模型省略当地大气消光及仪器入射角衰减。");
-        lines.add("整段曝光跟踪开快门时选定的天区并积分通量，地平线、掩食和视场裁切影响可见光。系内反射光取决于反照率、距离和相位，计入多恒星照明与二次反照。方向取光量加权平均，角直径、亮面比例和视向速度取最接近曝光中点的可见采样。积分采样间隔最多为背景星 15 秒、系内天体和昼光检查 2 秒。");
-        lines.add(r.management()==null?"有效曝光秒数等于实际曝光秒数，参考口径为 100 mm。":"正式望远镜有效秒数 = 实际秒数 × (口径毫米 / 100)²。便携仪器按参考口径工作，通量与定位标准差额外乘 "+r.management().surveyNoiseFactor()+"。");
+        lines.add("经纬度按参考面的外法线定义，方位角从北向东，高度角相对当地切平面。目录位置和光度作为真值。地平方向计入光行差及有距离信息天体的周年、周日视差，省略大气折射。背景星按新旧视线的银河系尘埃柱差修正各波段亮度；模型省略当地大气消光及仪器入射角衰减。");
+        lines.add("整段曝光跟踪开快门时选定的天区并积分通量，掩食按观测站所见的参考椭球轮廓计算，叠加多个前景天体和地平线的遮挡。地平线上方只要还有母恒星的亮面可见，就仍为白天。视场裁切也影响可见光。系内反射光取决于反照率、距离和相位，计入多恒星照明与二次反照。方向取光量加权平均，角直径、亮面比例和视向速度取最接近曝光中点的可见采样。积分采样间隔最多为背景星 15 秒、系内天体和昼光检查 2 秒。");
+        lines.add(r.management()==null?"有效曝光秒数等于实际曝光秒数，参考口径为 100 mm。":"有效曝光秒数 = 实际秒数 × (口径毫米 / 100)²，便携镜与台址镜均适用。本局便携镜口径为 "+r.management().surveyApertureMm()+" mm，通量与定位标准差额外乘 "+r.management().surveyNoiseFactor()+"。");
         lines.add(r.seeing()==null?"本局展宽倍数 W = 1。":"台址展宽倍数 W = √(1 + (本站视宁度 / 设备衍射半高全宽)²)。两者以角秒计，按 500 nm 参考波长和设备口径计算衍射宽度。");
         lines.add(r.astrometricNoise()?"定位时在切平面两轴独立加入高斯误差。每轴标准差 = "+r.astrometrySigmaArcsec()+"″ × W × √(60 / 有效秒数)，实际值见 observation.positionSigmaArcsec。":"本局坐标使用模拟光心方向，关闭随机定位偏移。");
         lines.add("选中波段以 2 等源通量为 1。令 F 为平均真通量，q = 有效秒数 / 60，p = "+r.fluxNoisePercent()+" / 100，a ≈ 0.76688022。通量标准差 σ = p × √(aFq + (1−a)W²) / q。展宽影响读出噪声项。");
@@ -100,7 +100,7 @@ final class AgentRulebook {
     private static List<String> operations(ObservatoryBusiness.Config c){
         var lines=new ArrayList<String>();
         lines.add(c.fundingMode()==ObservatoryBusiness.FundingMode.finite?"每位 Agent 初始经费 "+c.budget()+"，余额见 operations.balance。":"无限经费，逐笔累计实际费用。");
-        lines.add("1. 写好 thought.txt 与 reason.txt 后用 observe 勘测。每秒 "+c.surveyPerSecond()+" 经费，最长 "+c.surveyMaxSeconds()+" 秒，误差倍率 "+c.surveyNoiseFactor()+"。");
+        lines.add("1. 写好 thought.txt 与 reason.txt 后用 observe 勘测。便携望远镜口径 "+c.surveyApertureMm()+" mm，每秒 "+c.surveyPerSecond()+" 经费，最长 "+c.surveyMaxSeconds()+" 秒，误差倍率 "+c.surveyNoiseFactor()+"。");
         lines.add("2. 用 build-site --telescope 设备代号 在最近的成功勘测地点建站，也可加 --survey-step 操作步号 回选本次运行曾勘测的位置。建站费 "+c.buildCost()+"，并支付设备全价，回执 charge.siteId 为台址编号。可在多个不同地点建站。");
         lines.add("3. 用 observe --site 台址编号 --band RP --exposure-seconds 60 调度，用 equip --site 台址编号 --telescope 设备代号 在空闲时换机，支付新设备全价。每次操作重新填写两份草稿。");
         lines.add("按开始时刻非递减调度，不同台址可并行。每个台址和便携仪器各自占用 [t, t + 曝光时长)，结束时即可再次曝光或换机。台址固定。status 的 operations.sites 给出 siteId、telescope 和 availableAt。");

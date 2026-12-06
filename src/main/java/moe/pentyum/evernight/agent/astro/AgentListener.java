@@ -55,7 +55,7 @@ class AgentListener {
                 }
                 if(read&&(path.equals("/")||path.equals("/index.html"))){redirect(res,user==null?"/observe":"/watch");return;}
                 boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
-                    ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts","/api/account/visual-groups").contains(path)))
+                    ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/site-globe.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts","/api/account/visual-groups").contains(path)))
                     ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/observe/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
                     ||("DELETE".equals(method)&&CANCEL_VIDEO.matcher(path).matches())||KEY_ACTION.matcher(path).matches();
                 Matcher archive=ARCHIVE.matcher(path);

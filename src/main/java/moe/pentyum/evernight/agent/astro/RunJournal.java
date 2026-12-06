@@ -298,13 +298,13 @@ final class RunJournal {
         ObservatoryBusiness.Plan plan=null;
         var previousCost=cost(run.id);
         if(rule.management()!=null&&(observing||facility))
-            plan=ObservatoryBusiness.plan(rule,businessState(run.id,rule),previousCost.spent,a,run.steps+1,game.world().station().radiusKm(),
+            plan=ObservatoryBusiness.plan(rule,businessState(run.id,rule),previousCost.spent,a,run.steps+1,game.world().station().surface(),
                     a.surveyStep==null?null:surveyPoint(run.id,a.surveyStep));
         var lastRows=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",String.class,run.id);
         Event last=lastRows.isEmpty()?null:json.readValue(lastRows.get(0),Event.class);
         var previous=last==null?new WorldStore.Coordinates(rule.lat(),rule.lon()):new WorldStore.Coordinates(last.lat,last.lon);
         boolean hidden=last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden);
-        var station=plan==null?rule.nextSite(previous,hidden,a.lat,a.lon,a.move,game.world().station().radiusKm()):plan.location();
+        var station=plan==null?rule.nextSite(previous,hidden,a.lat,a.lon,a.move,game.world().station().surface()):plan.location();
         if(plan!=null)hidden=plan.hidden();
         else if(a.lat!=null&&a.lon!=null)hidden=false;
         double currentTime=last==null?0:last.t;
@@ -526,7 +526,10 @@ final class RunJournal {
         details.put("gameVersion",game.gameVersion());
         details.put("stationRule",game.rule());
         var cost=cost(id);
-        if(game.rule().management()!=null)details.put("operations",businessState(id,game.rule()).view(game.rule().management(),cost.spent));
+        if(game.rule().management()!=null){
+            details.put("operations",businessState(id,game.rule()).view(game.rule().management(),cost.spent));
+            details.put("siteFilm",SiteFilm.build(game,sky.stars.keys.get(world.hostKey()),events));
+        }
         var family=moe.pentyum.evernight.agent.interaction.AgentModels.identify((String)row.get("model"));
         if(family!=null)details.put("modelFamily",family.key());
         details.put("registrationIp",row.get("registration_ip"));

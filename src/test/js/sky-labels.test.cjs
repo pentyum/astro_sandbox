@@ -64,3 +64,15 @@ test('Gaia captions show the first four digits even when identical and preserve 
   drawSky(drawing(labels),1000,580,{...view,godView:false});
   assert.equal(labels.length,0);
 });
+
+test('resolved limbs follow the local tangent directions away from the centre of the sky view',async()=>{
+  const {skyProjection,skyVector}=await sky;
+  const camera=skyProjection({az:35,alt:22,fov:100},1000,620);
+  const dir=skyVector(84,51),right=skyVector(174,0),down=skyVector(84,-39);
+  const centre=camera.project(...dir);
+  for(const v of [right,down]){
+    const d=1e-6,plus=camera.project(...dir.map((q,i)=>q+d*v[i])),minus=camera.project(...dir.map((q,i)=>q-d*v[i]));
+    const tangent=camera.tangent(...v,centre);
+    for(let i=0;i<2;i++)assert(Math.abs((plus[i]-minus[i])/(2*d)-camera.f/centre[2]*tangent[i])<1e-5);
+  }
+});

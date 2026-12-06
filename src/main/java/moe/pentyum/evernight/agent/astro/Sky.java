@@ -16,10 +16,6 @@ final class Sky {
     record Snapshot(String frame,double t_seconds,double station_lat_deg,double station_lon_deg,int count,List<Row> sources,boolean allow_station_move){
         Snapshot withRule(boolean movable){return new Snapshot(frame,t_seconds,station_lat_deg,station_lon_deg,count,sources,movable);}
     }
-    static double horizonFraction(double altitude,double radius){
-        if(altitude>=radius)return 1;if(altitude<=-radius)return 0;
-        double x=clamp(altitude/radius,-1,1);return (acos(-x)+x*sqrt(1-x*x))/PI;
-    }
     static Vec enu(Vec ray,Site site){return new Vec(ray.dot(site.north()),ray.dot(site.east()),ray.dot(site.up()));}
     record Observation(World world,Body station,Site site,Vec obs,Stars.Eye eye,double skyTime,
                        List<ObjectAt> foreground,Map<String,List<ObjectAt>> scattering){}
@@ -83,9 +79,10 @@ final class Sky {
     }
     void background(Observation c,Iterable<Stars.Star> candidates,Vec aim,double edge,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
         Set<String> excluded=new HashSet<>(c.world.backgroundExclusions());
+        var horizon=Occultation.Horizon.at(c.site.up(),c.eye.v());
         for(Stars.Light light:stars.observe(candidates,c.eye,c.skyTime,mag,
-                ray->ray.dot(c.site.up())>=0 && ray.dot(aim)>=edge-1e-14,excluded)){
-            Row row=backgroundRow(c,light,mag);
+                ray->ray.dot(aim)>=edge-1e-14,excluded,horizon)){
+            Row row=backgroundRow(c,light,mag,horizon);
             if(row!=null){accept.accept(row);if(refs!=null)refs.put(row.id,"star:"+light.source().key);}
         }
     }
@@ -98,9 +95,9 @@ final class Sky {
             if(row!=null){accept.accept(row);if(refs!=null)refs.put(row.id,"body:"+target.body().key());}
         }
     }
-    private Row backgroundRow(Observation c,Stars.Light light,double mag){
+    private Row backgroundRow(Observation c,Stars.Light light,double mag,Occultation.Horizon horizon){
         Vec h=enu(light.dir(),c.site),geo=aberrate(light.dir(),c.eye.v().mul(-1));
-        double open=backgroundVisible(c.obs,geo,light.diameter(),c.foreground,c.station);
+        double open=backgroundVisible(c.obs,geo,light.diameter(),light.rangeKm(),c.foreground,c.station,horizon);
         if(open<=0)return null;
         double dm=Bands.mag(open);if(light.g()+dm>mag)return null;
         return new Row(WorldStore.opaque(c.world.salt(),light.source().key),h.lon(),h.lat(),light.g()+dm,
@@ -111,24 +108,23 @@ final class Sky {
     }
     private Row localRow(Observation c,ObjectAt target,Vec h,double mag){
         Body b=target.body();Vec ray=target.p().sub(c.obs);double distance=ray.len();
-        if(distance<=b.radiusKm())return null;
-        double ang=asin(clamp(b.radiusKm()/distance,0,1)),height=asin(clamp(h.z(),-1,1));
-        if(height+ang<=0)return null;
-        double horizon=horizonFraction(height,ang),diam=2*ang/RAD*3600;double[] f;Double phase=null;String sp=null;
+        double diskRadius=target.diskRadius(ray);
+        if(distance<=target.boundRadius() && LimbProjection.Figure.of(c.obs,target).scaled(ray).len()<=1)return null;
+        double diam=2*asin(clamp(diskRadius/distance,0,1))/RAD*3600;double[] f;Double phase=null;String sp=null;
         if(b.star()){
-            if(!Daylight.starVisible(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground,target))return null;
-            double open=visible(c.obs,target.p(),b.radiusKm(),c.foreground,b,c.station);
+            double open=Daylight.fraction(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground,target);
+            if(open==0)return null;
             f=shifted(direct(b,distance),Bands.spectrum(b.tempK()),ray.mul(1/distance),target.v(),c.site.state().v());
             for(int k=0;k<Bands.COUNT;k++)f[k]*=open;
             if(b.key().equals("primary"))sp=stars.keys.get(c.world.hostKey()).spec;
         }else{
-            Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground);
+            Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
             f=lit.flux();if(diam>=PHASE_LIMIT)phase=lit.phase();
         }
-        if(f[0]*horizon<=0)return null;
-        double g=Bands.mag(f[0]*horizon);if(g>mag)return null;
+        if(f[0]<=0)return null;
+        double g=Bands.mag(f[0]);if(g>mag)return null;
         double rv=target.v().sub(c.site.state().v()).dot(ray.unit());
-        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]*horizon),Bands.mag(f[2]*horizon),f[3]>0?Bands.mag(f[3]*horizon):null,diam,phase,sp,rv);
+        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,sp,rv);
     }
     TargetAstrometry astrometry(Observation c,String ref){
         if(ref.startsWith("star:")){
@@ -149,7 +145,7 @@ final class Sky {
             var matches=stars.observe(List.of(s),c.eye,c.skyTime,Double.POSITIVE_INFINITY,v->true,Set.of());
             spectrum=s.spec;
             if(matches.isEmpty())return new Direction(null,null,null,null,null,"视方向未定义",null,null,null,null,spectrum);
-            var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY);
+            var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY,Occultation.Horizon.at(c.site.up(),c.eye.v()));
             id=WorldStore.opaque(c.world.salt(),s.key);
         }else{
             ObjectAt b=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst().orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
@@ -162,9 +158,8 @@ final class Sky {
             dir=localDirection(c,b);row=localRow(c,b,enu(dir,c.site),Double.POSITIVE_INFINITY);
         }
         Vec h=enu(dir,c.site);
-        String state=h.z()<0&& (row==null||ref.startsWith("star:"))?"地平线下":
+        String state=h.z()<0 && row==null?"地平线下":
                 row==null?"被遮掩或无可见光":row.mag_g()>Stars.LIMIT?"低于亮度阈值":"可观测";
-        if(h.z()<0&&ref.startsWith("star:"))row=null;
         return new Direction(id,hypot(h.x(),h.y())<1e-12?null:h.lon(),h.lat(),dir.lon(),dir.lat(),state,
                 row==null?null:row.mag_g(),row==null?null:row.mag_bp(),row==null?null:row.mag_rp(),row==null?null:row.mag_v(),spectrum);
     }

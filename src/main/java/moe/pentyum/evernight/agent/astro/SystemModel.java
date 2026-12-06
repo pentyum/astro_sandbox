@@ -13,7 +13,7 @@ final class SystemModel {
     }
     record Body(String key,String name,String kind,String parent,String origin,String note,
                 double massEarth,double radiusKm,double tempK,double absG,double absBP,double absRP,double luminosity,
-                double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin,Double absV){
+                double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin,Double absV,Ellipsoid shape){
         Body {
             if(absV==null && "generated".equals(origin) && "star".equals(kind) && radiusKm>0 && tempK>0)
                 absV=Bands.SUN_V+Bands.mag(pow(radiusKm/RS,2)*Bands.spectrum(tempK)[3]);
@@ -22,13 +22,18 @@ final class SystemModel {
              double tempK,double absG,double absBP,double absRP,double luminosity,double albedo,double bond,
              double greenhouse,String colour,Orbit orbit,Spin spin){
             this(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,albedo,bond,
-                    greenhouse,colour,orbit,spin,null);
+                    greenhouse,colour,orbit,spin,null,null);
+        }
+        Ellipsoid surface(){return shape==null?Ellipsoid.sphere(radiusKm):shape;}
+        Body withShape(Ellipsoid axes){
+            return new Body(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,
+                    albedo,bond,greenhouse,colour,orbit,spin,absV,axes);
         }
         Body withV(double v){
             return new Body(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,
-                    albedo,bond,greenhouse,colour,orbit,spin,v);
+                    albedo,bond,greenhouse,colour,orbit,spin,v,shape);
         }
-        double escapeKms(){return sqrt(2*GM_EARTH*massEarth/radiusKm);}
+        double escapeKms(){return sqrt(2*GM_EARTH*massEarth/(shape==null?radiusKm:shape.volumeRadius()));}
         boolean star(){return kind.equals("star");}
         boolean real(){return origin.equals("catalogue");}
     }
@@ -97,13 +102,18 @@ final class SystemModel {
         Vec base=ref.apply(X.rz(twist).rx(inc).rz(node));
         return new PoleFrame(axis,base,ref.apply(Z.rx(inc).rz(node)).mul(pre));
     }
+    static Axes bodyAxes(Body b,double t,PoleFrame pole){
+        Spin s=b.spin;Vec axis=pole.axis,base=pole.base;
+        double w=s.phase*RAD+2*PI*IEEEremainder(t,s.days*DAY)/(s.days*DAY);
+        Vec prime=base.mul(cos(w)).add(axis.cross(base).mul(sin(w)));
+        return new Axes(prime,axis.cross(prime),axis);
+    }
     static Site site(Body b,State center,double t,double lat,double lon,Stars.Star host){
-        Spin s=b.spin;
-        PoleFrame pole=poleFrame(b,t,host);Vec axis=pole.axis,base=pole.base;
-        double w=(s.phase+lon)*RAD+2*PI*IEEEremainder(t,s.days*DAY)/(s.days*DAY);
-        Vec equ=base.mul(cos(w)).add(axis.cross(base).mul(sin(w))),east=axis.cross(equ).unit();
-        Vec up=equ.mul(cos(lat*RAD)).add(axis.mul(sin(lat*RAD))).unit(),north=up.cross(east).unit();
-        Vec r=up.mul(b.radiusKm),omega=axis.mul(2*PI/(s.days*DAY)).add(pole.frameVelocity);
+        PoleFrame pole=poleFrame(b,t,host);
+        var axes=bodyAxes(b,t,pole);
+        Vec n=polar(lon*RAD,lat*RAD),up=axes.apply(n).unit();
+        Vec east=axes.apply(new Vec(-sin(lon*RAD),cos(lon*RAD),0)).unit(),north=up.cross(east).unit();
+        Vec r=axes.apply(b.surface().position(n)),omega=pole.axis.mul(2*PI/(b.spin.days*DAY)).add(pole.frameVelocity);
         return new Site(center.add(new State(r,omega.cross(r))),east,north,up);
     }
     static double period(double a,double mass){return 2*PI*sqrt(a*a*a/(GM_EARTH*mass))/DAY;}

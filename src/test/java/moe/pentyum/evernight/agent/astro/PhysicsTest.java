@@ -82,25 +82,27 @@ class PhysicsTest {
         assertTrue(daylight(rising,disc("moon","moon",100,.0223,0,.01)));
     }
     @Test void severalMasksCanHideADiscOrLeaveASliverOrInteriorHole(){
-        var star=new Daylight.Disc(X,.02);
+        var star=disc("sun","star",1000,.02,0,0);
         double cover=acos(cos(.02)*cos(.01));
         for(double delta:new double[]{1e-9,-1e-9}){
-            var masks=List.of(new Daylight.Disc(polar(.01,0),cover+delta),
-                    new Daylight.Disc(polar(-.01,0),cover+delta));
-            assertEquals(delta<0,Daylight.exposed(star,masks));
+            var bodies=List.of(star,disc("a","moon",80,cover+delta,.01,0),disc("b","moon",100,cover+delta,-.01,0));
+            assertEquals(delta<0,Daylight.starVisible(ZERO,X,ZERO,null,bodies,star));
         }
         // Four disks cover the entire outer limb but leave the stellar centre exposed.
-        var masks=new ArrayList<Daylight.Disc>();
-        for(Vec direction:List.of(Y,Z,Y.mul(-1),Z.mul(-1)))
-            masks.add(new Daylight.Disc(X.mul(cos(.015)).add(direction.mul(sin(.015))),.0149));
-        assertTrue(Daylight.exposed(star,masks));
+        var bodies=new ArrayList<ObjectAt>();bodies.add(star);
+        for(Vec direction:List.of(Y,Z,Y.mul(-1),Z.mul(-1))){
+            var centre=X.mul(cos(.015)).add(direction.mul(sin(.015)));
+            bodies.add(new ObjectAt(object("m","moon",100*sin(.0149),0),centre.mul(100),ZERO));
+        }
+        assertTrue(Daylight.starVisible(ZERO,X,ZERO,null,bodies,star));
     }
     @Test void lightAndCoordinates(){
         assertEquals(499.004783836,AU_KM/C,1e-8);
         assertEquals(20.49,angle(X,aberrate(X,Y.mul(29.78)))/RAD*3600,.02);
         assertEquals(0.,gal(polar(266.4051*RAD,-28.936175*RAD)).lat(),.001);
         assertEquals(254.59,temp(1,.3,0),.02);
-        assertEquals(.5,Sky.horizonFraction(0,.2),1e-12);
+        var rising=disc("s","star",1000,.2,0,0);
+        assertEquals(.5,Daylight.fraction(ZERO,Z,ZERO,null,List.of(rising),rising),1e-11);
     }
     @Test void keplerAndStation(){
         Orbit o=new Orbit(1e6,.3,0,0,0,0,20,"ecliptic");Axes f=new Axes(X,Y,Z);
@@ -124,7 +126,10 @@ class PhysicsTest {
         assertNull(far.pm_l_cosb_masyr());
     }
     @Test void diskAndMultipleForegrounds(){
-        assertEquals(.608997781,1-overlap(1,1,1)/PI,1e-8);
+        // Two equal, very small disks one radius apart; compare to the analytic circular lens.
+        var tiny=disc("s","star",1000,1e-5,0,0);
+        var grazing=disc("m","moon",100,1e-5,1e-5,0);
+        assertEquals(.608997781,visible(ZERO,tiny.p(),tiny.body().radiusKm(),List.of(tiny,grazing),tiny.body(),null),1e-8);
         Body light=object("s","star",100,.0),moon=object("m","moon",25,.2),other=object("o","moon",25,.2);
         var s=new ObjectAt(light,X.mul(10000),ZERO);var m=new ObjectAt(moon,X.mul(5000),ZERO);
         assertEquals(.75,visible(ZERO,s.p(),100,List.of(s,m),light,null),1e-4);

@@ -23,6 +23,7 @@ final class WorldFactory {
     private final Stars stars;
     private final Map<String,List<Map<String,String>>> confirmed=new HashMap<>();
     private final List<Map<String,String>> solar;
+    private final Map<String,Ellipsoid> solarShapes=new HashMap<>();
     private final Map<String,List<Map<String,String>>> companions=new HashMap<>();
     private final Map<String,String> aliases=new HashMap<>();
     private final List<Stars.Star> pool;
@@ -33,6 +34,8 @@ final class WorldFactory {
         for(Map<String,String> p:tsv(Files.newBufferedReader(dir.resolve("confirmed_planets.tsv"))))
             confirmed.computeIfAbsent(p.get("star_key"),k->new ArrayList<>()).add(p);
         solar=tsv(new InputStreamReader(Objects.requireNonNull(getClass().getResourceAsStream("/solar-bodies.tsv"))));
+        for(var row:solar)solarShapes.put(row.get("key"),new Ellipsoid(
+                Double.parseDouble(row.get("axis_a_km")),Double.parseDouble(row.get("axis_b_km")),Double.parseDouble(row.get("axis_c_km"))));
         for(var row:tsv(Files.newBufferedReader(dir.resolve("confirmed_companions.tsv")))){
             String host=row.get("host_key"),other=row.get("companion_key");
             companions.computeIfAbsent(host,k->new ArrayList<>()).add(row);
@@ -92,7 +95,28 @@ final class WorldFactory {
             else generate(bodies,r,np,nm,binary,rules);
         }
         String first=bodies.stream().filter(b->!b.star()).findFirst().orElseThrow().key();
-        return withJohnsonV(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies)));
+        return withJohnsonV(withShapes(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies))));
+    }
+    World withShapes(World world){
+        if(world.bodies().stream().allMatch(b->b.star()||b.shape()!=null))return world;
+        var bodies=new ArrayList<Body>();
+        for(Body b:world.bodies()){
+            if(!b.star() && b.shape()==null){
+                var axes=world.solar()?solarShapes.get(b.key()):null;
+                if(axes==null && "generated".equals(b.origin())){
+                    // A cloned historical room has a different salt from its catalogue. Its seeded orbit and mass
+                    // identify the original body; rounding also survives MySQL JSON number round-trips.
+                    long seed=31L*world.hostKey().hashCode()+b.key().hashCode();
+                    seed=seed*0x9e3779b97f4a7c15L+round(b.massEarth()*1e8);
+                    var draw=new SplittableRandom(seed ^ round(b.orbit().aKm()*100));
+                    double u=draw.nextDouble();
+                    axes=Ellipsoid.oblate(b.radiusKm(),("moon".equals(b.kind())?.02:.03)*u*u);
+                }
+                b=b.withShape(axes==null?Ellipsoid.sphere(b.radiusKm()):axes);
+            }
+            bodies.add(b);
+        }
+        return new World(world.salt(),world.hostKey(),world.title(),world.stationKey(),world.solar(),world.backgroundExclusions(),List.copyOf(bodies));
     }
     private String systemName(Stars.Star s){
         if(s.sun)return "太阳系";

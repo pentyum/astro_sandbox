@@ -56,10 +56,26 @@ export class Viewer {
   const size=144,img=document.createElement('canvas');img.width=img.height=size;
   const g=img.getContext('2d'),data=g.createImageData(size,size),rgb=[1,3,5].map(i=>parseInt(b.colour.slice(i,i+2),16));
   const sum=style.lamps.reduce((a,l)=>a+l.weight,0);
+  // The server supplies the same perspective ray quadratics used by the observation rules.
+  const front=(hit,x,y)=>{
+   const k=hit.limb,b=hit.base+hit.dx*x+hit.dy*y;
+   const d=(k.xx*x+k.xy*y+k.lx)*x+(k.yy*y+k.ly)*y+k.c;
+   return b>0&&d>=0?b+Math.sqrt(d):0;
+  };
   for(let j=0;j<size;j++)for(let i=0;i<size;i++){
    const x=2*(i+.5)/size-1,y=1-2*(j+.5)/size,q=x*x+y*y;if(q>=1)continue;
-   if(style.masks.some(m=>(x-m.x)**2+(y-m.y)**2<m.r*m.r))continue;
-   const z=Math.sqrt(1-q),lighting=sum>0?style.lamps.reduce((a,l)=>a+l.weight*Math.max(0,l.x*x+l.y*y+l.z*z),0)/sum:0;
+   const depth=front(style.limb,x,y);
+   if(depth===0||style.masks.some(mask=>front(mask,x,y)>depth))continue;
+   const h=style.horizon,span=style.span;
+   if(h && h[0]+h[1]*x+h[2]*y+h[3]*Math.sqrt(1+span*span*q)<=0)continue;
+   const dx=span*x,dy=span*y,dz=style.distanceKm*depth-1;
+   let nx=dx,ny=dy,nz=dz;
+   if(style.quad){
+    const [xx,yy,zz,xy,xz,yz]=style.quad;
+    nx=xx*dx+xy*dy+xz*dz;ny=xy*dx+yy*dy+yz*dz;nz=xz*dx+yz*dy+zz*dz;
+   }
+   const length=Math.hypot(nx,ny,nz);nx/=length;ny/=length;nz/=length;
+   const lighting=sum>0?style.lamps.reduce((a,l)=>a+l.weight*Math.max(0,l.x*nx+l.y*ny+l.z*nz),0)/sum:0;
    let k=b.kind==='star'?1:.043+.94*Math.sqrt(lighting);if(b.kind!=='star'&&b.massEarth>40)k*=.96+.04*Math.cos(23*y);
    const n=4*(j*size+i);for(let c=0;c<3;c++)data.data[n+c]=rgb[c]*k;data.data[n+3]=255;
   }
@@ -129,7 +145,12 @@ export class Viewer {
   for(const b of this.world.bodies){
    const v=v3(pos[b.key]).sub(centre).multiplyScalar(1/range),m=this.glBodies.get(b.key);
    m.position.copy(v);const radius=Math.max(b.radiusKm/range,(b.kind==='star'?6:b.kind==='planet'?3.8:2.4)*2/(h*this.camera.zoom));
-   m.scale.setScalar(radius);m.visible=v.length()<50;
+   const axes=this.sceneData.surfaceAxes?.[b.key];
+   if(axes){
+    m.scale.set(b.shape.aKm,b.shape.bKm,b.shape.cKm).multiplyScalar(radius/b.radiusKm);
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(axes.x),v3(axes.y),v3(axes.z)));
+   }else m.scale.setScalar(radius);
+   m.visible=v.length()<50;
    const line=this.glPaths.get(b.key);if(line){line.position.copy(v3(pos[b.parent]||pos.bary).sub(centre).multiplyScalar(1/range));line.visible=b.orbit.aKm/range>.002&&b.orbit.aKm/range<30;}
    if(m.visible)orbitPositions.push([b,v.clone(),radius]);
   }
@@ -143,6 +164,18 @@ export class Viewer {
   for(const b of this.world.bodies){const line=this.world.tracksKm[b.key],parent=v3(pos[b.parent]||pos.bary).sub(centre);
    if(line&&b.orbit.aKm/range>.002&&b.orbit.aKm/range<30){c.strokeStyle='#486569';c.lineWidth=1;c.beginPath();line.forEach((pt,i)=>{const [x,y]=pr(v3(pt).add(parent));if(i)c.lineTo(x,y);else c.moveTo(x,y);});c.stroke();}
    const [x,y]=pr(v3(pos[b.key]).sub(centre)),s=Math.max(b.kind==='star'?6:3,b.radiusKm*k);if(x< -s||x>w+s||y< -s||y>h+s)continue;
-   c.fillStyle=b.colour;c.beginPath();c.arc(x,y,s,0,ta);c.fill();if(b.kind!=='moon'||this.focus!=='bary'){c.font='12px sans-serif';c.fillStyle='#cfdee2';c.fillText(b.name,x+s+3,y-3);}this.points.push({x,y,key:b.key,size:s});}
+   c.fillStyle=b.colour;c.beginPath();
+   const axes=this.sceneData.surfaceAxes?.[b.key];
+   if(axes){
+    let xx=0,yy=0,xy=0;
+    for(const [axis,len] of [[axes.x,b.shape.aKm],[axes.y,b.shape.bKm],[axes.z,b.shape.cKm]]){
+     const dx=(axis.x*Math.cos(u)-axis.y*Math.sin(u))*len/b.radiusKm;
+     const dy=-((axis.x*Math.sin(u)+axis.y*Math.cos(u))*Math.sin(v)+axis.z*Math.cos(v))*len/b.radiusKm;
+     xx+=dx*dx;yy+=dy*dy;xy+=dx*dy;
+    }
+    const spread=Math.hypot(xx-yy,2*xy);
+    c.ellipse(x,y,s*Math.sqrt((xx+yy+spread)/2),s*Math.sqrt((xx+yy-spread)/2),Math.atan2(2*xy,xx-yy)/2,0,ta);
+   }else c.arc(x,y,s,0,ta);
+   c.fill();if(b.kind!=='moon'||this.focus!=='bary'){c.font='12px sans-serif';c.fillStyle='#cfdee2';c.fillText(b.name,x+s+3,y-3);}this.points.push({x,y,key:b.key,size:s});}
  }
 }

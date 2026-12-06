@@ -40,7 +40,8 @@ final class Population {
         transactions.executeWithoutResult(s->{
             Long id=active(true);
             String revision="catalogue-stars-only-v1",companionRevision="DR3-NASA-20261202-companions-J2000";
-            if(id!=null && installed(revision))return;
+            String shapesRevision="surface-ellipsoids-v1";
+            if(id!=null && installed(revision) && installed(shapesRevision))return;
             if(id==null)publish(Rules.defaults(),Map.of());
             else{
                 Map<String,String> stored=new HashMap<>();
@@ -50,7 +51,7 @@ final class Population {
                 var rules=json.readValue(db.queryForObject("SELECT rules FROM observatory_population WHERE id=?",String.class,id),Rules.class);
                 publish(rules,stored);
             }
-            db.update("INSERT IGNORE INTO observatory_reference_revision(revision) VALUES (?),(?)",companionRevision,revision);
+            db.update("INSERT IGNORE INTO observatory_reference_revision(revision) VALUES (?),(?),(?)",companionRevision,revision,shapesRevision);
         });
     }
     private boolean installed(String revision){
@@ -75,13 +76,26 @@ final class Population {
             for(var h:kept){
                 var saved=json.readValue(previous.get(h.key),World.class);
                 var revised=factory.forNewGame(saved);
-                if(revised==saved)continue;
-                int primary=saved.bodies().indexOf(saved.body("primary")),secondary=saved.bodies().indexOf(saved.body("secondary"));
-                db.update("""
+                if(revised!=saved){
+                    int primary=saved.bodies().indexOf(saved.body("primary")),secondary=saved.bodies().indexOf(saved.body("secondary"));
+                    db.update("""
                         UPDATE observatory_system SET model=JSON_REMOVE(JSON_SET(model,'$.title',?,
                             ?,CAST(? AS JSON)),?) WHERE generation=? AND host_key=?""",
                         revised.title(),"$.bodies["+primary+"]",json.writeValueAsString(revised.body("primary")),
                         "$.bodies["+secondary+"]",id,h.key);
+                }
+                var shaped=factory.withShapes(revised);
+                if(shaped!=revised){
+                    var patches=new StringJoiner(",");var args=new ArrayList<Object>();
+                    for(int i=0;i<revised.bodies().size();i++){
+                        var original=revised.bodies().get(i);
+                        if(original.star()||original.shape()!=null)continue;
+                        patches.add("?,CAST(? AS JSON)");
+                        args.add("$.bodies["+i+"].shape");args.add(json.writeValueAsString(shaped.bodies().get(i).shape()));
+                    }
+                    args.add(id);args.add(h.key);
+                    db.update("UPDATE observatory_system SET model=JSON_SET(model,"+patches+") WHERE generation=? AND host_key=?",args.toArray());
+                }
             }
         }
         var hosts=allHosts.stream().filter(h->!previous.containsKey(h.key)).toList();

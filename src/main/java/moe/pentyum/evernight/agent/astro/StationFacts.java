@@ -29,7 +29,7 @@ record StationFacts(String orbitCentre,String yearCarrier,String yearCentre,bool
         double solarRate=meridianRate-signum(cosTilt)*seasonRate;
         boolean polar=abs(cosTilt)<1e-10;
         Double solar=polar?null:periodFromRate(solarRate,meridianRate,seasonRate);
-        double radius=body.radiusKm(),gm=GM_EARTH*body.massEarth();
+        double radius=body.surface().volumeRadius(),gm=GM_EARTH*body.massEarth();
         return new StationFacts(centre(world,body.parent()),carrier.name(),centre(world,carrier.parent()),
                 world.bodies().stream().filter(Body::star).count()>1,
                 gm/(radius*radius)*1000,body.escapeKms(),body.massEarth()*5.9722e24/(4*PI/3*pow(radius,3)*1e12),
