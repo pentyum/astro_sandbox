@@ -9,6 +9,8 @@ from http.client import HTTPException
 import json
 import math
 import os
+import stat
+import zipfile
 from pathlib import Path
 import sys
 import tempfile
@@ -68,6 +70,74 @@ def call(api, path, token, body=None, key=None, *, game=None, run=None):
         req.add_header("Idempotency-Key", key)
     with request.urlopen(req, timeout=600 if body and body.get("type") == "observation" else 60) as response:
         return json.load(response)
+
+
+AUDIT_LIMIT = 100 * 1024**2
+
+
+def pack_audit(paths, output):
+    root = Path.cwd()
+    included = set()
+
+    def add(path):
+        parts = path.relative_to(root).parts
+        if (path.is_symlink() or any(p in (".astro-run.json", ".astro.lock", ".git", ".env", "astro_mysql_pw.txt",
+                                           ".venv", "__pycache__") or p.startswith((".astro-run-", ".env.")) for p in parts)):
+            return
+        mode = path.stat().st_mode
+        if stat.S_ISDIR(mode):
+            for item in sorted(path.iterdir()):
+                add(item)
+        elif stat.S_ISREG(mode) and path != output and path not in included:
+            info = zipfile.ZipInfo.from_file(path, path.relative_to(root).as_posix())
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with path.open("rb") as source, archive.open(info, "w") as member:
+                for block in iter(lambda: source.read(128 * 1024), b""):
+                    member.write(block)
+                    if output.stat().st_size > AUDIT_LIMIT:
+                        raise ValueError("审计 ZIP 超过 100 MiB，请仅选择本次分析使用的文件")
+            included.add(path)
+
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for item in paths:
+            path = Path(item)
+            if ".." in path.parts:
+                raise ValueError("请选择当前工作区内的文件")
+            path = root / path
+            if root not in (path, *path.parents):
+                raise ValueError("请选择当前工作区内的文件")
+            if path.resolve(strict=True) != path:
+                raise ValueError("请选择工作区内的实际文件或目录")
+            add(path)
+    if not included:
+        raise ValueError("没有可上传的分析文件")
+
+
+def upload_audit(state, args):
+    if bool(args.paths) == bool(args.zip):
+        raise ValueError("请指定分析文件或目录，或用 --zip 指定已打好的 ZIP")
+    with tempfile.TemporaryDirectory(prefix="astro-upload-") as work:
+        archive = Path(args.zip) if args.zip else Path(work, "audit.zip")
+        if not args.zip:
+            pack_audit(args.paths, archive)
+        with archive.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if size > AUDIT_LIMIT:
+                raise ValueError("审计 ZIP 上限为 100 MiB")
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(128 * 1024), b""):
+                digest.update(block)
+            stream.seek(0)
+            req = request.Request(state["api"] + "/code-audit", data=stream, method="PUT",
+                                  headers={"Content-Type": "application/zip", "Content-Length": str(size)})
+            req.add_unredirected_header("Authorization", "Bearer " + state["apiKey"])
+            req.add_unredirected_header("X-Astro-Run", state["runId"])
+            with request.urlopen(req, timeout=600) as response:
+                receipt = json.load(response)
+        if (receipt.get("runId") != state["runId"] or receipt.get("sha256") != digest.hexdigest()
+                or receipt.get("bytes") != size or receipt.get("uploaded") is not True):
+            raise ValueError("审计 ZIP 回执与本地文件不符，请重试 upload-audit")
+        return receipt
 
 
 def draft(filename, files):
@@ -170,6 +240,8 @@ def run(args):
             raise ValueError("旧版运行凭据已停用。请在新目录中使用账号生成的平台 Key 和对局提示词。")
         if args.command in ("status", "catalog"):
             return call(state["api"], "run" if args.command == "status" else "catalog", state["apiKey"], run=state["runId"])
+        if args.command == "upload-audit":
+            return upload_audit(state, args)
         return submit(state, args)
 
 
@@ -203,6 +275,9 @@ def arguments():
         observe.add_argument("--" + field, type=finite_number)
     for cmd in TEXT_STEPS:
         commands.add_parser(cmd, help=f"提交 {cmd}.txt").add_argument("--file", help="指定其他 .txt 草稿")
+    audit = commands.add_parser("upload-audit", help="提交 final 后，打包上传本次分析使用的代码和数据")
+    audit.add_argument("paths", nargs="*", help="工作区内的分析文件或目录，可指定多项")
+    audit.add_argument("--zip", help="上传已有 ZIP 文件")
     commands.add_parser("status", help="查看本次运行的状态和规则")
     commands.add_parser("catalog", help="重读最近一次星表")
     commands.add_parser("retry", help="用原请求和原幂等键重试待确认的提交")

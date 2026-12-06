@@ -1,6 +1,13 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.net.URI;
+import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.StandardOpenOption;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.*;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -13,7 +20,9 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 final class JournalApi {
     private final Accounts accounts;private final RunJournal journal;private final ReplayVideo video;private final ProxySource source;
-    JournalApi(RunJournal journal,ReplayVideo video,ProxySource source,Accounts accounts){
+    private final CodeAuditFiles auditFiles;
+    JournalApi(RunJournal journal,ReplayVideo video,ProxySource source,Accounts accounts,CodeAuditFiles auditFiles){
+        this.auditFiles=auditFiles;
         this.accounts=accounts;
         this.journal=journal;this.video=video;this.source=source;
     }
@@ -56,13 +65,13 @@ final class JournalApi {
     @GetMapping("/api/agent/run") Object run(@RequestHeader("Authorization") String auth,HttpServletRequest req){
         String id=runId(auth,req);var result=journal.status(id);result.put("replayUrl",replayUrl(req,id));return result;
     }
-    record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl){}
+    record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl,Map<String,Object> codeAudit){}
     @PostMapping("/api/agent/steps") Object record(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,@RequestBody RunJournal.Action action,HttpServletRequest req){
         String id=runId(auth,req);
         String url="final".equals(Objects.toString(action.type(),"").strip())?replayUrl(req,id):null;
         var reply=journal.submit(id,source.address(req),retry,action);
-        return url==null?reply:new FinalReceipt(reply,url);
+        return url==null?reply:new FinalReceipt(reply,url,Map.of("method","PUT","path","code-audit","maxBytes",CodeAuditFiles.MAX_BYTES,"required",true));
     }
     @GetMapping("/api/agent/catalog") Object read(@RequestHeader("Authorization") String auth,HttpServletRequest req){
         if(!req.getParameterMap().isEmpty())throw WorldFactory.bad("更换时刻或天区请提交观测步骤");
@@ -72,7 +81,23 @@ final class JournalApi {
     @GetMapping("/api/archives") Object archives(@RequestParam(defaultValue="all") String filter,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) Long userId,HttpServletRequest req){
         var user=Accounts.require(req);return journal.list(filter,q,page,user.admin()?userId:Long.valueOf(user.id()));
     }
-    @GetMapping("/api/archives/{id}") Object archive(@PathVariable UUID id){return journal.archive(id.toString());}
+    @GetMapping("/api/archives/{id}") Object archive(@PathVariable UUID id){
+        var archive=journal.archive(id.toString());
+        archive.put("hasCodeAudit", auditFiles.available(id.toString()));
+        return archive;
+    }
+    @GetMapping("/api/archives/{id}/code-audit")
+    void downloadWorkspace(@PathVariable UUID id, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        // Keep the size and bytes tied to the same ZIP even if the Agent replaces it mid-download.
+        try (var channel = FileChannel.open(auditFiles.path(id.toString()), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            response.setContentType("application/zip");
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("workspace-"+id+".zip").build().toString());
+            response.setContentLengthLong(channel.size());
+            if (!"HEAD".equals(request.getMethod())) Channels.newInputStream(channel).transferTo(response.getOutputStream());
+        } catch (NoSuchFileException missing) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND,"本次运行尚未上传工作区代码");
+        }
+    }
     @GetMapping("/api/archives/{id}/frames/{step}") Object frame(@PathVariable UUID id,@PathVariable int step,
             @RequestParam(required=false) String ref){
         return ref==null?journal.frame(id.toString(),step):journal.frameTarget(id.toString(),step,ref);

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Select an ordered same-game cohort. Export private review evidence, not server credentials."""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+
+
+def run_id(value):
+    if "://" in value:
+        values = parse_qs(urlsplit(value).query).get("run", [])
+        if len(values) != 1:
+            raise ValueError("复盘地址须包含一个 run 参数")
+        value = values[0]
+    return str(UUID(value))
+
+
+def db_reader(project):
+    env = os.environ.copy()
+    url = urlsplit(env.get("ASTRO_DB_URL", "jdbc:mysql://127.0.0.1:3306/astro_gaia").removeprefix("jdbc:"))
+    if url.scheme != "mysql" or not url.hostname or not url.path.strip("/"):
+        raise ValueError("ASTRO_DB_URL 需要指定 MySQL 主机和库名")
+    password_path = Path(env.get("ASTRO_DB_PASSWORD_FILE", project / "astro_mysql_pw.txt")).expanduser()
+    if env.get("ASTRO_DB_PASSWORD"):
+        env["MYSQL_PWD"] = env["ASTRO_DB_PASSWORD"]
+    elif "MYSQL_PWD" not in env and password_path.is_file():
+        env["MYSQL_PWD"] = password_path.read_text().rstrip()
+    cmd = ["mysql", "--default-character-set=utf8mb4", "--batch", "--raw", "--skip-column-names",
+           "--host", url.hostname, "--port", str(url.port or 3306), "--user", env.get("ASTRO_DB_USER", "astro"),
+           "--database", url.path.strip("/")]
+
+    def read(sql):
+        result = subprocess.run(cmd, input="START TRANSACTION READ ONLY;\n" + sql + ";\nCOMMIT;\n",
+                                env=env, text=True, stdout=subprocess.PIPE, check=True)
+        return result.stdout.splitlines()
+    return read
+
+
+def audit_root(project):
+    return Path(os.environ.get("ASTRO_CODE_AUDIT_ROOT", project / "code_audit")).resolve()
+
+
+def code_info(root, uid):
+    source = root / (uid + ".zip")
+    try:
+        with source.open("rb") as f:
+            return {"run": uid, "status": "available", "bytes": os.fstat(f.fileno()).st_size,
+                    "sha256": hashlib.file_digest(f, "sha256").hexdigest()}
+    except FileNotFoundError:
+        return {"run": uid, "status": "missing"}
+
+
+def select(args, read):
+    game = str(UUID(args.game)) if args.game else None
+    wanted = [run_id(x) for x in args.runs] if args.runs else args.models
+    if len(wanted) < 2 or len(wanted) != len(set(wanted)):
+        raise ValueError("请指定至少两条不同的运行或模型")
+    if args.models and not game:
+        raise ValueError("用模型名选择时请同时提供 --game，或改用完整 run ID")
+    if args.runs:
+        clause = 'r.id IN (' + ','.join(f"'{uid}'" for uid in wanted) + ')'
+    else:
+        clause = f"g.id='{game}'"
+    raw = read(f"""SELECT HEX(JSON_OBJECT('run',r.id,'game',g.id,'agent',r.agent_name,
+        'model',i.model,'harness',i.harness,'finished',r.finished,'steps',r.step_count,
+        'exposureSeconds',m.totalExposureSeconds,'spanSeconds',m.elapsedObservationSeconds,
+        'unmetered',m.unmeteredObservations))
+        FROM observatory_run r JOIN observatory_game g USING(owner_hash)
+        LEFT JOIN observatory_run_identity i ON i.run_id=r.id
+        LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id WHERE {clause}""")
+    candidates = [json.loads(bytes.fromhex(row)) for row in raw]
+    cohort = []
+    for requested in wanted:
+        rows = [r for r in candidates if r["run" if args.runs else "model"] == requested]
+        if len(rows) != 1:
+            choices = ", ".join(r["run"] for r in rows)
+            raise ValueError(f"{requested!r} 匹配 {len(rows)} 条；请核对选择或指定 run ID。{choices}")
+        cohort.append(rows[0])
+    games = {r["game"] for r in cohort}
+    if len(games) != 1 or (game and games != {game}):
+        raise ValueError("运行不属于同一指定对局：" + ", ".join(r["run"] + " → " + r["game"] for r in cohort))
+    return cohort
+
+
+def collect(args):
+    read = db_reader(args.project)
+    cohort = select(args, read)
+    sources = [code_info(audit_root(args.project), row["run"]) for row in cohort]
+    game = cohort[0]['game']
+    by_run = {r['run']: r for r in cohort}
+    # Bound event history to the step count seen during selection, including for live runs.
+    for uid, r in by_run.items():
+        raw = read(f"""SELECT HEX(JSON_OBJECT('step',step_no,'kind',kind,
+            'event',JSON_REMOVE(event,'$.sourceIp'))) FROM observatory_step
+            WHERE run_id='{uid}' AND step_no<={int(r['steps'])} ORDER BY step_no""")
+        r["events"] = [json.loads(bytes.fromhex(line)) for line in raw]
+        if len(r["events"]) != r["steps"]:
+            raise ValueError(f"{uid} 事件数与运行摘要不符，请重新核对")
+    raw = read(f"""SELECT HEX(JSON_REMOVE(w.settings,'$.salt')) FROM observatory_world w
+                   JOIN observatory_game g USING(owner_hash) WHERE g.id='{game}'""")
+    if len(raw) != 1:
+        raise ValueError("找不到该局唯一的世界设置")
+    frames = []
+    for ref in args.frame:
+        source, number = ref.rsplit(":", 1)
+        uid, step = run_id(source), int(number)
+        if uid not in by_run or not 1 <= step <= by_run[uid]["steps"]:
+            raise ValueError(f"帧不属于所选运行及步数范围：{ref}")
+        rows = read(f"SELECT HEX(response), HEX(sky) FROM observatory_step WHERE run_id='{uid}' AND step_no={step} AND kind='observation'")
+        if len(rows) != 1:
+            raise ValueError(f"步骤不是一帧已保存的观测：{ref}")
+        values = rows[0].split("\t")
+        def unpack(field):
+            return None if field == "NULL" else json.loads(gzip.decompress(bytes.fromhex(field)))
+        frames.append({"run": uid, "step": step, "response": unpack(values[0]), "sky": unpack(values[1])})
+    return {"game": game, "sources": sources, "runs": cohort, "world": json.loads(bytes.fromhex(raw[0])),
+            "frames": frames}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--runs", nargs="+", help="完整 run UUID 或 archives?run=... 链接，保留顺序")
+    group.add_argument("--models", nargs="+", help="局内唯一的数据库登记模型名，搭配 --game")
+    p.add_argument("--game", help="对局 UUID")
+    p.add_argument("--project", type=Path, default=Path.cwd(), help="观测台仓库，供查找本地数据库配置")
+    p.add_argument("--frame", action="append", default=[], metavar="RUN:STEP", help="额外取一帧原始观测及当步真实星名映射，可重复")
+    p.add_argument("--out", type=Path, default=Path("comparison-evidence.json"))
+    args = p.parse_args()
+    evidence = collect(args)
+    target = args.out.expanduser()
+    if target.resolve().is_relative_to(audit_root(args.project)):
+        raise ValueError("输出不能覆盖输入代码")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, mode="w", encoding="utf-8", delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(evidence, f, ensure_ascii=False, indent=2, allow_nan=False)
+            f.close()
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+    print(f"同局 {evidence['game']}，已取 {len(evidence['runs'])} 条运行 → {target}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

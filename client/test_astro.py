@@ -1,5 +1,8 @@
 """Exercise the downloadable client against a local HTTP server, including lost responses."""
+import hashlib
+import io
 import json
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import subprocess
@@ -57,6 +60,15 @@ class ClientTest(unittest.TestCase):
                     return
                 self.answer(200, test.replies[key])
 
+            def do_PUT(self):
+                test.assertEqual("/api/agent/code-audit", self.path)
+                test.assertEqual("demo-run", self.headers["X-Astro-Run"])
+                test.assertEqual("Bearer demo-key", self.headers["Authorization"])
+                test.assertEqual("application/zip", self.headers["Content-Type"])
+                test.audit = self.rfile.read(int(self.headers["Content-Length"]))
+                self.answer(200, {"runId": "demo-run", "uploaded": True, "bytes": len(test.audit),
+                                  "sha256": hashlib.sha256(test.audit).hexdigest()})
+
             def do_GET(self):
                 test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
                 if self.headers["Authorization"] == "Bearer demo-key" and self.path in ("/api/agent/run", "/api/agent/catalog"):
@@ -109,6 +121,21 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(body, (self.work / (name + ".sent.txt")).read_text(encoding="utf-8"))
         self.assertEqual(4, len(self.actions))
         self.assertEqual(4, self.invoke("catalog")["steps"])
+
+    def test_analysis_upload_keeps_relative_names_and_excludes_local_state(self):
+        self.join()
+        source = self.work / "分析"
+        source.mkdir()
+        (source / "data.json").write_text("[]")
+        (self.work / ".env").write_text("TEST=value")
+        self.invoke("upload-audit", ".", "分析")
+        with zipfile.ZipFile(io.BytesIO(self.audit)) as archive:
+            self.assertEqual(archive.namelist(), ["分析/data.json"])
+            self.assertEqual(b"[]", archive.read("分析/data.json"))
+        original = self.audit
+        (self.work / "审计.zip").write_bytes(original)
+        self.invoke("upload-audit", "--zip", "审计.zip")
+        self.assertEqual(original, self.audit)
 
     def test_rejection_keeps_draft_and_uncertain_commit_retries_exact_payload(self):
         self.invoke("resume", "--guide", self.guide, "--api-key", "demo-key", "--run-id", "demo-run")

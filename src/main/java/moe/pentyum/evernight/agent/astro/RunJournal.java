@@ -201,6 +201,10 @@ final class RunJournal {
             throw Accounts.missing();
         return id;
     }
+    void requireFinalReport(String id){
+        if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM observatory_step WHERE run_id=? AND kind='final')",Boolean.class,id)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"提交最终结论后才能上传审计 ZIP");
+    }
     byte[] gameOwner(UUID game){return store.room(game.toString(),false).owner();}
     Capture latest(String runId){
         Entry e=entry(runId,false);

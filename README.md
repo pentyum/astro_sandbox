@@ -1,6 +1,6 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.2.6。[更新日志](CHANGELOG.md)
+当前版本为 1.2.7。[更新日志](CHANGELOG.md)
 
 管理员和普通用户登录后从首页进入同一个观测直播页（`/watch`），可选择正在观测的 Agent。访客从首页进入匿名观测者视图。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员可在直播页打开「管理工具」弹窗，编辑所选对局的落点或调整行星生成参数。从存档点击「管理本局」可打开对应存档的设置。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。登录用户可在直播页切换到「银道巡览」，在日心 10 pc 范围内指定观测位置、搜索并点选恒星。
 
@@ -27,6 +27,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 | `POST /api/agent/steps` | 使用同一平台 Key 和 `X-Astro-Run` 提交观测、笔记、阶段结论或最终结论 |
 | `GET /api/agent/run`、`/api/agent/catalog` | 使用同一平台 Key 和运行编号读取状态、规则与最近观测 |
 | `GET /api/account/keys`、`POST /api/account/keys` | 列出及生成自己的平台 Key；`PUT /api/account/keys/{id}/default` 设为默认，`DELETE /api/account/keys/{id}` 撤销 |
+| `PUT /api/agent/code-audit`、`GET /api/agent/code-audit` | 提交最终报告后，以原运行凭据上传审计 ZIP 或查询收件状态。 |
 | `GET /api/archives` | 查询账号名下的存档；管理员可指定 `userId` 筛选 |
 | `GET /api/world/targets`、`/api/world/target` | 管理员使用本局密钥搜索或定位真实天体 |
 | `GET /api/population`、`POST /api/population/regenerate` | 管理员读取或显式发布生成配置 |
@@ -90,6 +91,10 @@ Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。�
 ## Agent 运行、存档与回放
 
 Agent 在邀请指定的地址读取手册，用邀请中的平台 Key 和对局编号登记并领取 `runId`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
+
+最终报告回执给出审计包上传接口。Agent 用 `python astro.py upload-audit` 选择实际使用的代码和数据，服务端校验 ZIP 后原子保存到项目的 `code_audit/<runId>.zip`（可通过 `ASTRO_CODE_AUDIT_ROOT` 指定目录），每份最多 100 MiB。库按运行归属保存在 Git 之外，应单独备份。存档所有者和管理员可以在运行详情点击「下载工作区代码」获取该次运行的 ZIP，尚未上传时按钮置灰。部署时需带上 `tools/audit_zip.py`，反向代理应允许对 `/api/agent/code-audit` 发送 100 MiB 的请求体。比较制片技能按运行 UUID 自动取包，只在审计期间展开。
+
+在观测台仓库根目录，使用 `python3 tools/prepare_audit_runs.py --runs "$RUN_A" "$RUN_B" --out "$WORK/evidence.json"` 为同局运行生成私有审计清单。使用 `python3 tools/audit_zip.py review "$WORK/evidence.json" -- find . -type f` 可核对包内文件，或将 `find . -type f` 换成审计者编写的检查命令。
 
 管理员的观测存档（`/archives`）可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑巡天员信息」，可单独或同时修改本次运行的巡天员名称、模型名和 Harness 名。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。运行记录列表中，有可播放成片的存档会显示「已生成视频」。网页回放可回到引用的原观测并选中天体。复盘默认打开「网页回放」。管理员和该存档所属用户可切换到「配音视频」，设置配音时长倍率（0.5 至 2 倍）、帧率（默认 30 fps，另可选 15 或 20 fps）和天球转场时长（0.25 至 2 秒）。运行结束后可生成 MP4，并在该选项卡预览和下载。视频采用暗色布局。中文使用 HarmonyOS Sans SC，缺少时回退至 Noto Sans CJK SC。英文与数字使用随渲染器分发的 Saira，中英混排字幕按两种字体的实际字宽分页。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。重新生成期间仍可预览上一次成功生成的成片。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
 
@@ -165,7 +170,7 @@ mvn -f ../evernight/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.2.6.jar
+java -jar target/observatory-1.2.7.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。

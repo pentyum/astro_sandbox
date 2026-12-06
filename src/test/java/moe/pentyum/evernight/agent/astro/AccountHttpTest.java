@@ -24,7 +24,7 @@ class AccountHttpTest {
     @Autowired AgentListener permissions;
     @Autowired Environment env;
     @Autowired RunJournal journal;
-    @Autowired JournalApi archives;
+    @Autowired ReplayVideo videos;
     @Autowired GameLobbyApi lobby;
     @Autowired WorldStore worlds;
     @Autowired Population population;
@@ -77,7 +77,11 @@ class AccountHttpTest {
     @Test void invitationToAgentToPersonalArchive(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
         var isolated=new org.springframework.mock.env.MockEnvironment().withProperty("ASTRO_TTS_LIBRARY",dir.toString());
         var speech=new ReplaySpeechApi(new ReplaySpeech(isolated,json));
-        MockMvc api=MockMvcBuilders.standaloneSetup(login,archives,lobby,speech).setControllerAdvice(new ApiErrors())
+        var auditRoot=dir.resolve("code_audit");
+        var auditFiles=new CodeAuditFiles(isolated.withProperty("ASTRO_CODE_AUDIT_ROOT",auditRoot.toString()));
+        var audit=new CodeAuditApi(accounts,journal,auditFiles);
+        var archiveApi=new JournalApi(journal,videos,new ProxySource(env),accounts,auditFiles);
+        MockMvc api=MockMvcBuilders.standaloneSetup(login,archiveApi,lobby,speech,audit).setControllerAdvice(new ApiErrors())
                 .addFilters(permissions.isolateAgent(env,journal)).build();
         var adminReq=new MockHttpServletRequest();Accounts.signIn(adminReq,new Accounts.User(1,"admin",true));
         var admin=(MockHttpSession)adminReq.getSession();
@@ -94,8 +98,40 @@ class AccountHttpTest {
                         .contentType("application/json").content("{\"name\":\"test\",\"model\":\"model\",\"harness\":\"HTTP\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.runKey").doesNotExist()).andReturn();
         String id=json.readTree(joined.getResponse().getContentAsByteArray()).get("runId").asString();
+        String auditUrl="/api/agent/code-audit";
+        var headers=new org.springframework.http.HttpHeaders();
+        headers.setBearerAuth(secret); headers.set("X-Astro-Run",id);
+        var bytes=new java.io.ByteArrayOutputStream();
+        try(var zip=new java.util.zip.ZipOutputStream(bytes)){
+            zip.putNextEntry(new java.util.zip.ZipEntry("analysis/data.json"));
+            zip.write("[]".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        var upload=put(auditUrl).headers(headers).contentType("application/zip").content(bytes.toByteArray());
+        String workspace="/api/archives/"+id+"/code-audit";
+        api.perform(get(workspace).session(owner)).andExpect(status().isNotFound());
+        api.perform(get("/api/archives/"+id).session(owner)).andExpect(jsonPath("$.hasCodeAudit").value(false));
+        api.perform(upload).andExpect(status().isConflict());
         api.perform(post("/api/agent/steps").header("Authorization","Bearer "+secret).header("X-Astro-Run",id).contentType("application/json")
-                .content("{\"type\":\"final\",\"text\":\"done\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.type").value("final"));
+                .content("{\"type\":\"final\",\"text\":\"done\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.type").value("final"))
+                .andExpect(jsonPath("$.codeAudit.required").value(true));
+        api.perform(get(auditUrl).headers(headers)).andExpect(jsonPath("$.uploaded").value(false));
+        api.perform(upload).andExpect(status().isOk()).andExpect(jsonPath("$.bytes").value(bytes.size()));
+        api.perform(upload).andExpect(status().isOk());
+        api.perform(put(auditUrl).headers(headers).contentType("application/zip").content("invalid")).andExpect(status().isUnprocessableEntity());
+        api.perform(get(auditUrl).headers(headers)).andExpect(jsonPath("$.uploaded").value(true));
+        assertArrayEquals(bytes.toByteArray(),java.nio.file.Files.readAllBytes(auditRoot.resolve(id+".zip")));
+        api.perform(get("/api/archives/"+id).session(owner)).andExpect(jsonPath("$.hasCodeAudit").value(true));
+        for(var session:new MockHttpSession[]{owner,admin}){
+            api.perform(get(workspace).session(session)).andExpect(status().isOk()).andExpect(content().contentType("application/zip"))
+                    .andExpect(header().string("Content-Disposition","attachment; filename=\"workspace-"+id+".zip\""))
+                    .andExpect(content().bytes(bytes.toByteArray()));
+        }
+        api.perform(head(workspace).session(owner)).andExpect(header().longValue("Content-Length",bytes.size())).andExpect(content().bytes(new byte[0]));
+        api.perform(get(workspace)).andExpect(status().isUnauthorized());
+        api.perform(get(workspace).headers(headers)).andExpect(status().isForbidden());
+        var otherKey=accounts.createKey(uid,"other agent");
+        api.perform(put(auditUrl).header("Authorization","Bearer "+accounts.secret(uid,otherKey.id()))
+                .header("X-Astro-Run",id).contentType("application/zip").content(bytes.toByteArray())).andExpect(status().isNotFound());
         api.perform(get("/api/archives").session(owner)).andExpect(jsonPath("$.items[0].id").value(id));
         api.perform(get("/api/archives").session(admin).param("userId",String.valueOf(uid))).andExpect(jsonPath("$.items[0].id").value(id));
         api.perform(get("/api/archives/"+id).session(owner)).andExpect(status().isOk());
@@ -112,6 +148,7 @@ class AccountHttpTest {
         var other=accounts.signup("other-"+UUID.randomUUID(),"a different password",accounts.issueInvite(Accounts.current(admin)));
         var otherReq=new MockHttpServletRequest();Accounts.signIn(otherReq,other);var otherSession=(MockHttpSession)otherReq.getSession();
         api.perform(get("/api/archives").session(otherSession).param("userId",String.valueOf(uid))).andExpect(jsonPath("$.items.length()").value(0));
+        api.perform(get(workspace).session(otherSession)).andExpect(status().isForbidden());
         api.perform(get("/api/archives/"+id+"/movie").session(otherSession)).andExpect(status().isForbidden());
         String jobReply=api.perform(post("/api/archives/"+id+"/video").session(owner)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("queued")).andReturn().getResponse().getContentAsString();
