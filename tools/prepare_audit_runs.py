@@ -28,11 +28,16 @@ def db_reader(project):
     url = urlsplit(env.get("ASTRO_DB_URL", "jdbc:mysql://127.0.0.1:3306/astro_gaia").removeprefix("jdbc:"))
     if url.scheme != "mysql" or not url.hostname or not url.path.strip("/"):
         raise ValueError("ASTRO_DB_URL 需要指定 MySQL 主机和库名")
-    password_path = Path(env.get("ASTRO_DB_PASSWORD_FILE", project / "astro_mysql_pw.txt")).expanduser()
+    private_path = Path.home() / ".config/astro-observatory/database-password"
+    password_path = Path(env.get("ASTRO_DB_PASSWORD_FILE", private_path if private_path.exists()
+                                 else project / "astro_mysql_pw.txt")).expanduser()
     if env.get("ASTRO_DB_PASSWORD"):
         env["MYSQL_PWD"] = env["ASTRO_DB_PASSWORD"]
     elif "MYSQL_PWD" not in env and password_path.is_file():
-        env["MYSQL_PWD"] = password_path.read_text().rstrip()
+        with os.fdopen(os.open(password_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))) as credential:
+            if os.name == "posix" and os.fstat(credential.fileno()).st_mode & 0o077:
+                raise ValueError("请将数据库口令文件权限设为 0600")
+            env["MYSQL_PWD"] = credential.read().rstrip()
     cmd = ["mysql", "--default-character-set=utf8mb4", "--batch", "--raw", "--skip-column-names",
            "--host", url.hostname, "--port", str(url.port or 3306), "--user", env.get("ASTRO_DB_USER", "astro"),
            "--database", url.path.strip("/")]

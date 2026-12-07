@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named="ASTRO_DB_TESTS",matches="1")
 @Transactional
 class AccountsTest {
+    @Autowired RunArchives archives;
     @Autowired Accounts accounts;
     @Autowired RunJournal journal;
     @Autowired WorldStore store;
@@ -45,8 +46,8 @@ class AccountsTest {
         String run=(String)reg.get("runId");assertFalse(reg.containsKey("runKey"));
         assertEquals(run,journal.agentRun(principal,run));assertEquals(user.id(),journal.ownerOf(run));
         assertThrows(ResponseStatusException.class,()->journal.agentRun(accounts.agent("Bearer "+accounts.secret(user.id(),first.id())),run));
-        assertTrue(journal.list("all",run,0,user.id()).toString().contains(run));
-        assertFalse(journal.list("all",run,0,other.id()).toString().contains(run));
+        assertTrue(archives.list("all",run,0,user.id()).toString().contains(run));
+        assertFalse(archives.list("all",run,0,other.id()).toString().contains(run));
         accounts.deleteKey(user.id(),second.id());
         assertThrows(ResponseStatusException.class,()->accounts.agent(bearer));
         assertThrows(ResponseStatusException.class,()->journal.agentRun(principal,run));

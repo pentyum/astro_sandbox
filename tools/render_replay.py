@@ -24,6 +24,7 @@ from pathlib import Path
 
 from icu import Locale, RuleBasedNumberFormat, URBNFRuleSetTag
 from PIL import Image, ImageDraw, ImageOps
+from replay_manifest import FrameRef, frame_values, read_manifest
 from replay_canvas import Camera, browser_executable, web_canvas
 from replay_layout import paginate
 from replay_seeing import seeing_panel
@@ -74,33 +75,34 @@ class Sky:
     alt: float
     radius: float
     meta: dict
-    stars: list
-    indexed: dict
+    frame: FrameRef | tuple
+
+    @property
+    def stars(self):
+        return (self.frame.values() if isinstance(self.frame, FrameRef) else self.frame)[0]
+
+    @property
+    def indexed(self):
+        return (self.frame.values() if isinstance(self.frame, FrameRef) else self.frame)[1]
 
 
 def read_sky(row, step):
     az = numeric(row.get("az"), 0) % 360
     alt = min(90, max(-90, numeric(row.get("alt"), 60)))
     radius = min(180, max(0, numeric(row.get("radius"), 30)))
-    stars, indexed = [], {}
-    for star in row.pop("stars", []):
-        a, h = numeric(star.get("az")), numeric(star.get("alt"))
-        if a is None or h is None or not -90 <= h <= 90:
-            continue
-        star["az"], star["alt"] = a, h
-        stars.append(star)
-        for key in ("ref", "number"):
-            if value := field(star, key):
-                indexed[(key, value)] = star
-    return Sky(step, az, alt, radius, row, stars, indexed)
+    frame = row.pop("stars", [])
+    if not isinstance(frame, FrameRef):
+        frame = frame_values(frame)
+    return Sky(step, az, alt, radius, row, frame)
 
 
 def station_sky(frame, key):
     sources = frame.pop("sources")
-    # Start with a wide horizon view. Face the host star when it is above the horizon.
-    primary = next((s for s in sources if s[0] == "body:primary" and s[2] >= 0), None)
+    data = sources if isinstance(sources, FrameRef) else (sources, {})
+    rows = sources.values()[0] if isinstance(sources, FrameRef) else sources
+    primary = next((s for s in rows if s[0] == "body:primary" and s[2] >= 0), None)
     az, alt = (primary[1], min(primary[2], 65)) if primary else (0, 30)
-    return Sky(key, az, alt, 180, {**frame["site"], "t": frame["t"], "stationView": True}, sources, {})
+    return Sky(key, az, alt, 180, {**frame["site"], "t": frame["t"], "stationView": True}, data)
 
 
 class StationJourney:
@@ -1148,7 +1150,14 @@ def video_clip(canvas, work, page, previous, job, steps, serial, total, frames, 
 
 
 def render(input_file, output_file, fps):
-    job = json.loads(input_file.read_text(encoding="utf-8-sig"))
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=output_file.parent) as storage:
+        with input_file.open(encoding="utf-8-sig") as source:
+            job = read_manifest(source, storage)
+        render_job(job, output_file, fps)
+
+
+def render_job(job, output_file, fps):
     settings = job.get("settings") or {}
     fps = settings.get("fps", 30) if fps is None else fps
     if not isinstance(fps, int) or fps <= 0 or HZ % fps:
@@ -1164,7 +1173,6 @@ def render(input_file, output_file, fps):
     pages, steps = storyboard(job)
     if not pages:
         raise ValueError("没有可渲染的回放内容")
-    output_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".replay-", dir=output_file.parent) as temp:
         work = Path(temp).resolve()
         browser = browser_executable()

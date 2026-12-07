@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIfEnvironmentVariable(named="ASTRO_DB_TESTS",matches="1")
 @Transactional
 class AccountHttpTest {
+    @Autowired RunArchives archives;
     @Autowired Accounts accounts;
     @Autowired PlayerAccess login;
     @Autowired AgentListener permissions;
@@ -80,8 +81,8 @@ class AccountHttpTest {
         var auditRoot=dir.resolve("code_audit");
         var auditFiles=new CodeAuditFiles(isolated.withProperty("ASTRO_CODE_AUDIT_ROOT",auditRoot.toString()));
         var audit=new CodeAuditApi(accounts,journal,auditFiles);
-        var archiveApi=new JournalApi(journal,videos,new ProxySource(env),accounts,auditFiles);
-        MockMvc api=MockMvcBuilders.standaloneSetup(login,archiveApi,lobby,speech,audit).setControllerAdvice(new ApiErrors())
+        var archiveApi=new JournalApi(journal,archives,videos,auditFiles);
+        MockMvc api=MockMvcBuilders.standaloneSetup(login,new AgentRunApi(journal,new ProxySource(env),accounts,json),archiveApi,lobby,speech,audit).setControllerAdvice(new ApiErrors())
                 .addFilters(permissions.isolateAgent(env,journal)).build();
         var adminReq=new MockHttpServletRequest();Accounts.signIn(adminReq,new Accounts.User(1,"admin",true));
         var admin=(MockHttpSession)adminReq.getSession();

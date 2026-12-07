@@ -144,4 +144,19 @@ class GameLifecycleTest {
         assertThrows(ResponseStatusException.class,()->store.invite(first.gameId()));
         assertEquals("active",journal.status((String)c.get("runId")).get("status"));
     }
+    @Test void registrationKeyReplaysTheOriginalRunEvenAfterTheGameCloses(){
+        var world=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var room=store.open(world,new WorldStore.StationRule(true,0,0,false));
+        var owner=store.inviteOwner(room.keys().agentKey());
+        var key=accounts.createKey(1,"登记重试");
+        var principal=accounts.agent("Bearer "+accounts.secret(1,key.id()));
+        var who=new RunJournal.Registration("巡天","HTTP","test");
+        var original=journal.register(owner,principal,"127.0.0.1",who,"register-1");
+        journal.closeGame(room.gameId(),room.gamePassword(),"127.0.0.1");
+        assertEquals(original,journal.register(owner,principal,"127.0.0.1",who,"register-1"));
+        var conflict=assertThrows(ResponseStatusException.class,()->journal.register(owner,principal,"127.0.0.1",
+                new RunJournal.Registration("另一人","HTTP","test"),"register-1"));
+        assertEquals(409,conflict.getStatusCode().value());
+    }
+
 }

@@ -25,6 +25,17 @@ class AgentListener {
         "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js","/sky-canvas.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
     private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/management-defaults","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/galactic","/api/watch/galactic/target","/api/watch/preview","/api/watch/sky","/api/watch/target");
+    @Bean org.springframework.boot.tomcat.TomcatContextCustomizer sessionTransport(ProxySource source){
+        return context->context.getPipeline().addValve(new org.apache.catalina.valves.ValveBase(true){
+            @Override public void invoke(org.apache.catalina.connector.Request req,org.apache.catalina.connector.Response res)
+                    throws ServletException,IOException{
+                // Tomcat generates session cookies from the connector request, before servlet wrappers apply.
+                boolean original=req.isSecure();
+                if(source.secureCookie(req))req.setSecure(true);
+                try{getNext().invoke(req,res);}finally{req.setSecure(original);}
+            }
+        });
+    }
     private static void redirect(HttpServletResponse res,String to){
         res.setStatus(303);res.setHeader("Location",to);
     }

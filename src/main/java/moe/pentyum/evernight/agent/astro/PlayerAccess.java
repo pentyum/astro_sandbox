@@ -9,7 +9,11 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 final class PlayerAccess {
     private final Accounts accounts;
-    PlayerAccess(Accounts accounts){this.accounts=accounts;}
+    private final LoginAttempts attempts;
+    private final ProxySource source;
+    PlayerAccess(Accounts accounts,LoginAttempts attempts,ProxySource source){
+        this.accounts=accounts;this.attempts=attempts;this.source=source;
+    }
     static boolean canWatch(HttpSession session){return Accounts.current(session)!=null;}
     @GetMapping(value="/login",produces="text/html")
     ResponseEntity<?> loginForm(HttpServletRequest req){
@@ -18,7 +22,7 @@ final class PlayerAccess {
     }
     @PostMapping(value="/login",consumes=MediaType.APPLICATION_FORM_URLENCODED_VALUE)
     ResponseEntity<?> login(@RequestParam(defaultValue="") String username,@RequestParam(defaultValue="") String password,HttpServletRequest req){
-        var user=accounts.authenticate(username,password);
+        var user=attempts.verify(source.address(req),username,()->accounts.authenticate(username,password));
         if(user==null)return ResponseEntity.status(401).contentType(MediaType.TEXT_HTML).body(new ClassPathResource("pages/login-error.html"));
         var old=req.getSession(false);String next=old==null?null:(String)old.getAttribute("afterLogin");
         Accounts.signIn(req,user);return redirect(next==null?"/":next);

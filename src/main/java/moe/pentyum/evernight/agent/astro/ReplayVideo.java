@@ -13,7 +13,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.scheduling.annotation.*;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
@@ -83,36 +82,26 @@ final class ReplayVideo {
         }
     }
     private record Task(String runId,String id,long requester){}
+    private final RunArchives archives;
     private final TransactionTemplate tx;
     private final ReplaySpeech speech;
     private final VisualIdentityLibrary portraits;
     private final ReplayFiles files;
     private final Path root,renderer,python;private final String version;
+    private final long stallTimeoutNanos;
     private final JdbcTemplate db;private final JsonMapper json;private final RunJournal journal;
-    ReplayVideo(Environment env,ReplayFiles files,VisualIdentityLibrary portraits,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build,ReplaySpeech speech,TransactionTemplate tx)throws IOException{
+    ReplayVideo(Environment env,ReplayFiles files,VisualIdentityLibrary portraits,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build,ReplaySpeech speech,TransactionTemplate tx,RunArchives archives)throws IOException{
+        this.archives=archives;
+        long stallSeconds=env.getProperty("ASTRO_REPLAY_STALL_SECONDS",Long.class,1800L);
+        if(stallSeconds<=0)throw new IllegalArgumentException("ASTRO_REPLAY_STALL_SECONDS 须为正数");
+        stallTimeoutNanos=TimeUnit.SECONDS.toNanos(stallSeconds);
         this.speech=speech;this.tx=tx;this.portraits=portraits;
         this.db=db;this.json=json;this.journal=journal;version=build.getVersion();
         this.files=files;root=files.root;
         Files.createDirectories(root,java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
         renderer=Path.of(env.getProperty("ASTRO_REPLAY_RENDERER","tools/render_replay.py")).toAbsolutePath();
         python=Path.of(env.getProperty("ASTRO_REPLAY_PYTHON","/usr/bin/python3"));
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_video (
-            run_id CHAR(36) CHARACTER SET ascii PRIMARY KEY, state VARCHAR(16) NOT NULL,
-            bytes BIGINT NOT NULL DEFAULT 0,error_text VARCHAR(300) NOT NULL DEFAULT '',
-            queued_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), render_settings JSON,billing_user BIGINT NOT NULL DEFAULT 1,
-            task_id CHAR(36) CHARACTER SET ascii UNIQUE, FOREIGN KEY(run_id) REFERENCES observatory_run(id)) ENGINE=InnoDB""");
-        if(db.queryForObject("""
-                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
-                AND table_name='observatory_video' AND column_name='render_settings'""",Integer.class)==0){
-            try{db.execute("ALTER TABLE observatory_video ADD COLUMN render_settings JSON");}
-            catch(BadSqlGrammarException e){if(e.getSQLException().getErrorCode()!=1060)throw e;}
-        }
-        if(db.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='observatory_video' AND column_name='billing_user'",Integer.class)==0)
-            db.execute("ALTER TABLE observatory_video ADD COLUMN billing_user BIGINT NOT NULL DEFAULT 1");
-        if(db.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='observatory_video' AND column_name='task_id'",Integer.class)==0)
-            db.execute("ALTER TABLE observatory_video ADD COLUMN task_id CHAR(36) CHARACTER SET ascii UNIQUE");
-        db.update("UPDATE observatory_video SET task_id=UUID() WHERE task_id IS NULL AND state IN ('queued','rendering')");
+
     }
     Job status(String id){
         var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at,task_id,billing_user FROM observatory_video WHERE run_id=?",(r,n)->{
@@ -247,7 +236,11 @@ final class ReplayVideo {
         profile.workerEnvironment(builder.environment());
         Process process=builder.start();
         try{
-            while(!process.waitFor(1,TimeUnit.SECONDS))if(!rendering(task))return;
+            var watchdog=new RenderWatchdog(stallTimeoutNanos,System.nanoTime());
+            while(!process.waitFor(1,TimeUnit.SECONDS)){
+                if(!rendering(task))return;
+                watchdog.check(progress(task.runId(),task.id(),"rendering"),System.nanoTime());
+            }
             if(process.exitValue()!=0||!Files.isRegularFile(partial)||Files.size(partial)<1024)throw new IOException("视频编码失败，详见任务日志");
             long size=Files.size(partial);
             tx.executeWithoutResult(txStatus->{
@@ -277,7 +270,7 @@ final class ReplayVideo {
     }
     record StationFrame(double t,WorldStore.Coordinates site,List<Object[]> sources){}
     private StationFrame stationFrame(WorldStore.Game game,double t,WorldStore.Coordinates site){
-        var stars=journal.stationSky(game,t,site.lat(),site.lon());
+        var stars=archives.stationSky(game,t,site.lat(),site.lon());
         var sources=new ArrayList<Object[]>(stars.length);
         for(var star:stars){
             var d=star.details();
@@ -300,7 +293,7 @@ final class ReplayVideo {
 
     void writeManifest(String id,Path file)throws IOException{writeManifest(id,file,speech,null);}
     private void writeManifest(String id,Path file,ReplaySpeech profile,Task task)throws IOException{
-        var archive=journal.godView(id);
+        var archive=archives.godView(id);
         var game=journal.gameForRun(id);
         var site=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
         try(var out=json.createGenerator(file,tools.jackson.core.JsonEncoding.UTF8)){
@@ -348,7 +341,7 @@ final class ReplayVideo {
                         site=end;
                         if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
                     }
-                    out.writePOJOProperty("stars",journal.frame(id,step.step(),game.world()));
+                    out.writePOJOProperty("stars",archives.frame(id,step.step(),game.world()));
                 }
                 out.writeEndObject();
             }

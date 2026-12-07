@@ -235,19 +235,37 @@ def submit(state, args):
 
 def run(args):
     with workspace_lock():
-        if args.command in ("join", "resume"):
-            if STATE.exists():
+        state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else None
+        if args.command == "join":
+            api = api_directory(args.guide)
+            registration = {"name": args.name, "harness": args.harness, "model": args.model}
+            joining = {"game": args.game, "body": registration}
+            if state is None:
+                state = {"api": api, "apiKey": args.api_key, "joining": joining, "key": uuid.uuid4().hex}
+                save(state)
+            elif state.get("joining") != joining or state["api"] != api or state["apiKey"] != args.api_key:
+                raise ValueError("当前目录已有运行或待确认的登记，请使用 retry 或单独目录。")
+        if state and "joining" in state:
+            if args.command not in ("join", "retry"):
+                raise ValueError("登记仍待确认，请执行 python astro.py retry")
+            joining = state["joining"]
+            try:
+                reply = call(state["api"], "runs", state["apiKey"], joining["body"], state["key"], game=joining["game"])
+            except error.HTTPError as exc:
+                if exc.code in (400, 401, 403, 404, 409, 413, 422):
+                    STATE.unlink()
+                raise
+            save({"api": state["api"], "apiKey": state["apiKey"], "runId": reply["runId"]})
+            return reply
+        if args.command == "resume":
+            if state is not None:
                 raise ValueError("当前目录已有运行。用 status 查看，加入其他运行请使用单独目录。")
             api = api_directory(args.guide)
-            if args.command == "join":
-                reply = call(api, "runs", args.api_key, {"name": args.name, "harness": args.harness, "model": args.model}, game=args.game)
-            else:
-                reply = call(api, "run", args.api_key, run=args.run_id)
+            reply = call(api, "run", args.api_key, run=args.run_id)
             save({"api": api, "apiKey": args.api_key, "runId": reply["runId"]})
             return reply
-        if not STATE.exists():
+        if state is None:
             raise ValueError("当前目录没有运行，请先 join 或用平台 API Key 和运行编号执行 resume")
-        state = json.loads(STATE.read_text(encoding="utf-8"))
         if not state.get("apiKey") or not state.get("runId"):
             raise ValueError("旧版运行凭据已停用。请在新目录中使用账号生成的平台 Key 和对局提示词。")
         if args.command in ("status", "catalog"):
@@ -322,7 +340,7 @@ def main():
         return 1
     except (error.URLError, TimeoutError, ConnectionError, HTTPException) as exc:
         print(f"连接中断：{exc}", file=sys.stderr)
-        if args.command in (*TEXT_STEPS, "observe", "build-site", "equip", "retry"):
+        if args.command in (*TEXT_STEPS, "join", "observe", "build-site", "equip", "retry"):
             print("请在同一目录执行 python astro.py retry 确认本步。", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError) as exc:

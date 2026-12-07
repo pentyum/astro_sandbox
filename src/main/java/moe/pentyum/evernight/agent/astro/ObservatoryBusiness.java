@@ -88,10 +88,13 @@ final class ObservatoryBusiness {
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer surveyStep){}
     record Plan(State next,Charge charge,WorldStore.Coordinates location,boolean hidden,double time,
                 BigDecimal exposure,double maxRadius,double lightFactor,double noiseFactor){}
-    static boolean facility(String type){return "build_site".equals(type)||"equip".equals(type);}
-    static Plan plan(WorldStore.StationRule rule,State state,BigDecimal previouslySpent,RunJournal.Action a,int step,Ellipsoid shape,SurveyPoint selected){
+    interface Order {
+        Double t(); Double lat(); Double lon(); WorldStore.SurfaceMove move(); Integer siteId();
+        Integer surveyStep(); String telescope(); BigDecimal exposureSeconds();
+    }
+    static Plan plan(WorldStore.StationRule rule,State state,BigDecimal previouslySpent,StepKind kind,Order a,int step,Ellipsoid shape,SurveyPoint selected){
         Config cfg=rule.management();
-        boolean build="build_site".equals(a.type()),equip="equip".equals(a.type());
+        boolean build=kind==StepKind.BUILD_SITE,equip=kind==StepKind.EQUIP;
         boolean scout=!build&&!equip&&a.siteId()==null;
         if(build&&a.siteId()!=null || !build&&!equip&&a.telescope()!=null)throw bad("建站时自动分配 siteId，只有建站或换机可指定 telescope");
         if(!scout&&(a.lat()!=null||a.lon()!=null||a.move()!=null))throw bad("已设台址固定；请先移动便携仪器勘测");
@@ -143,7 +146,7 @@ final class ObservatoryBusiness {
         }
         var next=new State(t,scout?loc:state.surveyLocation,scout?hidden:state.surveyHidden,
                 scout?end:state.surveyAvailableAt,scout?step:state.surveyStep,sites);
-        String activity=a.type();
+        String activity=kind.wireName();
         if(!build&&!equip)activity=scout?"survey":"exposure";
         Integer sourceSurvey=null;
         if(build)sourceSurvey=a.surveyStep()==null?state.surveyStep:a.surveyStep();

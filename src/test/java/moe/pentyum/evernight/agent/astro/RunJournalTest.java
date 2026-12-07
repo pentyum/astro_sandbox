@@ -13,9 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named="ASTRO_DB_TESTS",matches="1")
 @Transactional
 class RunJournalTest {
+    @Autowired RunArchives archives;
     private static final String REG_IP="192.0.2.41", STEP_IP="2001:db8::5";
     @Autowired RunJournal journal;
     @Autowired JournalApi journalApi;
+    @Autowired AgentRunApi agentApi;
     @Autowired Sky sky;
     @Autowired WorldStore worlds;
     @Autowired Population population;
@@ -55,7 +57,7 @@ class RunJournalTest {
         assertTrue(json.readTree(file.toFile()).get("gameVersion").isNull());
         var movie=files.movie(id);
         var hasVideo=(java.util.function.BooleanSupplier)()->{
-            var matches=(List<?>)journal.list("all",id,0,1L).get("items");
+            var matches=(List<?>)archives.list("all",id,0,1L).get("items");
             return Boolean.TRUE.equals(((Map<?,?>)matches.getFirst()).get("hasVideo"));
         };
         assertFalse(hasVideo.getAsBoolean());
@@ -148,7 +150,7 @@ class RunJournalTest {
                 """;
         var first=json.readValue(template.formatted("0.125"),RunJournal.Action.class);
         var second=json.readValue(template.formatted("0.250"),RunJournal.Action.class);
-        var api=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(journalApi).build();
+        var api=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(agentApi).build();
         api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/agent/steps")
                 .header("Authorization",testBearer).header("X-Astro-Run",id).header("Idempotency-Key","one").contentType("application/json")
                 .content(template.formatted("0.125")))
@@ -171,7 +173,7 @@ class RunJournalTest {
         assertEquals(.375,((Number)journal.status(key).get("totalExposureSeconds")).doubleValue());
         assertEquals(.25,((Number)journal.status(other).get("totalExposureSeconds")).doubleValue());
         assertEquals(.375,journal.agentTimeline(id,3).totalExposureSeconds().doubleValue());
-        assertEquals(.375,((Number)journal.archive(id).get("totalExposureSeconds")).doubleValue());
+        assertEquals(.375,((Number)archives.archive(id).get("totalExposureSeconds")).doubleValue());
         db.update("UPDATE observatory_step SET event=JSON_REMOVE(event,'$.exposureSeconds') WHERE run_id=? AND step_no=1",id);
         assertEquals(1,journal.agentTimeline(id,0).unmeteredObservations());
         assertEquals(.25,journal.agentTimeline(id,0).totalExposureSeconds().doubleValue());
@@ -194,7 +196,7 @@ class RunJournalTest {
         assertEquals(2400.5,journal.submit(token,STEP_IP,"note",statement("note","记录")).elapsedObservationSeconds());
         assertEquals(2400.5,journal.submit(token,STEP_IP,"final",statement("final","完成")).elapsedObservationSeconds());
         assertEquals(2400.5,journal.status(token).get("elapsedObservationSeconds"));
-        assertEquals(2400.5,journal.archive(id).get("elapsedObservationSeconds"));
+        assertEquals(2400.5,archives.archive(id).get("elapsedObservationSeconds"));
         assertEquals(2400.5,journal.agentTimeline(id,3).elapsedObservationSeconds());
         assertEquals(0d,journal.status((String)b.get("runId")).get("elapsedObservationSeconds"));
         assertNull(register(invitation(false),REG_IP,registration).get("elapsedObservationSeconds"));
@@ -214,7 +216,7 @@ class RunJournalTest {
         assertEquals(CatalogDetector.Band.V,reply.observation().band());
         assertEquals(reply,journal.submit(token,STEP_IP,"V",action));
         boolean redetected=false,missing=false;
-        for(var truth:journal.frame((String)reg.get("runId"),1)){
+        for(var truth:archives.frame((String)reg.get("runId"),1)){
             if(truth.number()==null){
                 if(truth.ref().startsWith("star:") && truth.details().mag_v()==null)missing=true;
                 continue;
@@ -251,7 +253,7 @@ class RunJournalTest {
         assertEquals(CatalogDetector.Band.RP,journal.agentTimeline(id,0).steps().getFirst().band());
         assertEquals(4.94065,rule.limitingMag(),1e-5);
         boolean scatteredIn=false,red=false;
-        for(var truth:journal.frame(id,1)){
+        for(var truth:archives.frame(id,1)){
             if(truth.number()==null)continue;
             var row=measured.get(truth.number().ordinal()-1);
             assertEquals(truth.az(),row.az_deg());assertEquals(truth.alt(),row.alt_deg());
@@ -285,7 +287,7 @@ class RunJournalTest {
         assertEquals(thought,blind.get(0).thought());assertEquals(reason,blind.get(0).reason());
         assertEquals(text,blind.get(1).text());
         assertEquals(List.of(new RunJournal.Citation(1,new CatalogNumber(1,1))),blind.get(1).references());
-        var truth=journal.godView(id).events();
+        var truth=archives.godView(id).events();
         assertEquals(thought,truth.get(0).thought());assertEquals(text,truth.get(1).text());
     }
 
@@ -311,7 +313,7 @@ class RunJournalTest {
         assertEquals(Seeing.widthFactor(first.observation().seeingArcsec(),1),first.observation().positionSigmaArcsec(),1e-10);
         assertNull(first.charge());assertFalse(journal.status(id).containsKey("operations"));
         var row=first.observation().sources().getFirst();
-        var truth=Arrays.stream(journal.frame(id,1)).filter(s->row.number().equals(s.number())).findFirst().orElseThrow();
+        var truth=Arrays.stream(archives.frame(id,1)).filter(s->row.number().equals(s.number())).findFirst().orElseThrow();
         assertTrue(row.alt_deg()!=truth.alt()||row.az_deg()!=truth.az());
         assertEquals(first,journal.submit(id,STEP_IP,"known",obs));
         assertEquals(first.observation(),journal.latest(id));
@@ -353,12 +355,12 @@ class RunJournalTest {
         var stored=worlds.runWorld(owner).rule();
         var survey=json.readValue("{\"type\":\"observation\"}",RunJournal.Action.class);
         var state=ObservatoryBusiness.State.initial(stored);
-        assertEquals(.4225,ObservatoryBusiness.plan(stored,state,java.math.BigDecimal.ZERO,survey,1,Ellipsoid.sphere(6371),null).lightFactor(),1e-12);
+        assertEquals(.4225,ObservatoryBusiness.plan(stored,state,java.math.BigDecimal.ZERO,StepKind.OBSERVATION,survey,1,Ellipsoid.sphere(6371),null).lightFactor(),1e-12);
         assertEquals(65d,stored.forAgent().management().surveyApertureMm());
         db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.management.surveyApertureMm') WHERE owner_hash=?",owner);
         var old=worlds.runWorld(owner).rule();
         assertEquals(100d,old.forAgent().management().surveyApertureMm());
-        assertEquals(1,ObservatoryBusiness.plan(old,state,java.math.BigDecimal.ZERO,survey,1,Ellipsoid.sphere(6371),null).lightFactor());
+        assertEquals(1,ObservatoryBusiness.plan(old,state,java.math.BigDecimal.ZERO,StepKind.OBSERVATION,survey,1,Ellipsoid.sphere(6371),null).lightFactor());
     }
 
     @Test void managementAccountsForParallelSitesAndRollsBackRejectedOperations(){
@@ -386,7 +388,7 @@ class RunJournalTest {
             if(!node.has("reason"))node.put("reason","比较台址");
             return json.treeToValue(node,RunJournal.Action.class);
         };
-        var build=action.apply("\"type\":\"build_site\",\"telescope\":\"standard\"");
+        var build=action.apply("\"type\":\" build_site \",\"telescope\":\"standard\"");
         var scout=action.apply("\"type\":\"observation\",\"t\":0");
         assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,build));
         assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,action.apply("\"type\":\"observation\",\"exposureSeconds\":6")));
@@ -400,7 +402,7 @@ class RunJournalTest {
         assertEquals(5*Seeing.widthFactor(1.5,.25)*Math.sqrt(60/(5*.25)),first.observation().positionSigmaArcsec(),1e-10);
         var source=first.observation().sources().getFirst();
         assertNull(source.spectral_type());assertNull(source.angular_diameter_arcsec());assertNull(source.radial_velocity_kms());
-        var star=Arrays.stream(journal.frame(id,1)).filter(row->source.number().equals(row.number())).findFirst().orElseThrow();
+        var star=Arrays.stream(archives.frame(id,1)).filter(row->source.number().equals(row.number())).findFirst().orElseThrow();
         assertTrue(source.az_deg()!=star.az()||source.alt_deg()!=star.alt());
         var one=journal.submit(id,STEP_IP,"build",build);
         assertEquals(1,one.charge().siteId());assertEquals(one,journal.submit(id,STEP_IP,"build",build));
@@ -442,7 +444,7 @@ class RunJournalTest {
         assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,action.apply(obs+"1,\"exposureSeconds\":3600")));
         var deep=journal.submit(id,STEP_IP,null,action.apply(obs+"1"));
         assertEquals(3,deep.observation().radius());assertEquals(72,deep.observation().t_seconds());
-        var film=(SiteFilm)journal.archive(id).get("siteFilm");
+        var film=(SiteFilm)archives.archive(id).get("siteFilm");
         assertEquals(2,film.sites().size());assertEquals(1,film.sites().get(1).lat(),1e-9);assertEquals(0,film.moments().getFirst().step());
         assertEquals("通用望远镜",film.sites().getFirst().history().getFirst().telescope());
         assertEquals("深场望远镜",film.sites().getFirst().history().getLast().telescope());
@@ -451,7 +453,7 @@ class RunJournalTest {
         var light=film.moments().getFirst().lights().getFirst();
         assertEquals(1,light.len(),1e-12);
         assertTrue(light.dot(Vec.polar(night*Vec.RAD,0))<0);
-        assertEquals(deep.charge().balance().doubleValue(),json.valueToTree(journal.archive(id)).at("/operations/balance").asDouble());
+        assertEquals(deep.charge().balance().doubleValue(),json.valueToTree(archives.archive(id)).at("/operations/balance").asDouble());
         assertEquals("exposure",journal.agentTimeline(id,0).steps().getLast().charge().activity());
         assertEquals(10000,json.valueToTree(journal.status((String)other.get("runId"))).at("/operations/balance").asDouble());
     }
@@ -500,7 +502,7 @@ class RunJournalTest {
         assertEquals(built,journal.submit(id,STEP_IP,"purchase",build));
         assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,build));
         assertEquals(built.totalSpent(),journal.submit(id,STEP_IP,null,statement("final","完成")).totalSpent());
-        var archive=json.valueToTree(journal.archive(id));
+        var archive=json.valueToTree(archives.archive(id));
         assertEquals(20500.03,archive.get("totalSpent").asDouble());
         assertEquals(20500.03,archive.at("/operations/spent").asDouble());
         assertFalse(archive.at("/steps/1/charge").has("balance"));
@@ -627,13 +629,13 @@ class RunJournalTest {
         var action=new RunJournal.Action("observation","测量天体运动","全天基准",null,0d,null,null,null,null,180d,6d,null);
         var reply=journal.submit(token,STEP_IP,"rv",action);
         var sources=reply.observation().sources();
-        var frame=Arrays.asList(journal.frame(id,1));
+        var frame=Arrays.asList(archives.frame(id,1));
         var star=frame.stream().filter(s->s.ref().startsWith("star:")&&sources.get(s.number().ordinal()-1).radial_velocity_kms()!=null)
                 .findFirst().orElseThrow();
         var local=frame.stream().filter(s->s.ref().startsWith("body:")).findFirst().orElseThrow();
         for(var s:List.of(star,local)){
             var row=sources.get(s.number().ordinal()-1);
-            assertEquals(journal.frameTarget(id,1,s.ref()).radial_velocity_kms(),row.radial_velocity_kms(),1e-8);
+            assertEquals(archives.frameTarget(id,1,s.ref()).radial_velocity_kms(),row.radial_velocity_kms(),1e-8);
             assertEquals(Set.of("number","az_deg","alt_deg","mag_g","mag_bp","mag_rp","mag_v","angular_diameter_arcsec",
                     "illuminated_fraction","spectral_type","radial_velocity_kms"),Set.copyOf(json.valueToTree(row).propertyNames()));
         }
@@ -657,10 +659,10 @@ class RunJournalTest {
         assertNotEquals(registered.get("runId"),other.get("runId"));
         assertFalse(registered.containsKey("runKey"));
         String id=(String)registered.get("runId");
-        var result=(List<?>)journal.list("all","模型甲",0,null).get("items");
+        var result=(List<?>)archives.list("all","模型甲",0,null).get("items");
         assertTrue(result.stream().anyMatch(obj->id.equals(((Map<?,?>)obj).get("id"))));
-        assertEquals("框架甲",journal.archive(id).get("harness"));
-        assertEquals(REG_IP,journal.archive(id).get("registrationIp"));
+        assertEquals("框架甲",archives.archive(id).get("harness"));
+        assertEquals(REG_IP,archives.archive(id).get("registrationIp"));
         assertFalse(registered.containsKey("registrationIp"));
         assertEquals("模型乙",journal.status((String)other.get("runId")).get("model"));
         assertThrows(ResponseStatusException.class,()->journal.status(invite));
@@ -683,12 +685,12 @@ class RunJournalTest {
         var names=new RunJournal.RunIdentity("苍穹巡天员","修正模型","修正框架");
         assertEquals(names,journalApi.editIdentity(uuid,new RunJournal.RunIdentity(null,null,"修正框架")));
         assertEquals(names,journalApi.editIdentity(uuid,names));
-        assertEquals(REG_IP,journal.archive(id).get("registrationIp"));
-        assertEquals(names.agentName(),journal.archive(id).get("agentName"));
+        assertEquals(REG_IP,archives.archive(id).get("registrationIp"));
+        assertEquals(names.agentName(),archives.archive(id).get("agentName"));
         assertEquals("修正模型",journal.agentTimeline(id,0).model());
         assertEquals(names.agentName(),journal.agentTimeline(id,0).agentName());
         assertEquals("修正框架",journal.status(auth).get("harness"));
-        var hits=(List<?>)journal.list("archived",names.agentName(),0,null).get("items");
+        var hits=(List<?>)archives.list("archived",names.agentName(),0,null).get("items");
         assertTrue(hits.stream().anyMatch(hit->id.equals(((Map<?,?>)hit).get("id"))));
         var file=temp.resolve("manifest.json");
         videos.writeManifest(id,file);
@@ -701,7 +703,7 @@ class RunJournalTest {
         assertEquals(new RunJournal.RunIdentity("旧档巡天员","未记录","未记录"),
                 journalApi.editIdentity(uuid,new RunJournal.RunIdentity("旧档巡天员",null,null)));
         assertEquals(new RunJournal.RunIdentity("旧档巡天员","修正模型","未记录"),journalApi.editIdentity(uuid,modelOnly));
-        assertNull(journal.archive(id).get("registrationIp"));
+        assertNull(archives.archive(id).get("registrationIp"));
         var missing=assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(UUID.randomUUID(),names));
         assertEquals(404,missing.getStatusCode().value());
     }
@@ -753,7 +755,7 @@ class RunJournalTest {
                     assertEquals(reply,journal.submit(token,STEP_IP,"move-east",travel));
                     journal.submit(token,STEP_IP,null,statement("note","记下基线"));
                     var next=journal.submit(token,STEP_IP,null,travel).observation();
-                    var steps=(List<?>)journal.archive(id).get("steps");
+                    var steps=(List<?>)archives.archive(id).get("steps");
                     assertEquals(-125d,((RunJournal.Event)steps.get(1)).lon(),1e-9);
                     assertEquals(-35d,((RunJournal.Event)steps.get(3)).lon(),1e-9);
                     assertEquals(next,journal.savedReply(id,4).observation());
@@ -832,7 +834,7 @@ class RunJournalTest {
         int ordinal=0;
         for(var source:old.at("/observation/sources"))
             ((tools.jackson.databind.node.ObjectNode)source).put("number",++ordinal);
-        var target=Arrays.stream(journal.frame(id,1)).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
+        var target=Arrays.stream(archives.frame(id,1)).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
         var frame=(tools.jackson.databind.node.ObjectNode)json.valueToTree(target);
         frame.put("number",1);
         db.update("UPDATE observatory_step SET response=?,sky=? WHERE run_id=? AND step_no=1",
@@ -863,20 +865,20 @@ class RunJournalTest {
         var next=journal.submit(key,STEP_IP,null,observation("用#1.1的原始方向复测",60d,null)).observation();
         assertEquals(rows.get(0).az_deg(),next.az());assertEquals(rows.get(0).alt_deg(),next.alt());
         assertEquals(next,journal.latest(key));assertEquals(result,journal.savedReply(id,1));
-        var sky=journal.frame(id,1);
+        var sky=archives.frame(id,1);
         var named=Arrays.stream(sky).filter(s->s.number()!=null&&s.details().spectral_type()!=null).findFirst().orElseThrow();
-        assertNotNull(journal.frameTarget(id,1,named.ref()).absolute_kind());
+        assertNotNull(archives.frameTarget(id,1,named.ref()).absolute_kind());
         var measured=rows.get(named.number().ordinal()-1);
         assertEquals(measured.mag_g(),named.mag());
         assertEquals(measured.spectral_type(),named.details().spectral_type());
         var oldFrame=List.of(Map.of("az",named.az(),"alt",named.alt(),"mag",named.mag(),"name",named.name(),"ref",named.ref(),"number",named.number()));
         db.update("UPDATE observatory_step SET sky=? WHERE run_id=? AND step_no=1",journal.zip(oldFrame),id);
-        var recovered=journal.frame(id,1)[0];
+        var recovered=archives.frame(id,1)[0];
         assertEquals(named.mag(),recovered.mag());assertEquals(named.ref(),recovered.ref());
         assertEquals(measured.mag_bp(),recovered.details().mag_bp());
         assertEquals(measured.spectral_type(),recovered.details().spectral_type());
         var selected=Arrays.stream(sky).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
-        var events=(List<?>)journal.archive(id).get("steps");
+        var events=(List<?>)archives.archive(id).get("steps");
         assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());
         assertEquals(STEP_IP,((RunJournal.Event)events.get(0)).sourceIp());
         var blind=journal.agentTimeline(id,0);

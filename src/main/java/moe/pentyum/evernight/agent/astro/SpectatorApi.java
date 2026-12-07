@@ -13,6 +13,7 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 @RestController
 class SpectatorApi {
+    private final RunArchives archives;
     private final WorldApi worlds;
     private final RunJournal journal;
     private final JdbcTemplate db;
@@ -21,7 +22,8 @@ class SpectatorApi {
     private final WorldStore.Game earth;
     private static final Instant J2000=Instant.parse("2000-01-01T12:00:00Z");
     static final double HANGZHOU_LAT=30.2741,HANGZHOU_LON=120.1551;
-    SpectatorApi(WorldApi worlds,RunJournal journal,JdbcTemplate db,JsonMapper json,LiveFeed feed){
+    SpectatorApi(WorldApi worlds,RunJournal journal,JdbcTemplate db,JsonMapper json,LiveFeed feed,RunArchives archives){
+        this.archives=archives;
         this.worlds=worlds;this.journal=journal;this.db=db;this.json=json;this.feed=feed;
         var solar=worlds.population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
         var w=new World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
@@ -49,7 +51,7 @@ class SpectatorApi {
         var observed=observations.isEmpty()?null:json.readValue(observations.getFirst(),RunJournal.Event.class);
         // A purchase or remote dispatch can have a different site and time than the last captured sky.
         double t=observed==null?0:observed.t(),lat=observed==null?game.rule().lat():observed.lat(),lon=observed==null?game.rule().lon():observed.lon();
-        var stars=observed==null?journal.stationSky(game,t,lat,lon):journal.frame(run,observed.step(),game.world());
+        var stars=observed==null?archives.stationSky(game,t,lat,lon):archives.frame(run,observed.step(),game.world());
         var result=snapshot(game,t,lat,lon,stars);
         result.put("gameRule",game.rule());
         result.put("step",event==null?null:feed.visible(event));
@@ -130,7 +132,7 @@ class SpectatorApi {
         var game=browseSite(base,body);
         double time=browseTime(t,gameId,body);
         var site=game.rule().resolve(lat,lon);GalaxyApi.finite(time,"时刻");
-        var result=snapshot(game,time,site.lat(),site.lon(),journal.stationSky(game,time,site.lat(),site.lon()));
+        var result=snapshot(game,time,site.lat(),site.lon(),archives.stationSky(game,time,site.lat(),site.lon()));
         if(gameId!=null)result.put("gameRule",base.rule());
         return result;
     }

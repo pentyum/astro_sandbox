@@ -23,6 +23,7 @@ class ClientTest(unittest.TestCase):
         self.replies = {}
         self.reject = False
         self.disconnect = False
+        self.join_keys = []
         test = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -41,6 +42,11 @@ class ClientTest(unittest.TestCase):
                 action = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path == "/api/agent/runs" and self.headers["Authorization"] == "Bearer demo-key":
                     test.assertEqual("demo-game",self.headers.get("X-Astro-Game"))
+                    test.join_keys.append(self.headers.get("Idempotency-Key"))
+                    if test.disconnect:
+                        test.disconnect = False
+                        self.connection.close()
+                        return
                     self.answer(200, {"runId": "demo-run", "replayUrl": "/archives?run=demo-run", **action})
                     return
                 if self.path != "/api/agent/steps" or self.headers["Authorization"] != "Bearer demo-key":
@@ -106,6 +112,15 @@ class ClientTest(unittest.TestCase):
                              "--harness", "test", "--model", "model")
         self.assertEqual("demo-run", joined["runId"])
         self.assertEqual("/archives?run=demo-run", joined["replayUrl"])
+
+    def test_registration_retry_recovers_the_original_idempotency_key(self):
+        self.disconnect = True
+        self.invoke("join", "--guide", self.guide, "--api-key", "demo-key", "--game", "demo-game",
+                    "--name", "A", "--harness", "test", "--model", "model", ok=False)
+        self.assertEqual("demo-run", self.invoke("retry")["runId"])
+        self.assertTrue(self.join_keys[0])
+        self.assertEqual([self.join_keys[0]] * 2, self.join_keys)
+        self.assertEqual("demo-run", self.invoke("status")["runId"])
 
     def test_observe_then_file_only_notes_and_conclusions(self):
         self.join()

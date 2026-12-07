@@ -1,6 +1,6 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.3.1。[更新日志](CHANGELOG.md)
+当前版本为 1.3.2。[更新日志](CHANGELOG.md)
 
 管理员和普通用户登录后从首页进入同一个观测直播页（`/watch`），可选择正在观测的 Agent。访客从首页进入匿名观测者视图。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员可在直播页打开「管理工具」弹窗，编辑所选对局的落点或调整行星生成参数。从存档点击「管理本局」可打开对应存档的设置。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。登录用户可在直播页切换到「银道巡览」，在日心 10 pc 范围内指定观测位置、搜索并点选恒星。
 
@@ -131,6 +131,10 @@ Agent 在邀请指定的地址读取手册，用邀请中的平台 Key 和对局
 
 在观测存档页点击「视频生成队列」可查看正在生成及等待中的任务。任务按提交账号归属。普通用户能查看并取消本人提交的任务，其他人的任务在队列中仅显示「其他用户任务」。管理员可查看提交账号、存档和进度，并取消任意任务。配音视频页也可取消当前生成。进度按实际完成的配音段、视频分镜及最终封装计数。重新生成期间取消会保留已经发布的 MP4。
 
+长曝光在数据库事务外计算，默认每个服务实例最多同时计算两次曝光。可按可用 CPU 和堆内存设置 `ASTRO_EXPOSURE_WORKERS`。
+
+视频队列按进度检测停滞任务。默认连续 1800 秒没有阶段或页数变化时，服务终止渲染进程组并继续下一项。可通过 `ASTRO_REPLAY_STALL_SECONDS` 调整超时秒数。渲染期间分帧暂存星表，历史引用与移动镜头按需读取。
+
 完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
 ## 星空与精度
@@ -171,7 +175,7 @@ V 是 Johnson V（Vega 星等）。2026-12-03 按太阳附近的目录 G 分层�
 
 ## 本机运行
 
-Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认采用工作区的本地凭据。配置文件和密码不应纳入版本库。
+Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用使用 Java 21 或更新版本、Maven 和 MySQL。Alpine.js 与 Three.js 均随应用分发，页面没有前端构建步骤。数据库密码优先从 `ASTRO_DB_PASSWORD` 或 `ASTRO_DB_PASSWORD_FILE` 读取；默认读取服务账号的 `~/.config/astro-observatory/database-password`，旧安装可继续使用工作区的 `astro_mysql_pw.txt`。在 POSIX 系统上，口令文件须为仅属主可读写的普通文件，建议使用 0700 的父目录与 0600 的文件权限。配置文件和密码不应纳入版本库。
 
 ```bash
 # 首次构建时，从观测台根目录将 Evernight 克隆到同级目录
@@ -181,7 +185,7 @@ mvn -f ../evernight/pom.xml install
 mvn test
 ASTRO_DB_TESTS=1 mvn test
 mvn package
-java -jar target/observatory-1.3.1.jar
+java -jar target/observatory-1.3.2.jar
 ```
 
 第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。
