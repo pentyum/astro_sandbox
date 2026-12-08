@@ -39,11 +39,10 @@ class ReplayVoicesTest(unittest.TestCase):
         self.assertEqual([p.step for p in pages[len(opening) + 1:]], [1, 2])
         self.assertEqual(steps, 2)
 
-    def test_duration_factor_controls_both_roles_and_old_manifests_keep_their_speed(self):
+    def test_duration_factor_controls_both_roles(self):
         pages, _ = storyboard({"steps": [{"type": "note", "text": "观测记录。"}]})
         voices = {"provider": "melo", "narrator": {"provider": "qwen3-tts", "preset": "qwen3:旁白"}}
-        cases = [({}, 1), ({"durationFactor": 2}, 0.5), ({"durationFactor": 0.5}, 2),
-                 ({"speechSpeed": 1.25}, 1.25), ({"speechSpeed": 2, "durationFactor": 2}, 0.5)]
+        cases = [({}, 1), ({"durationFactor": 2}, 0.5), ({"durationFactor": 0.5}, 2)]
         with tempfile.TemporaryDirectory() as temp:
             for timing, expected_speed in cases:
                 with self.subTest(timing=timing), patch("replay_speech.subprocess.run", side_effect=synthesize_fixture) as synth:

@@ -19,13 +19,13 @@ class ReplaySpeechTest {
         var speech=new ReplaySpeech(env,json);
         assertFalse(speech.options("volcengine").available());
         assertEquals("none",speech.configuration().cloudKeySource());
-        var legacy=json.readValue("{\"fps\":20,\"speechSpeed\":1,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
-        assertEquals(new ReplayVideo.Settings(1,20,.85),legacy);
+        var settings=json.readValue("{\"fps\":20,\"durationFactor\":1,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
+        assertEquals(new ReplayVideo.Settings(1,20,.85),settings);
         assertEquals(30,ReplayVideo.Settings.DEFAULT.fps());
-        assertEquals(30,json.readValue("{\"speechSpeed\":1,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class).fps());
+        assertEquals(30,json.readValue("{\"durationFactor\":1,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class).fps());
         var untrusted=new ReplayVideo.Voice("melo","melo:default","http://client.invalid");
-        assertEquals(legacy,speech.bind(new ReplayVideo.Settings(1,20,.85,"melo","melo:default","http://client.invalid",untrusted)));
-        var oldVoice=json.readValue("{\"fps\":20,\"speechSpeed\":1,\"transitionSeconds\":0.85,\"provider\":\"qwen3-tts\",\"preset\":\"qwen3:原音色\"}",ReplayVideo.Settings.class);
+        assertEquals(settings,speech.bind(new ReplayVideo.Settings(1,20,.85,"melo","melo:default","http://client.invalid",untrusted)));
+        var oldVoice=json.readValue("{\"fps\":20,\"durationFactor\":1,\"transitionSeconds\":0.85,\"provider\":\"qwen3-tts\",\"preset\":\"qwen3:原音色\"}",ReplayVideo.Settings.class);
         assertEquals(oldVoice.observer(),oldVoice.narrator());
         var invalidNarrator=new ReplayVideo.Voice("cosyvoice","cosyvoice:预设","http://client.invalid");
         assertThrows(ResponseStatusException.class,()->speech.bind(new ReplayVideo.Settings(1,20,.85,"melo","melo:default","",invalidNarrator)));
@@ -37,31 +37,11 @@ class ReplaySpeechTest {
         assertFalse(speech.options("cosyvoice").available());
     }
 
-    @Test void savedSpeedIsConvertedOnceAndNewJobsUseDurationFactor(){
+    @Test void durationFactorRoundTripsAndIsValidated(){
         var json=JsonMapper.builder().build();
-        var legacy=json.readValue("{\"speechSpeed\":1.25,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
-        assertEquals(0.8,legacy.durationFactor());
-        var stored=json.valueToTree(legacy);
-        assertEquals(0.8,stored.get("durationFactor").asDouble());
-        assertFalse(stored.has("speechSpeed"));
-        assertEquals(legacy,json.treeToValue(stored,ReplayVideo.Settings.class));
-        var current=json.readValue("{\"durationFactor\":2,\"speechSpeed\":2,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
-        assertEquals(2.0,current.durationFactor());
-        var invalid=json.readValue("{\"durationFactor\":0,\"transitionSeconds\":0.85}",ReplayVideo.Settings.class);
-        assertThrows(ResponseStatusException.class,invalid::validate);
-    }
-
-    @Test void migratesUniqueLegacyAddressAndRespectsExplicitDisable(@TempDir Path dir)throws Exception{
-        var settings=Files.createDirectories(dir.resolve(".settings"));
-        Files.writeString(settings.resolve("qwen3-tts.url"),"http://localhost:7860/");
-        Files.writeString(settings.resolve("index-tts.url"),"http://localhost:7860");
-        var env=new MockEnvironment().withProperty("ASTRO_TTS_LIBRARY",dir.toString());
-        var json=JsonMapper.builder().build();
-        var speech=new ReplaySpeech(env,json);
-        assertEquals("http://localhost:7860",speech.configuration().endpoint());
-        assertFalse(speech.configuration().needsEndpointChoice());
-        speech.setEndpoint("");
-        assertEquals("",new ReplaySpeech(env,json).endpoint());
+        var job=new ReplayVideo.Settings(1.25,30,.85);
+        assertEquals(job,json.treeToValue(json.valueToTree(job),ReplayVideo.Settings.class));
+        assertThrows(ResponseStatusException.class,()->new ReplayVideo.Settings(0,30,.85).validate());
     }
 
     @Test void detectsConfiguredGradioByProtocolAndBindsBothVoices(@TempDir Path dir)throws Exception{
@@ -88,16 +68,4 @@ class ReplaySpeechTest {
         }finally{server.stop(0);}
     }
 
-    @Test void conflictingLegacyAddressesRequireOneChoice(@TempDir Path dir)throws Exception{
-        var settings=Files.createDirectories(dir.resolve(".settings"));
-        Files.writeString(settings.resolve("qwen3-tts.url"),"http://localhost:7860");
-        Files.writeString(settings.resolve("cosyvoice.url"),"http://localhost:7861");
-        var env=new MockEnvironment().withProperty("ASTRO_TTS_LIBRARY",dir.toString());
-        var speech=new ReplaySpeech(env,JsonMapper.builder().build());
-        assertTrue(speech.configuration().needsEndpointChoice());
-        assertEquals("",speech.endpoint());
-        speech.setEndpoint("http://localhost:7861");
-        assertFalse(speech.configuration().needsEndpointChoice());
-        assertEquals("http://localhost:7861",speech.endpoint());
-    }
 }

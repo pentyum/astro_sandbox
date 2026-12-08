@@ -15,14 +15,13 @@ final class SystemModel {
                 double massEarth,double radiusKm,double tempK,double absG,double absBP,double absRP,double luminosity,
                 double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin,Double absV,Ellipsoid shape,String starKey){
         Body {
-            if(absV==null && "generated".equals(origin) && "star".equals(kind) && radiusKm>0 && tempK>0)
-                absV=Bands.SUN_V+Bands.mag(pow(radiusKm/RS,2)*Bands.spectrum(tempK)[3]);
+            if(!"star".equals(kind))Objects.requireNonNull(shape,"行星和卫星缺少参考面");
         }
         Body(String key,String name,String kind,String parent,String origin,String note,double massEarth,double radiusKm,
              double tempK,double absG,double absBP,double absRP,double luminosity,double albedo,double bond,
              double greenhouse,String colour,Orbit orbit,Spin spin){
             this(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,albedo,bond,
-                    greenhouse,colour,orbit,spin,null,null,null);
+                    greenhouse,colour,orbit,spin,null,"star".equals(kind)?null:Ellipsoid.sphere(radiusKm),null);
         }
         Ellipsoid surface(){return shape==null?Ellipsoid.sphere(radiusKm):shape;}
         Body withShape(Ellipsoid axes){

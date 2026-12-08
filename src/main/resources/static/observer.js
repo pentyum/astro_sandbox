@@ -5,7 +5,7 @@ function observerSky(){
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
  return {
   ...skySiteControls(),
-  key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,unmeteredObservations:0,seeingArcsec:null,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,seeingArcsec:null,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
   management:null,operations:null,operatingSite:'',telescopeChoice:'',buildSurveyStep:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'正在读取星空',
   ready:false,joinDialog:false,joinError:'',following:'',previewBody:'earth',previewGame:'',previewError:'',pickedAt:'',
@@ -155,10 +155,10 @@ function observerSky(){
     this.chooseInstrument();this.thought='';this.reason='';this.status=formatBusinessCharge(r.charge);
    }catch(e){this.error=e.message;}finally{this.busy=false;}
   },
-  showCost(result){if(result.operations){this.operations=result.operations;this.lastTime=result.operations.clock;}this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;this.unmeteredObservations=result.unmeteredObservations??0;},
+  showCost(result){if(result.operations){this.operations=result.operations;this.lastTime=result.operations.clock;}this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;},
   applyRule(rule){this.management=rule.management||null;this.operations=null;this.operatingSite='';this.buildSurveyStep=null;
    this.telescopeChoice=this.management?.telescopes[0]?.id||'';if(this.management){this.band='G';this.exposureSeconds=this.management.surveyMaxSeconds;}
-   this.seeingArcsec=null;this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode||(rule.allowStationMove===false?'fixed':'coordinates');this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
+   this.seeingArcsec=null;this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode;this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
   get landingScopeLabel(){
    return formatLandingScope(this.landingScope);
   },
@@ -180,7 +180,7 @@ function observerSky(){
    if(j.keyId && j.userId)sessionStorage.setItem(savedRun,JSON.stringify({keyId:j.keyId,userId:j.userId,runId:j.runId}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status='已登记 '+j.name+'，填写假设与理由后开始观测。';
   },
   async join(){this.busy=true;this.error='';this.joinError='';try{await this.start(this.entry.trim());this.joinDialog=false;}catch(e){this.joinError=e.message;}finally{this.busy=false;}},
-  show(j,keepCamera=false){this.band=j.band||'G';this.exposureSeconds=j.exposureSeconds??60;this.limitingMag=j.limitingMag??null;this.seeingArcsec=j.seeingArcsec??null;this.t=j.t_seconds;this.date=skyClock.calendar(this.t);this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movementMode=j.movement_mode||this.movementMode;this.bearing=null;this.distance=null;
+  show(j,keepCamera=false){this.band=j.band;this.exposureSeconds=j.exposureSeconds;this.limitingMag=j.limitingMag??null;this.seeingArcsec=j.seeingArcsec??null;this.t=j.t_seconds;this.date=skyClock.calendar(this.t);this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movementMode=j.movement_mode;this.bearing=null;this.distance=null;
    raw=numberedRows(j.sources);this.rows=raw;this.query='';this.selected=raw[0]||null;viewer.selectedId=this.selected?.id;
    viewer.set('sky',raw,null,null,true,'bary');if(!keepCamera&&j.radius<90)viewer.pointAt(j.az,j.alt);},
   async observe(form){if(!document.getElementById('sky-site-form').reportValidity()||!form.reportValidity())return;

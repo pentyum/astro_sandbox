@@ -46,7 +46,7 @@ final class GameLobbyApi {
                 WHERE a.owner_hash=g.owner_hash AND NOT a.finished))
             ORDER BY w.created_at DESC,g.id""");
     }
-    @PostMapping({BASE,"/api/observe/games"})
+    @PostMapping(BASE)
     Object open(@RequestBody(required=false) WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res){
         return open(opts,req,res,false);
     }
@@ -69,7 +69,7 @@ final class GameLobbyApi {
         remember(req,res,game.gameId(),game.gamePassword(),Duration.ofDays(180));
         var result=new LinkedHashMap<String,Object>();
         result.put("gameId",game.gameId());result.put("gamePassword",game.gamePassword());
-        result.put("agentKey",game.keys().agentKey());result.put("stationRule",game.stationRule().forAgent());
+        result.put("stationRule",game.stationRule().forAgent());
         if(admin)result.put("ownerKey",game.keys().ownerKey());
         return result;
     }
@@ -77,7 +77,7 @@ final class GameLobbyApi {
         var agents=db.queryForList("""
             SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
                    COALESCE(CAST(JSON_VALUE(s.event,'$.sourceIp') AS CHAR CHARACTER SET ascii),h.registration_ip) AS sourceIp,m.elapsedObservationSeconds,m.totalSpent,
-                   COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,
+                   COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,
                    LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
                    station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
                    s.kind AS lastType,COALESCE(JSON_VALUE(s.event,'$.t' RETURNING DOUBLE),0) AS t,
@@ -87,7 +87,7 @@ final class GameLobbyApi {
                             JSON_VALUE(w.settings,'$.stationRule.lon' RETURNING DOUBLE),0) AS lon
             FROM observatory_run r
             JOIN observatory_world w ON w.owner_hash=r.owner_hash
-            LEFT JOIN observatory_run_identity h ON h.run_id=r.id
+            JOIN observatory_run_identity h ON h.run_id=r.id
             LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
             LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no=r.step_count
             LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(

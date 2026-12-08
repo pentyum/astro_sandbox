@@ -21,7 +21,7 @@ class AgentListener {
     private static final Pattern GAME_RUNS=Pattern.compile("/api/watch/games/"+UUID_PATH+"/runs");
     private static final Pattern GAME_ACTION=Pattern.compile("/api/watch/games/"+UUID_PATH+"/(?:invite|close)");
     private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream|/observation)?");
-    private static final Set<String> PUBLIC_READ=Set.of("/login","/signup.js","/spectator/login","/observe","/replay","/replay-key","/api/account/session",
+    private static final Set<String> PUBLIC_READ=Set.of("/login","/signup.js","/observe","/api/account/session",
         "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js","/sky-canvas.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
     private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/management-defaults","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/galactic","/api/watch/galactic/target","/api/watch/preview","/api/watch/sky","/api/watch/target");
@@ -67,7 +67,7 @@ class AgentListener {
                 if(read&&(path.equals("/")||path.equals("/index.html"))){redirect(res,user==null?"/observe":"/watch");return;}
                 boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
                     ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/site-globe.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts","/api/account/visual-groups").contains(path)))
-                    ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/observe/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
+                    ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
                     ||("DELETE".equals(method)&&CANCEL_VIDEO.matcher(path).matches())||KEY_ACTION.matcher(path).matches();
                 Matcher archive=ARCHIVE.matcher(path);
                 boolean archiveAccess=false;

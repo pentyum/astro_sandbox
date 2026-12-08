@@ -49,7 +49,7 @@ class PhysicsTest {
         assertTrue(solar[Bands.COUNT+3]>0);
     }
     private static Body object(String name,String type,double radius,double a){
-        return new Body(name,name,type,"bary","generated","",1,radius,5772,4.67,5.03,4.21,type.equals("star")?1:0,a,.3,0,"#ffffff",null,new Spin(1,0,0,0,0,null,null));
+        return new Body(name,name,type,"bary","generated","",1,radius,5772,4.67,5.03,4.21,type.equals("star")?1:0,a,.3,0,"#ffffff",null,new Spin(1,0,0,0,0,null,null),type.equals("star")?Bands.SUN_V:null,type.equals("star")?null:Ellipsoid.sphere(radius),null);
     }
     private static ObjectAt disc(String key,String kind,double distance,double radius,double az,double alt){
         return new ObjectAt(object(key,kind,distance*sin(radius),0),polar(az,alt).mul(distance),ZERO);

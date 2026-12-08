@@ -55,7 +55,7 @@ final class ObservationEngine {
             String ref=field.refs().get(row.id());
             all.add(Truth.from(row,names.get(game.world(),ref).name(),ref,numbers.get(row.id())));
         }
-        var capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,rule.allowStationMove(),publicRows.size(),publicRows,rule.movementMode(),band,exposure,depth,round,positionSigma,seeing);
+        var capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,publicRows.size(),publicRows,rule.movementMode(),band,exposure,depth,round,positionSigma,seeing);
         return new Result(capture,all);
     }
 }

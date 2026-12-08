@@ -19,7 +19,7 @@ class AgentReplayLinkTest {
         when(journal.register(any(),eq(principal),anyString(),any(),isNull())).thenAnswer(x->new java.util.HashMap<>(Map.of("runId",id)));
         when(journal.status(id)).thenAnswer(x->new java.util.HashMap<>(Map.of("runId",id)));
         when(journal.submit(anyString(),anyString(),anyString(),any())).thenReturn(
-                new RunJournal.Reply(4,"final","finished",null,BigDecimal.TEN,0,null));
+                new RunJournal.Reply(4,"final","finished",null,BigDecimal.TEN,null));
         var api=MockMvcBuilders.standaloneSetup(new AgentRunApi(journal,new ProxySource(new org.springframework.mock.env.MockEnvironment()),accounts,new tools.jackson.databind.json.JsonMapper())).build();
         String guide="https://sky.example:9443/astro/api/agent/AGENT.md";
         api.perform(post("/api/agent/runs").header("X-Astro-Game",game).header("Authorization","Bearer key").header("X-Astro-Guide-URL",guide)

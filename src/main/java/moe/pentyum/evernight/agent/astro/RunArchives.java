@@ -37,7 +37,7 @@ final class RunArchives {
         var args=new ArrayList<Object>(List.of(q,q,q,q,q));
         if(userId!=null){condition+=" AND ra.user_id=?";args.add(userId);}
         args.add(page*30);
-        var items=db.queryForList("SELECT r.id,ac.username,COALESCE(v.bytes,0) AS movieBytes,agent_name AS agentName,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,COALESCE(m.unmeteredObservations,0) AS unmeteredObservations,m.elapsedObservationSeconds,m.totalSpent,finished,archived,r.created_at AS createdAt,r.updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run r JOIN observatory_run_account ra ON ra.run_id=r.id JOIN observatory_account ac ON ac.id=ra.user_id LEFT JOIN observatory_run_identity h ON h.run_id=r.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id LEFT JOIN observatory_video v ON v.run_id=r.id WHERE "+condition+
+        var items=db.queryForList("SELECT r.id,ac.username,COALESCE(v.bytes,0) AS movieBytes,agent_name AS agentName,harness AS harness,model AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,m.elapsedObservationSeconds,m.totalSpent,finished,archived,r.created_at AS createdAt,r.updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run r JOIN observatory_run_account ra ON ra.run_id=r.id JOIN observatory_account ac ON ac.id=ra.user_id JOIN observatory_run_identity h ON h.run_id=r.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id LEFT JOIN observatory_video v ON v.run_id=r.id WHERE "+condition+
                 " ORDER BY r.updated_at DESC,r.id LIMIT 31 OFFSET ?",args.toArray());
         var visible=items.subList(0,Math.min(30,items.size()));
         for(var item:visible){
@@ -56,7 +56,7 @@ final class RunArchives {
         return tx.execute(ignored->readGodView(id));
     }
     private GodView<Map<String,Object>,Event> readGodView(String id){
-        var rows=db.queryForList("SELECT owner_hash,agent_name,COALESCE(harness,'未记录') AS harness,COALESCE(model,'未记录') AS model,registration_ip,finished,archived,step_count FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?",id);
+        var rows=db.queryForList("SELECT owner_hash,agent_name,harness AS harness,model AS model,registration_ip,finished,archived,step_count FROM observatory_run JOIN observatory_run_identity ON run_id=id WHERE id=?",id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份观测记录");
         var row=rows.get(0);var game=store.runWorld((byte[])row.get("owner_hash"));var world=game.world();
         var events=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? ORDER BY step_no",String.class,id).stream().map(v->json.readValue(v,Event.class)).toList();
@@ -96,25 +96,6 @@ final class RunArchives {
         var rows=db.queryForList("SELECT sky FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",byte[].class,id,step);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这一步观测画面");
         Truth[] frame=journal.unpack(rows.get(0),Truth[].class);
-        if(Arrays.stream(frame).anyMatch(s->s.details()==null||s.number()!=null&&s.details().angular_diameter_arcsec()==null)){
-            // Recover fields absent in older private frames from the recorded anonymous observation.
-            var measured=new HashMap<CatalogNumber,Details>();
-            for(var s:journal.savedReply(id,step).observation().sources())
-                measured.put(s.number(),new Details(s.mag_bp(),s.mag_rp(),s.mag_v(),s.spectral_type(),s.radial_velocity_kms(),
-                        s.angular_diameter_arcsec(),s.illuminated_fraction()));
-            for(int i=0;i<frame.length;i++){
-                var s=frame[i];
-                var d=measured.get(s.number());
-                if(d==null){
-                    if(s.details()!=null)continue;
-                    String key=s.ref().startsWith("star:")?s.ref().substring(5):null;
-                    if(s.ref().startsWith("body:"))key=world.body(s.ref().substring(5)).starKey();
-                    var star=sky.stars.keys.get(key);
-                    d=new Details(null,null,null,star==null?null:star.spec,null,null,null);
-                }
-                frame[i]=new Truth(s.az(),s.alt(),s.mag(),s.name(),s.ref(),s.number(),d,null);
-            }
-        }
         for(int i=0;i<frame.length;i++){
             var s=frame[i];
             String label=names.archiveName(world,s.ref(),s.name());

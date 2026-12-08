@@ -50,8 +50,5 @@ final class PlayerAccess {
     @PostMapping("/api/admin/signup-invites") Object invite(HttpServletRequest req){return Map.of("invite",accounts.issueInvite(Accounts.require(req)));}
     @GetMapping(value="/account",produces="text/html") ClassPathResource account(){return new ClassPathResource("pages/account.html");}
     @GetMapping(value={"/watch","/observe"},produces="text/html") ClassPathResource sky(){return new ClassPathResource("pages/sky.html");}
-    @GetMapping({"/spectator/login","/replay","/replay-key"}) ResponseEntity<Void> oldPages(HttpServletRequest req){
-        return redirect(req.getRequestURI().contains("login")?"/login":"/archives");
-    }
     private static ResponseEntity<Void> redirect(String path){return ResponseEntity.status(303).header("Location",path).build();}
 }

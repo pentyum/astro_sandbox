@@ -13,11 +13,11 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 @Service
 final class WorldFactory {
-    record Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly,
+    record Options(String area,String target,Boolean realOnly,String host,Boolean timeForwardOnly,
                    WorldStore.Movement movementMode,Boolean revealStartCoordinates,Boolean allowDaylightObservation,
                    Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing,Boolean allowWebSearch,Boolean revealLandingScope, String gameMode,Boolean astrometricNoise,Double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Boolean seeingEnabled,Double seeingCorrelationDeg,Double seeingMedianArcsec,Double seeingLogScatter,Double seeingEscapeKms){
-        Options(String area,String target,Boolean realOnly,Integer planets,Integer moons,String binary,String host,Boolean allowStationMove,Boolean timeForwardOnly){
-            this(area,target,realOnly,planets,moons,binary,host,allowStationMove,timeForwardOnly,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
+        Options(String area,String target,Boolean realOnly,String host,WorldStore.Movement movement,Boolean forward){
+            this(area,target,realOnly,host,forward,movement,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
         }
     }
     private final Stars stars;
@@ -96,24 +96,22 @@ final class WorldFactory {
             else generate(bodies,r,np,nm,binary,rules);
         }
         String first=bodies.stream().filter(b->!b.star()).findFirst().orElseThrow().key();
-        return withShapes(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies)));
+        return assignShapes(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies)));
     }
-    World withShapes(World world){
-        if(world.bodies().stream().allMatch(b->b.star()||b.shape()!=null))return world;
+    private World assignShapes(World world){
         var bodies=new ArrayList<Body>();
         for(Body b:world.bodies()){
-            if(!b.star() && b.shape()==null){
+            if(!b.star()){
                 var axes=world.solar()?solarShapes.get(b.key()):null;
                 if(axes==null && "generated".equals(b.origin())){
-                    // A cloned historical room has a different salt from its catalogue. Its seeded orbit and mass
-                    // identify the original body; rounding also survives MySQL JSON number round-trips.
+                    // Use stable physical inputs so that drawing a station never changes the shape.
                     long seed=31L*world.hostKey().hashCode()+b.key().hashCode();
                     seed=seed*0x9e3779b97f4a7c15L+round(b.massEarth()*1e8);
                     var draw=new SplittableRandom(seed ^ round(b.orbit().aKm()*100));
                     double u=draw.nextDouble();
                     axes=Ellipsoid.oblate(b.radiusKm(),("moon".equals(b.kind())?.02:.03)*u*u);
                 }
-                b=b.withShape(axes==null?Ellipsoid.sphere(b.radiusKm()):axes);
+                if(axes!=null)b=b.withShape(axes);
             }
             bodies.add(b);
         }
@@ -124,36 +122,15 @@ final class WorldFactory {
         if(confirmed.containsKey(s.key))return confirmed.get(s.key).get(0).get("hostname");
         return s.hip>0?"HIP "+s.hip:"Gaia DR3 "+s.key;
     }
-    // Restore the catalogue primary at the barycentre when importing an old simulated binary into a new game.
-    World forNewGame(World world){
-        if(world.bodies().stream().noneMatch(b->b.key().equals("secondary")&&b.star()&&b.origin().equals("generated")))return world;
-        var host=Objects.requireNonNull(stars.keys.get(world.hostKey()));
-        if(stars.motion.measured.containsKey(host.key))return world; // A measured binary can lack a separate photometry row.
-        String name=systemName(host);
-        var bodies=new ArrayList<Body>();
-        bodies.add(catalogueBody("primary",host));
-        for(var body:world.bodies())if(!body.key().equals("primary")&&!body.key().equals("secondary"))bodies.add(body);
-        return new World(world.salt(),host.key,name,world.stationKey(),world.solar(),world.backgroundExclusions(),List.copyOf(bodies));
-    }
     // Worlds store the planet population and stable local keys. Stellar data come from the shared catalogue.
     World withStellarData(World w){
-        var host=stars.keys.get(w.hostKey());
         var bodies=new ArrayList<Body>();
         var excludes=new LinkedHashSet<>(w.backgroundExclusions());
         for(var b:w.bodies()){
             if(b.star()){
-                String key=b.starKey();
-                var pair=stars.motion.measured.get(host.key);
-                if(b.key().equals("primary"))key=host.key;
-                else if(b.key().equals("secondary")&&pair!=null)key=host==pair.a()?pair.b().key:pair.a().key;
-                else if(key==null)for(var row:companions.getOrDefault(host.key,List.of())){
-                    if(b.name().equals(row.get("companion_name"))){key=StellarMotion.key(row);break;}
-                }
-                var src=stars.keys.get(key);
-                if(src!=null){
-                    excludes.add(key);
-                    b=catalogueBody(b.key(),src);
-                }
+                var source=Objects.requireNonNull(stars.keys.get(b.starKey()),"恒星缺少有效目录标识 "+b.key());
+                excludes.add(source.key);
+                b=catalogueBody(b.key(),source);
             }
             bodies.add(b);
         }
@@ -186,7 +163,6 @@ final class WorldFactory {
     }
     String canonical(String key){return aliases.getOrDefault(key,key);}
     boolean canonicalHost(String key){return !aliases.containsKey(key);}
-    Set<String> realHosts(){return confirmed.keySet();}
     private Map<String,Body> addKnownCompanions(Stars.Star h,List<Body> bodies,List<String> exclude){
         Map<String,Body> partners=new LinkedHashMap<>();
         for(var r:companions.getOrDefault(h.key,List.of())){

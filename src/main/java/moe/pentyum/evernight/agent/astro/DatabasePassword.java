@@ -13,7 +13,7 @@ final class DatabasePassword {
         if(supplied!=null)return supplied;
         Path home=Path.of(System.getProperty("user.home"),".config","astro-observatory","database-password");
         String configured=env.getProperty("ASTRO_DB_PASSWORD_FILE");
-        Path file=configured!=null?Path.of(configured):Files.notExists(home)?Path.of("astro_mysql_pw.txt"):home;
+        Path file=configured!=null?Path.of(configured):home;
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))
             throw new IOException("数据库口令须为普通文件，请检查 ASTRO_DB_PASSWORD_FILE");
         if(Files.getFileAttributeView(file,PosixFileAttributeView.class)!=null){

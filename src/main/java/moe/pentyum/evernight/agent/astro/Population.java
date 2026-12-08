@@ -13,7 +13,6 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 @Service
 final class Population {
-    @com.fasterxml.jackson.annotation.JsonIgnoreProperties("binaryFraction") // Obsolete field in stored and older client settings.
     record Rules(String seed,int minPlanets,int maxPlanets,int maxMoons,double spacing,double eMax,double giantFraction,
                  double albedoMin,double albedoMax,double tiltMax,double spinMinDays,double spinMaxDays){
         static Rules defaults(){return new Rules("nearby-sky-01",3,6,3,1.85,.09,.32,.08,.72,48,.32,2.8);}
@@ -36,69 +35,25 @@ final class Population {
         db.execute("CREATE TABLE IF NOT EXISTS observatory_system (generation BIGINT NOT NULL, host_key VARCHAR(40) NOT NULL, solar BOOLEAN, real_planets INT, real_moons INT, planets INT, moons INT, model JSON NOT NULL, PRIMARY KEY(generation,host_key)) ENGINE=InnoDB");
         db.execute("CREATE TABLE IF NOT EXISTS observatory_active (id TINYINT PRIMARY KEY, generation BIGINT NULL) ENGINE=InnoDB");
         db.update("INSERT IGNORE INTO observatory_active VALUES (1,NULL)");
-        db.execute("CREATE TABLE IF NOT EXISTS observatory_reference_revision (revision VARCHAR(80) PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
-        transactions.executeWithoutResult(s->{
-            Long id=active(true);
-            String revision="catalogue-stars-only-v1",companionRevision="DR3-NASA-20261202-companions-J2000";
-            String shapesRevision="surface-ellipsoids-v1";
-            if(id!=null && installed(revision) && installed(shapesRevision))return;
-            if(id==null)publish(Rules.defaults(),Map.of());
-            else{
-                Map<String,String> stored=new HashMap<>();
-                db.query("SELECT host_key,model FROM observatory_system WHERE generation=?",rs->{while(rs.next())stored.put(rs.getString(1),rs.getString(2));return null;},id);
-                if(!installed(companionRevision))
-                    stored.keySet().removeIf(k->k.equals("SUN")||factory.realHosts().contains(k));
-                var rules=json.readValue(db.queryForObject("SELECT rules FROM observatory_population WHERE id=?",String.class,id),Rules.class);
-                publish(rules,stored);
-            }
-            db.update("INSERT IGNORE INTO observatory_reference_revision(revision) VALUES (?),(?),(?)",companionRevision,revision,shapesRevision);
-        });
+        transactions.executeWithoutResult(status->{if(active(true)==null)publish(Rules.defaults(),Set.of());});
     }
-    private boolean installed(String revision){
-        return db.queryForObject("SELECT COUNT(*) FROM observatory_reference_revision WHERE revision=?",Integer.class,revision)>0;
-    }
+
     private Long active(boolean lock){return db.queryForObject("SELECT generation FROM observatory_active WHERE id=1"+(lock?" FOR UPDATE":""),Long.class);}
     private long seed(String key,String host){
         try{return java.nio.ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest((key+"/"+host).getBytes(StandardCharsets.UTF_8))).getLong();}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
-    private long publish(Rules rules,Map<String,String> previous){
+    private long publish(Rules rules,Set<String> previous){
         db.update("INSERT INTO observatory_population(rules) VALUES (?)",json.writeValueAsString(rules));
         long id=Objects.requireNonNull(db.queryForObject("SELECT LAST_INSERT_ID()",Long.class));
         var allHosts=factory.catalogueHosts();
         if(!previous.isEmpty()){
             long old=Objects.requireNonNull(active(false));
-            var kept=allHosts.stream().filter(h->previous.containsKey(h.key)).toList();
+            var kept=allHosts.stream().filter(h->previous.contains(h.key)).toList();
             db.batchUpdate("INSERT INTO observatory_system SELECT ?,host_key,solar,real_planets,real_moons,planets,moons,model FROM observatory_system WHERE generation=? AND host_key=?",
                 kept,128,(ps,h)->{ps.setLong(1,id);ps.setLong(2,old);ps.setString(3,h.key);});
-            // Patch only the stellar fields of legacy pairs. MySQL's binary JSON copy preserves
-            // the original planetary elements, including doubles that cannot round-trip via its text output.
-            for(var h:kept){
-                var saved=json.readValue(previous.get(h.key),World.class);
-                var revised=factory.forNewGame(saved);
-                if(revised!=saved){
-                    int primary=saved.bodies().indexOf(saved.body("primary")),secondary=saved.bodies().indexOf(saved.body("secondary"));
-                    db.update("""
-                        UPDATE observatory_system SET model=JSON_REMOVE(JSON_SET(model,'$.title',?,
-                            ?,CAST(? AS JSON)),?) WHERE generation=? AND host_key=?""",
-                        revised.title(),"$.bodies["+primary+"]",json.writeValueAsString(revised.body("primary")),
-                        "$.bodies["+secondary+"]",id,h.key);
-                }
-                var shaped=factory.withShapes(revised);
-                if(shaped!=revised){
-                    var patches=new StringJoiner(",");var args=new ArrayList<Object>();
-                    for(int i=0;i<revised.bodies().size();i++){
-                        var original=revised.bodies().get(i);
-                        if(original.star()||original.shape()!=null)continue;
-                        patches.add("?,CAST(? AS JSON)");
-                        args.add("$.bodies["+i+"].shape");args.add(json.writeValueAsString(shaped.bodies().get(i).shape()));
-                    }
-                    args.add(id);args.add(h.key);
-                    db.update("UPDATE observatory_system SET model=JSON_SET(model,"+patches+") WHERE generation=? AND host_key=?",args.toArray());
-                }
-            }
         }
-        var hosts=allHosts.stream().filter(h->!previous.containsKey(h.key)).toList();
+        var hosts=allHosts.stream().filter(h->!previous.contains(h.key)).toList();
         db.batchUpdate("INSERT INTO observatory_system VALUES (?,?,?,?,?,?,?,?)",new BatchPreparedStatementSetter(){
             public int getBatchSize(){return hosts.size();}
             public void setValues(PreparedStatement ps,int i)throws java.sql.SQLException{
@@ -112,9 +67,9 @@ final class Population {
     Info info(){long i=Objects.requireNonNull(active(false));return new Info(i,json.readValue(db.queryForObject("SELECT rules FROM observatory_population WHERE id=?",String.class,i),Rules.class),db.queryForObject("SELECT COUNT(*) FROM observatory_system WHERE generation=?",Integer.class,i));}
     Info regenerate(Rules r){
         r.validate();transactions.executeWithoutResult(s->{
-            long current=Objects.requireNonNull(active(true));Map<String,String> measured=new HashMap<>();
-            db.query("SELECT host_key,model FROM observatory_system WHERE generation=? AND (solar OR real_planets>0)",rs->{
-                while(rs.next())measured.put(rs.getString(1),rs.getString(2));return null;},current);
+            long current=Objects.requireNonNull(active(true));Set<String> measured=new HashSet<>();
+            db.query("SELECT host_key FROM observatory_system WHERE generation=? AND (solar OR real_planets>0)",rs->{
+                while(rs.next())measured.add(rs.getString(1));return null;},current);
             publish(r,measured);
         });return info();
     }
@@ -181,7 +136,7 @@ final class Population {
         return new LandingPage(allowed.size(),hits.size(),min,hits.stream().limit(50).toList());
     }
     World draw(WorldFactory.Options o){
-        if(o==null)o=new WorldFactory.Options(null,null,false,null,null,null,null,null,null);
+        if(o==null)o=new WorldFactory.Options(null,null,false,null,null,null);
         var range=LandingScope.from(o);
         String host=o.host()==null||o.host().isBlank()?null:factory.canonical(o.host());
         long version=Objects.requireNonNull(active(false));

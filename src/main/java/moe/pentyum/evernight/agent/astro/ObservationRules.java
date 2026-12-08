@@ -57,7 +57,6 @@ final class ObservationRules {
         var input=new HashMap<String,Object>();
         if (opts!=null) {
             if (opts.movementMode()!=null) input.put("movementMode",opts.movementMode().name());
-            else if (Boolean.FALSE.equals(opts.allowStationMove())) input.put("movementMode","fixed");
             input.put("revealLandingScope",opts.revealLandingScope());
             input.put("revealStartCoordinates",opts.revealStartCoordinates());
             input.put("timeForwardOnly",opts.timeForwardOnly());

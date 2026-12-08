@@ -185,7 +185,6 @@ class Page:
     cues: tuple[Cue, ...] = ()
     journey: StationJourney | None = None
     exposure_ms: int = 0
-    unmetered: int = 0
     board_step: int = 0
     telescope_index: int | None = None
     seeing_map: bool = False
@@ -246,8 +245,7 @@ def telescope_catalogue(management):
     survey_keys = ("surveyMaxSeconds", "surveyNoiseFactor", "surveyPerSecond")
     if not all(management.get(key) is not None for key in survey_keys):
         return installed
-    # Video manifests exported before apertures were configurable used a 100 mm survey instrument.
-    portable = {"name": "便携望远镜", "apertureMm": management.get("surveyApertureMm",100), "fieldRadiusDeg": 180,
+    portable = {"name": "便携望远镜", "apertureMm": management["surveyApertureMm"], "fieldRadiusDeg": 180,
                 "price": 0, "perSecond": management["surveyPerSecond"],
                 "surveyMaxSeconds": management["surveyMaxSeconds"], "surveyNoiseFactor": management["surveyNoiseFactor"]}
     return [portable, *installed]
@@ -352,21 +350,16 @@ def storyboard(job):
     keys = count(-1, -1)
     last_sky = initial
     previous_site = station_site(job.get("stationRule") or {})
-    exposure_ms = unmetered = 0
+    exposure_ms = 0
     for index, row in enumerate(entries, 1):
         step = int(row.get("step", index))
         kind = field(row, "type")
         before_sky = last_sky
-        before_exposure = exposure_ms, unmetered
-        previous_step = last_sky.step if last_sky and last_sky.step > 0 else None
+        before_exposure = exposure_ms
         journey = None
         movement = None
         if kind == "observation":
-            if row.get("exposureSeconds") is None:
-                unmetered += 1
-            else:
-                # Accepted exposures are stored in seconds to millisecond precision.
-                exposure_ms += int(Decimal(str(row["exposureSeconds"])) * 1000)
+            exposure_ms += int(Decimal(str(row["exposureSeconds"])) * 1000)
             if (row.get("charge") or {}).get("activity") != "exposure":
                 movement = movement_narration(previous_site, row)
                 if movement and row.get("journey"):
@@ -376,16 +369,16 @@ def storyboard(job):
             skies[step] = last_sky
         film = job.get("siteFilm")
         dispatch = operation_narration(film["moments"][index], row) if film else None
-        pages = step_pages(row, step, index, kind, last_sky, skies, previous_step, movement, dispatch)
+        pages = step_pages(row, step, index, kind, last_sky, skies, movement, dispatch)
         for page in pages:
             moving = page.heading == "观测站移动" and page.speaker == "narrator"
             page.board_step = index
             if moving:
                 page.journey = journey
                 page.sky = journey.destination if journey else before_sky
-                page.exposure_ms, page.unmetered = before_exposure
+                page.exposure_ms = before_exposure
             else:
-                page.exposure_ms, page.unmetered = exposure_ms, unmetered
+                page.exposure_ms = exposure_ms
         result.extend(pages)
     return opening_pages(job, initial) + result, len(entries)
 
@@ -449,8 +442,8 @@ def cited_targets(row, last_sky, skies):
             name = field(star, "name") if star else ""
         if a is not None and h is not None:
             focus = Focus(source_step, number, field(raw, "name") or name or ref or "未命名天体", a, h, ref)
-            # Dotted IDs already name their observation; legacy integers need the action step.
-            targets[(None if "." in number else source_step, number)] = (sky, focus)
+            for mention in raw["mentions"]:
+                targets[mention] = (sky, focus)
     return targets
 
 
@@ -475,7 +468,7 @@ def operation_narration(moment, row):
     return text
 
 
-def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, movement=None, dispatch=None):
+def step_pages(row, step, index, kind, last_sky, skies, movement=None, dispatch=None):
     pages = []
     title = TYPES.get(kind, "记录")
     targets = cited_targets(row, last_sky, skies)
@@ -485,12 +478,7 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
         mentions = []
         for match in MENTION.finditer(body):
             group = next(i for i in (2, 3, 4) if match[i] is not None)
-            number = match[group]
-            if "." in number:
-                target = targets.get((None, number))
-            else:
-                source_step = int(match[1]) if match[1] else previous_step
-                target = targets.get((source_step, number.lstrip("0")))
+            target = targets.get(match[0])
             if target:
                 mentions.append((match.start(group), match.end(group), target))
         cursor = 0
@@ -506,14 +494,10 @@ def step_pages(row, step, index, kind, last_sky, skies, previous_step=None, move
                 if not start <= begin < cursor:
                     continue
                 speech += body[pos:begin]
-                number = body[begin:end]
-                if "." in number:
-                    # Speak both integers as ordinals. Keep the original ID in subtitles.
-                    speech = re.sub(r"[#＃第]\s*$", "", speech)
-                    round_id, ordinal = number.split(".")
-                    spoken = f"第{round_id}轮第{ordinal}" + ("" if body[end:].lstrip().startswith("号") else "号")
-                else:
-                    spoken = number
+                # Narrate the resolved ID; subtitles retain the observer's literal wording.
+                speech = re.sub(r"[#＃第]\s*$", "", speech)
+                round_id, ordinal = target[1].number.split(".")
+                spoken = f"第{round_id}轮第{ordinal}" + ("" if body[end:].lstrip().startswith("号") else "号")
                 cues.append(Cue(len(speech), *target))
                 speech += spoken
                 pos = end
@@ -600,10 +584,7 @@ def observation_time(seconds):
 
 
 def exposure_caption(page):
-    if page.unmetered and not page.exposure_ms:
-        return f"累计曝光  未记录（{page.unmetered} 次观测）"
-    known = "累计曝光  " + observation_time(page.exposure_ms / 1000)
-    return known + (f"（另有 {page.unmetered} 次未计时）" if page.unmetered else "")
+    return "累计曝光  " + observation_time(page.exposure_ms / 1000)
 
 
 ICON_DIR = Path(__file__).resolve().parents[1] / "src/main/resources/static/vendor/model-icons"
@@ -612,19 +593,10 @@ ICON_DIR = Path(__file__).resolve().parents[1] / "src/main/resources/static/vend
 @lru_cache(maxsize=64)
 def model_icon(family, model):
     key = "zai" if family == "glm" else family
-    if not key:
-        # Older standalone manifests only contain the reported model name.
-        name = model.lower()
-        key = next((k for k in ("openai", "claude", "qwen", "gemini", "gemma", "deepseek", "doubao", "kimi",
-                                "meta", "mimo", "stepfun", "minimax", "hunyuan", "mistral", "grok") if k in name), "")
-        if not key and ("gpt" in name or "codex" in name):
-            key = "openai"
-        if not key and "glm" in name:
-            key = "zai"
     badge = Image.new("RGBA", (48, 48))
     draw = ImageDraw.Draw(badge)
     draw.rectangle((0, 0, 47, 47), fill=SURFACE)
-    if key.isascii() and key.isalpha() and (ICON_DIR / (key + ".png")).is_file():
+    if key and key.isascii() and key.isalpha() and (ICON_DIR / (key + ".png")).is_file():
         with Image.open(ICON_DIR / (key + ".png")) as image:
             logo = image.convert("RGBA").resize((38, 38), Image.Resampling.LANCZOS)
         badge.alpha_composite(logo, (5, 5))

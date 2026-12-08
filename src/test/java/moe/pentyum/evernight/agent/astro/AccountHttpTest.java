@@ -91,7 +91,7 @@ class AccountHttpTest {
                 "username","member-"+UUID.randomUUID(),"password","a valid password","invite",voucher)))).andExpect(status().isOk()).andReturn();
         var owner=(MockHttpSession)registration.getRequest().getSession(false);long uid=Accounts.current(owner).id();
         var key=accounts.createKey(uid,"Agent");
-        var game=worlds.open(population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false)),
+        var game=worlds.open(population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false)),
                 new WorldStore.StationRule(true,30,120,true));
         String secret=json.readTree(api.perform(post("/api/watch/games/"+game.gameId()+"/invite").session(owner).contentType("application/json")
                 .content(json.writeValueAsBytes(java.util.Map.of("keyId",key.id())))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray()).get("apiKey").asString();

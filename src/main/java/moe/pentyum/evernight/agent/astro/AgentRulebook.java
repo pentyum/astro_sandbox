@@ -113,7 +113,7 @@ final class AgentRulebook {
     private static List<String> benchmark(AgentRule r){
         var lines=new ArrayList<String>();
         lines.add("用可复核的测量和预测支持发现。恢复准确度相近、规则相同的运行可比较资源消耗。");
-        lines.add("totalExposureSeconds 累加本 Agent 每次成功曝光的实际秒数（含零检出）；缺少曝光时长的历史次数记录在 unmeteredObservations。重读、重试和被拒操作不增加计数。");
+        lines.add("totalExposureSeconds 累加本 Agent 每次成功曝光的实际秒数（含零检出）。重读、重试和被拒操作不增加计数。");
         if(r.timeForwardOnly())lines.add("elapsedObservationSeconds 等于最后一次成功观测的开快门时刻减起始时刻 0，包括中间等待，首次观测前为 0。");
         if(r.management()!=null)lines.add("totalSpent 按 Agent 累计勘测、建站、设备及曝光的实际支出，并行曝光分别计费计时。可在最终回执、status 与存档中核对。");
         return lines;

@@ -25,7 +25,7 @@ class SpectatorApi {
     SpectatorApi(WorldApi worlds,RunJournal journal,JdbcTemplate db,JsonMapper json,LiveFeed feed,RunArchives archives){
         this.archives=archives;
         this.worlds=worlds;this.journal=journal;this.db=db;this.json=json;this.feed=feed;
-        var solar=worlds.population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=worlds.population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var w=new World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
         earth=new WorldStore.Game(w,new WorldStore.StationRule(true,HANGZHOU_LAT,HANGZHOU_LON,false));
     }

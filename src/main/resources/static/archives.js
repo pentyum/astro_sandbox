@@ -116,7 +116,7 @@ document.addEventListener('alpine:init',()=>{
     if(version!==openVersion)return;
     if(update.steps.length)this.data.steps=this.data.steps.concat(update.steps);
     this.data.harness=update.harness;this.data.model=update.model;
-    this.data.totalSpent=update.totalSpent;this.data.finished=update.finished;this.data.elapsedObservationSeconds=update.elapsedObservationSeconds;this.data.totalExposureSeconds=update.totalExposureSeconds;this.data.unmeteredObservations=update.unmeteredObservations;
+    this.data.totalSpent=update.totalSpent;this.data.finished=update.finished;this.data.elapsedObservationSeconds=update.elapsedObservationSeconds;this.data.totalExposureSeconds=update.totalExposureSeconds;
     if(this.index<0 && this.data.steps.length)await this.show(0);
    }catch(e){if(version===openVersion)this.error=e.message;}
    if(version===openVersion&&!this.data.finished)progressTimer=setTimeout(()=>this.pollProgress(id,version),2500);
@@ -203,11 +203,11 @@ document.addEventListener('alpine:init',()=>{
   },
   async openSpeechSettings(){
    if(this.serviceSaving || this.serviceDraft)return;
-   this.serviceDraft={address:'',key:'',source:'',choose:false,loaded:false,error:'',notice:'正在读取配置…'};
+   this.serviceDraft={address:'',key:'',source:'',loaded:false,error:'',notice:'正在读取配置…'};
    const draft=this.serviceDraft;
    try{
     const config=await request('',{},'/api/account/tts');
-    Object.assign(draft,{address:config.endpoint,source:config.cloudKeySource,choose:config.needsEndpointChoice,loaded:true});
+    Object.assign(draft,{address:config.endpoint,source:config.cloudKeySource,loaded:true});
    }catch(e){draft.error=e.message;}
    finally{draft.notice='';}
   },
@@ -224,7 +224,7 @@ document.addEventListener('alpine:init',()=>{
     if(isKey){
      draft.key='';draft.source=config.source;draft.notice='火山引擎密钥已验证并保存。';
     }else{
-     draft.address=config.endpoint;draft.choose=false;
+     draft.address=config.endpoint;
      draft.notice=(draft.address?'地址已保存。':'')+config.detection.message;
     }
     if(this.tab==='video')this.loadVoices(null,this.videoPending?null:config.detection?.provider);

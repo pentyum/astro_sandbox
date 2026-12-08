@@ -103,7 +103,7 @@ class SpectatorRosterTest {
     }
 
     @Test void freeBrowseChangesSurfaceWithoutMovingTheGameStation(){
-        var w=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,false,true));
+        var w=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.fixed,true));
         var rule=new WorldStore.StationRule(false,30,120,true);
         var room=store.open(w,rule);
         UUID id=UUID.fromString(room.gameId());
@@ -129,10 +129,10 @@ class SpectatorRosterTest {
         return lobby.active(owner).stream().filter(r->id.equals(r.get("id"))).findFirst().orElseThrow();
     }
     @Test void eachLiveRunShowsItsOwnLatestSiteAndTheMoonsParent(){
-        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var moon=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"moon",true,solar.backgroundExclusions(),solar.bodies());
         var game=store.save(moon,new WorldStore.StationRule(WorldStore.Movement.coordinates,30,120,false,true,true));
-        owner=store.inviteOwner(game.agentKey());
+        owner=store.room(game.gameId(),false).owner();
         var agent=new Accounts.Agent(1,accounts.createKey(1,"测试").id());
         var a=journal.register(owner,agent,"127.0.0.1",new RunJournal.Registration("同名","runner A","openai/gpt-4o"));
         assertEquals(store.ownerGame(game.ownerKey()).rule(),

@@ -14,27 +14,18 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 class PopulationTest {
     @Autowired Population pop;@Autowired JdbcTemplate db;@Autowired WorldStore store;
-    private static WorldFactory.Options options(String area,String target,boolean real,String host){return new WorldFactory.Options(area,target,real,null,null,null,host,null,null);}
+    private static WorldFactory.Options options(String area,String target,boolean real,String host){return new WorldFactory.Options(area,target,real,host,null,null);}
     private void assertNoGeneratedStars(long generation){
         assertEquals(0,db.queryForObject("""
                 SELECT COUNT(*) FROM observatory_system s JOIN JSON_TABLE(s.model,'$.bodies[*]'
                     COLUMNS(kind VARCHAR(12) PATH '$.kind', origin VARCHAR(24) PATH '$.origin')) b
                 WHERE s.generation=? AND b.kind='star' AND b.origin='generated'""",Integer.class,generation));
     }
-    @Test void copyingAnOldSphericalRoomUsesTheCatalogueShapeWithoutChangingItsArchive(){
-        long generation=pop.info().version();
-        String host=db.queryForObject("SELECT host_key FROM observatory_system WHERE generation=? AND real_planets=0 AND planets>0 LIMIT 1",String.class,generation);
-        var fresh=pop.draw(options("extra","planet",false,host));
-        var keys=store.save(fresh);
-        int i=fresh.bodies().indexOf(fresh.station());
-        byte[] owner=store.inviteOwner(keys.agentKey());
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,?) WHERE owner_hash=?","$.bodies["+i+"].shape",owner);
-        var old=store.runWorld(owner);
-        assertNull(old.world().station().shape());
-        assertTrue(old.world().station().surface().spherical());
-        var copy=store.open(old.world(),old.rule());
-        assertEquals(fresh.station().shape(),store.ownerGame(copy.keys().ownerKey()).world().station().shape());
-        assertNull(store.runWorld(owner).world().station().shape());
+    @Test void loadingAWorldRequiresItsStoredStellarIdentity(){
+        var keys=store.save(pop.draw(options("solar","moon",true,null)));
+        byte[] owner=store.room(keys.gameId(),false).owner();
+        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.bodies[0].starKey') WHERE owner_hash=?",owner);
+        assertThrows(NullPointerException.class,()->store.runWorld(owner));
     }
     @Test void stableDrawsAndFrozenKnownSystems(){
         var info=pop.info();assertNoGeneratedStars(info.version());

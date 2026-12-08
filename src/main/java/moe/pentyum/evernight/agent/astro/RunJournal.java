@@ -49,7 +49,7 @@ final class RunJournal {
             this(type,thought,reason,text,t,lat,lon,az,alt,radius,mag,references,null);
         }
     }
-    record Reference(int step,CatalogNumber number,String ref,String name,double az,double alt,double t){}
+    record Reference(int step,CatalogNumber number,String ref,String name,double az,double alt,double t,List<String> mentions){}
     record Event(int step,String type,String thought,String reason,String text,double t,double lat,double lon,
                  double az,double alt,double radius,double mag,int count,List<Reference> references,String recordedAt,String sourceIp,Boolean siteHidden,WorldStore.SurfaceMove move,Band band,BigDecimal exposureSeconds,
                  @JsonInclude(JsonInclude.Include.NON_NULL) ObservatoryBusiness.Charge charge,
@@ -64,19 +64,17 @@ final class RunJournal {
         }
     }
     record Capture(String frame,int step,double t_seconds,Double station_lat_deg,Double station_lon_deg,
-                   double az,double alt,double radius,double mag,boolean allow_station_move,int count,List<Numbered> sources,
+                   double az,double alt,double radius,double mag,int count,List<Numbered> sources,
                    WorldStore.Movement movement_mode,Band band,BigDecimal exposureSeconds,Double limitingMag,
                    @JsonInclude(JsonInclude.Include.NON_NULL) Integer round, @JsonInclude(JsonInclude.Include.NON_NULL) Double positionSigmaArcsec,
                    @JsonInclude(JsonInclude.Include.NON_NULL) Double seeingArcsec){
-        Capture {
-            if(movement_mode==null)movement_mode=allow_station_move?WorldStore.Movement.coordinates:WorldStore.Movement.fixed;
-        }
+
     }
-    record Reply(int step,String type,String status,Capture observation,BigDecimal totalExposureSeconds,Integer unmeteredObservations,Double elapsedObservationSeconds,
+    record Reply(int step,String type,String status,Capture observation,BigDecimal totalExposureSeconds,Double elapsedObservationSeconds,
                  @JsonInclude(JsonInclude.Include.NON_NULL) ObservatoryBusiness.Charge charge,
                  @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal totalSpent){
-        Reply(int step,String type,String status,Capture observation,BigDecimal total,Integer unmetered,Double elapsed){
-            this(step,type,status,observation,total,unmetered,elapsed,null,null);
+        Reply(int step,String type,String status,Capture observation,BigDecimal total,Double elapsed){
+            this(step,type,status,observation,total,elapsed,null,null);
         }
     }
     record Details(Double mag_bp,Double mag_rp,Double mag_v,String spectral_type,Double radial_velocity_kms,
@@ -108,16 +106,16 @@ final class RunJournal {
         this.db=db;this.json=json;this.tx=tx;this.store=store;
 
     }
-    record Cost(BigDecimal seconds,int unmetered,Double elapsed,BigDecimal spent){
+    record Cost(BigDecimal seconds,Double elapsed,BigDecimal spent){
         void putInto(Map<String,Object> fields){
-            fields.put("totalExposureSeconds",seconds);fields.put("unmeteredObservations",unmetered);
+            fields.put("totalExposureSeconds",seconds);
             fields.put("elapsedObservationSeconds",elapsed);
             if(spent!=null)fields.put("totalSpent",spent);
         }
     }
     Cost cost(String run){
-        return db.queryForObject("SELECT totalExposureSeconds,unmeteredObservations,elapsedObservationSeconds,totalSpent FROM observatory_exposure_metric WHERE run_id=?",
-                (rs,n)->new Cost(rs.getBigDecimal(1),rs.getInt(2),rs.getObject(3,Double.class),rs.getBigDecimal(4)),run);
+        return db.queryForObject("SELECT totalExposureSeconds,elapsedObservationSeconds,totalSpent FROM observatory_exposure_metric WHERE run_id=?",
+                (rs,n)->new Cost(rs.getBigDecimal(1),rs.getObject(2,Double.class),rs.getBigDecimal(3)),run);
     }
     static String bearer(String header){
         if(header==null||!header.startsWith("Bearer "))throw unauthorized();return header.substring(7);
@@ -159,14 +157,14 @@ final class RunJournal {
         var registered=new LinkedHashMap<String,Object>(Map.of("runId",id,"name",name,"harness",harness,"model",model,"stationRule",publicRule,
                 "rulebook",AgentRulebook.read(publicRule,"overview")));
         if(rule.management()!=null)registered.put("operations",ObservatoryBusiness.State.initial(rule).view(rule.management(),BigDecimal.ZERO));
-        new Cost(BigDecimal.ZERO,0,rule.timeForwardOnly()?0d:null,rule.management()==null?null:BigDecimal.ZERO).putInto(registered);
+        new Cost(BigDecimal.ZERO,rule.timeForwardOnly()?0d:null,rule.management()==null?null:BigDecimal.ZERO).putInto(registered);
         return registered;
     }
     private Entry entry(String id,boolean lock){
         return findEntry(id,lock).orElseThrow(RunJournal::unauthorized);
     }
     private Optional<Entry> findEntry(String id,boolean lock){
-        return db.query("SELECT id,owner_hash,agent_name,COALESCE(harness,'未记录'),COALESCE(model,'未记录'),step_count,finished FROM observatory_run LEFT JOIN observatory_run_identity ON run_id=id WHERE id=?"+(lock?" FOR UPDATE":""),
+        return db.query("SELECT id,owner_hash,agent_name,harness,model,step_count,finished FROM observatory_run JOIN observatory_run_identity ON run_id=id WHERE id=?"+(lock?" FOR UPDATE":""),
                 (r,n)->new Entry(r.getString(1),r.getBytes(2),r.getString(3),r.getString(4),r.getString(5),r.getInt(6),r.getBoolean(7)),id).stream().findFirst();
     }
     ObservatoryBusiness.State businessState(String run,WorldStore.StationRule rule){
@@ -312,7 +310,7 @@ final class RunJournal {
         boolean portable=plan!=null&&"survey".equals(plan.charge().activity());
         if(portable&&band!=Band.G)throw WorldFactory.bad("便携勘测只支持 G 波段");
         GalaxyApi.angles(az,alt,radius,mag,CatalogDetector.QUERY_LIMIT);az=((az%360)+360)%360;
-        List<Reference> refs=resolve(run.id,last,a.references,thought+"\n"+reason+"\n"+statement);
+        List<Reference> refs=resolve(run.id,a.references,thought+"\n"+reason+"\n"+statement);
         if(observing&&!refs.isEmpty()&&(a.az==null||a.alt==null)){
             var ref=refs.getFirst();
             double measuredAz=ref.az,measuredAlt=ref.alt;
@@ -344,7 +342,7 @@ final class RunJournal {
         Double elapsed=previous.elapsed;
         if(elapsed!=null && capture!=null)elapsed=event.t;
         var spent=event.charge==null?previous.spent:event.charge.spent();
-        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture,total,previous.unmetered,elapsed,event.charge,spent);
+        var reply=new Reply(event.step,event.type,finished?"finished":"active",capture,total,elapsed,event.charge,spent);
         return new PreparedStep(event,reply,zip(reply),sky,business);
     }
     private void persist(String runId,PreparedStep prepared,String retry,byte[] input){
@@ -380,31 +378,28 @@ final class RunJournal {
             return Pattern.compile(new String(Objects.requireNonNull(in).readAllBytes(),StandardCharsets.UTF_8).strip());
         }catch(IOException ex){throw new UncheckedIOException(ex);}
     }
-    private List<Reference> resolve(String run,Event last,List<Citation> supplied,String words){
+    private List<Reference> resolve(String run,List<Citation> supplied,String words){
         LinkedHashSet<Citation> keys=new LinkedHashSet<>();
         if(supplied!=null)for(Citation c:supplied){if(c==null||c.number==null)throw WorldFactory.bad("无效的目标引用");keys.add(c);}
+        var spellings=new HashMap<Citation,LinkedHashSet<String>>();
         Matcher match=MENTION.matcher(words);
         try{while(match.find()){
             String num=match.group(2)!=null?match.group(2):match.group(3)!=null?match.group(3):match.group(4);
-            keys.add(new Citation(match.group(1)==null?null:Integer.valueOf(match.group(1)),CatalogNumber.parse(num)));
+            var citation=new Citation(match.group(1)==null?null:Integer.valueOf(match.group(1)),CatalogNumber.parse(num));
+            keys.add(citation);
+            spellings.computeIfAbsent(citation,k->new LinkedHashSet<>()).add(match.group());
         }}catch(IllegalArgumentException ex){throw WorldFactory.bad("目标引用格式无效，请使用星表中的完整编号，例如 #2.10");}
         if(keys.size()>32)throw WorldFactory.bad("单步最多引用 32 个目标");
         Map<Integer,Truth[]> skies=new HashMap<>();Map<Integer,Double> times=new HashMap<>();
         Map<Citation,Reference> out=new LinkedHashMap<>();
         Map<Integer,Integer> roundSteps=new HashMap<>();
         for(Citation input:keys){
-            int step;
-            if(input.number.round()>0){
-                step=roundSteps.computeIfAbsent(input.number.round(),round->{
-                    var steps=db.queryForList("SELECT step_no FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no LIMIT 1 OFFSET ?",Integer.class,run,round-1);
-                    if(steps.isEmpty())throw WorldFactory.bad("当前运行没有第 "+round+" 轮观测");
-                    return steps.getFirst();
-                });
-                if(input.step!=null && input.step!=step)throw WorldFactory.bad("引用的操作步号与观测轮次不一致");
-            }else{
-                step=input.step==null?(last==null?0:last.step):input.step;
-                if(step<=0)throw WorldFactory.bad("请引用已获得的星表编号，例如 #2.10");
-            }
+            int step=roundSteps.computeIfAbsent(input.number.round(),round->{
+                var steps=db.queryForList("SELECT step_no FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no LIMIT 1 OFFSET ?",Integer.class,run,round-1);
+                if(steps.isEmpty())throw WorldFactory.bad("当前运行没有第 "+round+" 轮观测");
+                return steps.getFirst();
+            });
+            if(input.step!=null && input.step!=step)throw WorldFactory.bad("引用的操作步号与观测轮次不一致");
             if(!skies.containsKey(step)){
                 var rows=db.queryForList("SELECT sky,event FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",run,step);
                 if(rows.isEmpty())throw WorldFactory.bad("引用的观测步骤不存在");
@@ -413,7 +408,11 @@ final class RunJournal {
             }
             Truth star=Arrays.stream(skies.get(step)).filter(o->Objects.equals(o.number,input.number)).findFirst()
                     .orElseThrow(()->WorldFactory.bad("第 "+step+" 步星表没有编号 "+input.number.wireValue()+"，请照抄星表中的完整编号"));
-            out.put(new Citation(step,input.number),new Reference(step,input.number,star.ref,star.name,star.az,star.alt,times.get(step)));
+            var id=new Citation(step,input.number);
+            var mentions=new LinkedHashSet<String>();
+            if(out.containsKey(id))mentions.addAll(out.get(id).mentions());
+            if(spellings.containsKey(input))mentions.addAll(spellings.get(input));
+            out.put(id,new Reference(step,input.number,star.ref,star.name,star.az,star.alt,times.get(step),List.copyOf(mentions)));
         }
         return List.copyOf(out.values());
     }
@@ -430,20 +429,20 @@ final class RunJournal {
             return new AgentStep(e.step,e.type,e.thought,e.reason,e.text,e.t,hidden?null:e.lat,hidden?null:e.lon,e.az,e.alt,e.radius,e.mag,e.count,refs,e.move,e.band,e.exposureSeconds,e.charge,e.seeingArcsec);
         }
     }
-    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps,BigDecimal totalExposureSeconds,int unmeteredObservations,Double elapsedObservationSeconds,
+    record AgentTimeline(String id,String agentName,String harness,String model,boolean finished,int totalSteps,List<AgentStep> steps,BigDecimal totalExposureSeconds,Double elapsedObservationSeconds,
                          @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal totalSpent){}
     AgentTimeline agentTimeline(String id,int after){
         if(after<0)throw WorldFactory.bad("步骤编号不能为负数");
         return db.query("""
-            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event,COALESCE(m.totalExposureSeconds,0) AS seconds,COALESCE(m.unmeteredObservations,0) AS unmetered,m.elapsedObservationSeconds,m.totalSpent
-            FROM observatory_run r LEFT JOIN observatory_run_identity h ON h.run_id=r.id
+            SELECT r.agent_name,h.harness,h.model,r.finished,r.step_count,s.event,COALESCE(m.totalExposureSeconds,0) AS seconds,m.elapsedObservationSeconds,m.totalSpent
+            FROM observatory_run r JOIN observatory_run_identity h ON h.run_id=r.id
             LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
             LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no>?
             WHERE r.id=? ORDER BY s.step_no""",rs->{
             if(!rs.next())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"没有这份运行记录");
             var steps=new ArrayList<AgentStep>();
             var timeline=new AgentTimeline(id,rs.getString("agent_name"),rs.getString("harness"),rs.getString("model"),
-                    rs.getBoolean("finished"),rs.getInt("step_count"),steps,rs.getBigDecimal("seconds"),rs.getInt("unmetered"),rs.getObject("elapsedObservationSeconds",Double.class),rs.getBigDecimal("totalSpent"));
+                    rs.getBoolean("finished"),rs.getInt("step_count"),steps,rs.getBigDecimal("seconds"),rs.getObject("elapsedObservationSeconds",Double.class),rs.getBigDecimal("totalSpent"));
             do{
                 String event=rs.getString("event");
                 if(event!=null)steps.add(AgentStep.from(json.readValue(event,Event.class)));
@@ -464,10 +463,7 @@ final class RunJournal {
             if(agentName!=null && !agentName.equals(current.name()))
                 db.update("UPDATE observatory_run SET agent_name=? WHERE id=?",agentName,id);
             if(model!=null || harness!=null){
-                db.update("""
-                    INSERT INTO observatory_run_identity(run_id,model,harness) VALUES(?,?,?)
-                    ON DUPLICATE KEY UPDATE model=?,harness=?
-                    """,id,saved.model(),saved.harness(),saved.model(),saved.harness());
+                db.update("UPDATE observatory_run_identity SET model=?,harness=? WHERE run_id=?",saved.model(),saved.harness(),id);
             }
             return saved;
         });

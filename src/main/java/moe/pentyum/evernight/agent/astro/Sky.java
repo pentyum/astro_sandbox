@@ -13,9 +13,7 @@ final class Sky {
     final Stars stars;
     Sky(Stars stars){this.stars=stars;}
     record Row(String id,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,Double mag_v,double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type,Double radial_velocity_kms){}
-    record Snapshot(String frame,double t_seconds,double station_lat_deg,double station_lon_deg,int count,List<Row> sources,boolean allow_station_move){
-        Snapshot withRule(boolean movable){return new Snapshot(frame,t_seconds,station_lat_deg,station_lon_deg,count,sources,movable);}
-    }
+    record Snapshot(String frame,double t_seconds,double station_lat_deg,double station_lon_deg,int count,List<Row> sources){}
     static Vec enu(Vec ray,Site site){return new Vec(ray.dot(site.north()),ray.dot(site.east()),ray.dot(site.up()));}
     record Observation(World world,Body station,Site site,Vec obs,Stars.Eye eye,double time,
                        List<ObjectAt> foreground,Map<String,List<ObjectAt>> scattering,Map<String,Stars.Light> stellarLight){}
@@ -74,7 +72,7 @@ final class Sky {
         background(c,aim,edge,mag,refs,rows::add);
         local(c,aim,edge,mag,refs,rows::add);
         rows.sort(Comparator.comparingDouble(Row::mag_g));
-        return new Snapshot("horizontal",t,lat,lon,rows.size(),rows,true);
+        return new Snapshot("horizontal",t,lat,lon,rows.size(),rows);
     }
     static Vec pointing(Site site,double az,double alt){
         Vec h=polar(az*RAD,alt*RAD);

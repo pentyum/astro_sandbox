@@ -1,7 +1,5 @@
 package moe.pentyum.evernight.agent.astro;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import moe.pentyum.evernight.agent.media.MediaTool;
 import moe.pentyum.evernight.agent.media.VisualIdentityLibrary;
 import java.io.*;
@@ -45,22 +43,8 @@ final class ReplayVideo {
             endpoint=observer.endpoint();
             if(narrator==null)narrator=observer;
         }
-        @JsonCreator(mode=JsonCreator.Mode.PROPERTIES)
-        static Settings fromJson(@JsonProperty("durationFactor") Double durationFactor,
-                                 @JsonProperty("speechSpeed") Double legacySpeed,
-                                 @JsonProperty("fps") Integer fps,
-                                 @JsonProperty("transitionSeconds") double transitionSeconds,
-                                 @JsonProperty("provider") String provider,
-                                 @JsonProperty("preset") String preset,
-                                 @JsonProperty("endpoint") String endpoint,
-                                 @JsonProperty("narrator") Voice narrator,
-                                 @JsonProperty("visualGroup") String visualGroup){
-            if(durationFactor==null)durationFactor=legacySpeed==null?1.0:1.0/legacySpeed;
-            return new Settings(durationFactor,fps,transitionSeconds,provider,preset,endpoint,narrator,visualGroup);
-        }
         Voice observer(){return new Voice(provider,preset,endpoint);}
         static final Settings DEFAULT=new Settings(1,30,0.85);
-        static final Settings LEGACY_DEFAULT=new Settings(1,20,0.85);
         void validate(){
             if(!Double.isFinite(durationFactor)||durationFactor<0.5||durationFactor>2)throw WorldFactory.bad("配音时长倍率须在 0.5 至 2 倍之间");
             if(!Set.of(15,20,30).contains(fps))throw WorldFactory.bad("帧率须为 15、20 或 30 fps");
@@ -107,7 +91,7 @@ final class ReplayVideo {
         var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at,task_id,billing_user FROM observatory_video WHERE run_id=?",(r,n)->{
             String settings=r.getString("render_settings");
             return new Job(r.getString("state"),files.publishedBytes(id,r.getLong("bytes")),r.getString("error_text"),
-                    settings==null?Settings.LEGACY_DEFAULT:json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString(),r.getString("task_id"),r.getLong("billing_user"),
+                    json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString(),r.getString("task_id"),r.getLong("billing_user"),
                     progress(id,r.getString("task_id"),r.getString("state")));
         },id);
         return jobs.isEmpty()?new Job("none",0,"",Settings.DEFAULT,null,null,0,null):jobs.get(0);

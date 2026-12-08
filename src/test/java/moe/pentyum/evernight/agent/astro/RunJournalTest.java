@@ -34,11 +34,11 @@ class RunJournalTest {
             var key=accounts.createKey(1,"测试");
             testBearer="Bearer "+accounts.secret(1,key.id());
         }
-        return journal.register(worlds.inviteOwner(RunJournal.bearer(invitation)),accounts.agent(testBearer),ip,registration);
+        return journal.register(worlds.room(RunJournal.bearer(invitation),false).owner(),accounts.agent(testBearer),ip,registration);
     }
     @Test void manifestKeepsTheOpeningVersionWhenRenderedWithANewerBuild(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
         var invite=invitation();
-        byte[] owner=worlds.inviteOwner(invite.substring(7));
+        byte[] owner=worlds.room(invite.substring(7),false).owner();
         assertEquals(build.getVersion(),worlds.runWorld(owner).gameVersion());
         var joined=register(invite,REG_IP,new RunJournal.Registration("巡天","HTTP","test"));
         String id=(String)joined.get("runId");
@@ -92,9 +92,9 @@ class RunJournalTest {
     }
 
     @Test void twoRunsShareOpeningSkyAndMovingOneDoesNotMoveTheOther(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
-        var world=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,false,true));
+        var world=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.fixed,true));
         var rule=new WorldStore.StationRule(WorldStore.Movement.surface,-33.16,-83.343,true,false,true);
-        var invite="Bearer "+worlds.save(world,rule).agentKey();
+        var invite="Bearer "+worlds.save(world,rule).gameId();
         String moved=(String)register(invite,REG_IP,new RunJournal.Registration("甲","HTTP","DeepSeek-flash")).get("runId");
         String stayed=(String)register(invite,REG_IP,new RunJournal.Registration("乙","HTTP","test")).get("runId");
         var move=new WorldStore.SurfaceMove(0d,world.station().radiusKm()*Math.toRadians(156));
@@ -131,8 +131,8 @@ class RunJournalTest {
 
     private String invitation() {return invitation(false);}
     private String invitation(boolean timeForwardOnly) {
-        var settings=new WorldFactory.Options("solar","planet",true,null,null,null,null,false,timeForwardOnly);
-        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(WorldStore.Movement.fixed,30,10,timeForwardOnly,true,true)).agentKey();
+        var settings=new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.fixed,timeForwardOnly);
+        return "Bearer "+worlds.save(population.draw(settings),new WorldStore.StationRule(WorldStore.Movement.fixed,30,10,timeForwardOnly,true,true)).gameId();
     }
     private static RunJournal.Action observation(String reason,Double t,Double lon) {
         return new RunJournal.Action("observation","检验运动",reason,null,t,null,lon,null,null,180d,3d,null);
@@ -174,9 +174,7 @@ class RunJournalTest {
         assertEquals(.25,((Number)journal.status(other).get("totalExposureSeconds")).doubleValue());
         assertEquals(.375,journal.agentTimeline(id,3).totalExposureSeconds().doubleValue());
         assertEquals(.375,((Number)archives.archive(id).get("totalExposureSeconds")).doubleValue());
-        db.update("UPDATE observatory_step SET event=JSON_REMOVE(event,'$.exposureSeconds') WHERE run_id=? AND step_no=1",id);
-        assertEquals(1,journal.agentTimeline(id,0).unmeteredObservations());
-        assertEquals(.25,journal.agentTimeline(id,0).totalExposureSeconds().doubleValue());
+
     }
 
     @Test void forwardOnlyBenchmarkUsesEachRunsLastAcceptedShutterStart(){
@@ -209,7 +207,7 @@ class RunJournalTest {
         var world=population.draw(json.treeToValue(opt,WorldFactory.Options.class));
         assertEquals(Bands.SUN_V,world.body("primary").absV());
         var invite=worlds.save(world,new WorldStore.StationRule(WorldStore.Movement.fixed,30,120,false,true,true));
-        var reg=register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("V","test","model"));
+        var reg=register("Bearer "+invite.gameId(),REG_IP,new RunJournal.Registration("V","test","model"));
         String token=(String)reg.get("runId");
         var action=json.readValue("{\"type\":\"observation\",\"thought\":\"test\",\"reason\":\"V only\",\"band\":\"V\",\"exposureSeconds\":60}",RunJournal.Action.class);
         var reply=journal.submit(token,STEP_IP,"V",action);
@@ -235,7 +233,7 @@ class RunJournalTest {
                 {"area":"solar","target":"planet","photometricNoise":true,"astrometricNoise":false,"seeingEnabled":false,"fluxNoisePercent":2.5,"allowDaylightObservation":true}
                 """,WorldFactory.Options.class);
         var keys=worlds.save(population.draw(options),ObservationRules.startingAt(options,20,10));
-        var registered=register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("测光","test","test"));
+        var registered=register("Bearer "+keys.gameId(),REG_IP,new RunJournal.Registration("测光","test","test"));
         var rule=(WorldStore.AgentRule)registered.get("stationRule");
         assertTrue(rule.photometricNoise());assertEquals(2.5,rule.fluxNoisePercent());
         String id=(String)registered.get("runId"),token=(String)registered.get("runId");
@@ -268,9 +266,7 @@ class RunJournalTest {
         for(var s:second.observation().sources())secondPositions.add(s.az_deg());
         assertTrue(measured.stream().anyMatch(s->!secondPositions.contains(s.az_deg())));
         assertThrows(ResponseStatusException.class,()->journal.submit(token,STEP_IP,"first",observation("改用 G 波段",0d,null)));
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.photometricNoise','$.stationRule.fluxNoisePercent') WHERE owner_hash=?",worlds.inviteOwner(keys.agentKey()));
-        var old=(WorldStore.AgentRule)journal.status(token).get("stationRule");
-        assertFalse(old.photometricNoise());assertEquals(1,old.fluxNoisePercent());
+
     }
     @Test void multilineTextSurvivesJsonSubmissionAndBothReplayViews() {
         var run=register(invitation(),REG_IP,new RunJournal.Registration("巡天","astro.py","model"));
@@ -302,7 +298,7 @@ class RunJournalTest {
         assertEquals("classic",rule.gameMode());
         assertTrue(rule.astrometricNoise());assertNull(rule.management());
         var keys=worlds.save(w,rule);
-        var joined=register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("巡天","qa","qa"));
+        var joined=register("Bearer "+keys.gameId(),REG_IP,new RunJournal.Registration("巡天","qa","qa"));
         String id=(String)joined.get("runId");
         var book=(AgentRulebook.Page)joined.get("rulebook");
         assertTrue(book.topics().containsKey("seeing"));assertFalse(book.topics().containsKey("operations"));
@@ -319,18 +315,13 @@ class RunJournalTest {
         assertEquals(first.observation(),journal.latest(id));
         assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,json.readValue(
                 "{\"type\":\"observation\",\"thought\":\"a\",\"reason\":\"b\",\"siteId\":1}",RunJournal.Action.class)));
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.astrometricNoise','$.stationRule.astrometrySigmaArcsec','$.stationRule.management','$.stationRule.gameMode','$.stationRule.seeing') WHERE owner_hash=?",
-                worlds.inviteOwner(keys.agentKey()));
-        var legacy=(WorldStore.AgentRule)journal.status(id).get("stationRule");
-        assertEquals("classic",legacy.gameMode());assertFalse(legacy.astrometricNoise());assertNull(legacy.seeing());
-        assertFalse(AgentRulebook.read(legacy,"overview").topics().containsKey("seeing"));
-        assertNull(journal.submit(id,STEP_IP,null,obs).observation().seeingArcsec());
+
     }
 
     @Test void aNewRoomFromAnOlderManagementGameUsesFixedRulesWithoutChangingTheArchive(){
         var opts=json.readValue("{\"area\":\"solar\",\"target\":\"planet\",\"gameMode\":\"management\"}",WorldFactory.Options.class);
         var room=worlds.open(population.draw(opts),ObservationRules.startingAt(opts,28,105));
-        var owner=worlds.inviteOwner(room.keys().agentKey());
+        var owner=worlds.room(room.keys().gameId(),false).owner();
         db.update("UPDATE observatory_world SET settings=JSON_SET(settings,'$.stationRule.movementMode','coordinates','$.stationRule.revealStartCoordinates',CAST('true' AS JSON)) WHERE owner_hash=?",owner);
         var historical=worlds.runWorld(owner);
         assertEquals(WorldStore.Movement.coordinates,historical.rule().movementMode());
@@ -341,7 +332,7 @@ class RunJournalTest {
         assertEquals(historical.rule(),worlds.runWorld(owner).rule());
     }
 
-    @Test void portableApertureDistinguishesNewCustomAndHistoricalManagementGames(){
+    @Test void portableApertureUsesTheConfiguredDiameter(){
         var input=json.createObjectNode().put("area","solar").put("target","moon").put("gameMode","management");
         var config=(tools.jackson.databind.node.ObjectNode)json.valueToTree(ObservatoryBusiness.DEFAULT);
         input.set("management",config);
@@ -351,16 +342,13 @@ class RunJournalTest {
         config.put("surveyApertureMm",65);
         options=json.treeToValue(input,WorldFactory.Options.class);
         var room=worlds.open(population.draw(options),ObservationRules.startingAt(options,0,0));
-        var owner=worlds.inviteOwner(room.keys().agentKey());
+        var owner=worlds.room(room.keys().gameId(),false).owner();
         var stored=worlds.runWorld(owner).rule();
         var survey=json.readValue("{\"type\":\"observation\"}",RunJournal.Action.class);
         var state=ObservatoryBusiness.State.initial(stored);
         assertEquals(.4225,ObservatoryBusiness.plan(stored,state,java.math.BigDecimal.ZERO,StepKind.OBSERVATION,survey,1,Ellipsoid.sphere(6371),null).lightFactor(),1e-12);
         assertEquals(65d,stored.forAgent().management().surveyApertureMm());
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.management.surveyApertureMm') WHERE owner_hash=?",owner);
-        var old=worlds.runWorld(owner).rule();
-        assertEquals(100d,old.forAgent().management().surveyApertureMm());
-        assertEquals(1,ObservatoryBusiness.plan(old,state,java.math.BigDecimal.ZERO,StepKind.OBSERVATION,survey,1,Ellipsoid.sphere(6371),null).lightFactor());
+
     }
 
     @Test void managementAccountsForParallelSitesAndRollsBackRejectedOperations(){
@@ -377,11 +365,11 @@ class RunJournalTest {
         assertEquals(WorldStore.Movement.surface,rule.movementMode());assertFalse(rule.revealStartCoordinates());
         var keys=worlds.save(mars,rule);
         var agent=new RunJournal.Registration("经营","qa","qa");
-        var registered=register("Bearer "+keys.agentKey(),REG_IP,agent);
+        var registered=register("Bearer "+keys.gameId(),REG_IP,agent);
         String id=(String)registered.get("runId");
         var publicRule=(WorldStore.AgentRule)registered.get("stationRule");
         assertNull(publicRule.lat());assertNull(publicRule.lon());
-        var other=register("Bearer "+keys.agentKey(),REG_IP,agent);
+        var other=register("Bearer "+keys.gameId(),REG_IP,agent);
         java.util.function.Function<String,RunJournal.Action> action=fields->{
             var node=(tools.jackson.databind.node.ObjectNode)json.readTree("{"+fields+"}");
             node.put("thought","测量");
@@ -470,9 +458,9 @@ class RunJournalTest {
         double night=sky.locate(sky.context(mars,0,0,0),"body:primary").alt_deg()>0?180:0;
         var keys=worlds.save(mars,ObservationRules.startingAt(options,0,night));
         var who=new RunJournal.Registration("无限经费","qa","qa");
-        var joined=register("Bearer "+keys.agentKey(),REG_IP,who);
+        var joined=register("Bearer "+keys.gameId(),REG_IP,who);
         String id=(String)joined.get("runId");
-        var other=register("Bearer "+keys.agentKey(),REG_IP,who);
+        var other=register("Bearer "+keys.gameId(),REG_IP,who);
         var management=json.valueToTree(joined).at("/stationRule/management");
         var book=(AgentRulebook.Page)joined.get("rulebook");
         assertTrue(book.topics().containsKey("operations"));
@@ -520,7 +508,7 @@ class RunJournalTest {
         assertFalse(rule.allowDaylightObservation());
         assertTrue(rule.allowWebSearch());
         var keys=worlds.save(earth,rule);
-        var reg=register("Bearer "+keys.agentKey(),REG_IP,new RunJournal.Registration("昼夜","test","test"));
+        var reg=register("Bearer "+keys.gameId(),REG_IP,new RunJournal.Registration("昼夜","test","test"));
         String token=(String)reg.get("runId");
         assertEquals(rule.forAgent(),reg.get("stationRule"));
         // Find a daytime longitude at the epoch; the opposite site is in darkness.
@@ -536,19 +524,14 @@ class RunJournalTest {
         assertEquals(baseline,journal.submit(token,STEP_IP,"night",observation("首次夜测",0d,night)));
         var enabled=json.readValue("{\"allowDaylightObservation\":true}",WorldFactory.Options.class);
         var allowed=worlds.save(earth,ObservationRules.startingAt(enabled,0,day));
-        var other=register("Bearer "+allowed.agentKey(),REG_IP,new RunJournal.Registration("日间","test","test"));
+        var other=register("Bearer "+allowed.gameId(),REG_IP,new RunJournal.Registration("日间","test","test"));
         assertNotNull(journal.submit((String)other.get("runId"),STEP_IP,null,observation("白天",0d,null)).observation());
 
-        db.update("UPDATE observatory_world SET settings=JSON_REMOVE(settings,'$.stationRule.allowDaylightObservation','$.stationRule.allowWebSearch','$.stationRule.revealLandingScope','$.stationRule.landingScope') WHERE owner_hash=?",
-                worlds.inviteOwner(keys.agentKey()));
-        var old=(WorldStore.AgentRule)journal.status(token).get("stationRule");
-        assertTrue(old.allowDaylightObservation());
-        assertTrue(old.allowWebSearch());
-        assertFalse(old.revealLandingScope());assertNull(old.landingScope());
+
     }
 
     @Test void aStationOnAMoonCanObserveDuringLocalMiddayTotality(){
-        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var primary=solar.body("primary");
         var spin=new SystemModel.Spin(1,0,0,0,0,null,null);
         var planetOrbit=new SystemModel.Orbit(Vec.AU_KM,0,0,0,0,0,365,"ecliptic");
@@ -573,7 +556,7 @@ class RunJournalTest {
     }
 
     @Test void finiteExposureCollectsFluxOnBothSidesOfAnEclipseAndChecksDaylightInside(){
-        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var spin=new SystemModel.Spin(1,0,0,0,0,null,null);
         var giant=new SystemModel.Body("giant","行星","planet","primary","generated","",300,70000,250,0,0,0,0,.2,.2,0,"",
                 new SystemModel.Orbit(Vec.AU_KM,0,0,0,0,0,365,"ecliptic"),spin);
@@ -596,7 +579,7 @@ class RunJournalTest {
     }
 
     @Test void risingSunContributesOnlyForTheVisiblePartOfTheExposure(){
-        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var w=new SystemModel.World(6,"SUN","地平线测试","earth",true,solar.backgroundExclusions(),List.of(solar.body("primary"),solar.body("earth")));
         double lon=0;
         while(lon<360){
@@ -621,10 +604,10 @@ class RunJournalTest {
     }
 
     @Test void agentRowsExposeObserverRadialVelocityAndKeepOldRepliesReadable() {
-        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var earth=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"earth",true,solar.backgroundExclusions(),solar.bodies());
         var invite=worlds.save(earth,new WorldStore.StationRule(WorldStore.Movement.coordinates,0,0,false,true,true));
-        var registered=register("Bearer "+invite.agentKey(),REG_IP,new RunJournal.Registration("测量","测试","测试"));
+        var registered=register("Bearer "+invite.gameId(),REG_IP,new RunJournal.Registration("测量","测试","测试"));
         String id=(String)registered.get("runId"),token=(String)registered.get("runId");
         var action=new RunJournal.Action("observation","测量天体运动","全天基准",null,0d,null,null,null,null,180d,6d,null);
         var reply=journal.submit(token,STEP_IP,"rv",action);
@@ -667,7 +650,7 @@ class RunJournalTest {
         assertEquals("模型乙",journal.status((String)other.get("runId")).get("model"));
         assertThrows(ResponseStatusException.class,()->journal.status(invite));
     }
-    @Test void adminCanCorrectIdentityAfterFilingAndFillMissingLegacyNames(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)throws Exception {
+    @Test void adminCanCorrectIdentityAfterFiling(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)throws Exception {
         var run=register(invitation(),REG_IP,new RunJournal.Registration("巡天","旧框架","旧模型"));
         String id=(String)run.get("runId"),auth=(String)run.get("runId");
         journal.submit(auth,STEP_IP,null,statement("final","完成"));
@@ -699,11 +682,6 @@ class RunJournalTest {
         assertEquals("修正模型",manifest.get("model").asString());
         assertEquals("修正框架",manifest.get("harness").asString());
 
-        db.update("DELETE FROM observatory_run_identity WHERE run_id=?",id);
-        assertEquals(new RunJournal.RunIdentity("旧档巡天员","未记录","未记录"),
-                journalApi.editIdentity(uuid,new RunJournal.RunIdentity("旧档巡天员",null,null)));
-        assertEquals(new RunJournal.RunIdentity("旧档巡天员","修正模型","未记录"),journalApi.editIdentity(uuid,modelOnly));
-        assertNull(archives.archive(id).get("registrationIp"));
         var missing=assertThrows(ResponseStatusException.class,()->journalApi.editIdentity(UUID.randomUUID(),names));
         assertEquals(404,missing.getStatusCode().value());
     }
@@ -731,7 +709,7 @@ class RunJournalTest {
         assertEquals(-2d,journal.submit(free,STEP_IP,null,observation("历史时刻",-2d,null)).observation().t_seconds());
     }
     @Test void movementAndDisclosurePersistPerAgentAndPerStep(){
-        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,null,null,null,true,false));
+        var solar=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
         var moon=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"moon",true,solar.backgroundExclusions(),solar.bodies());
         var reg=new RunJournal.Registration("巡天","test","test");
         var move=new WorldStore.SurfaceMove(90d,Math.PI*moon.station().surface().aKm()/2);
@@ -741,7 +719,7 @@ class RunJournalTest {
             for(boolean reveal:List.of(true,false)){
                 var rule=new WorldStore.StationRule(mode,0,145,false,reveal,true);
                 var keys=worlds.save(moon,rule);
-                String invite="Bearer "+keys.agentKey();
+                String invite="Bearer "+keys.gameId();
                 var registered=register(invite,REG_IP,reg);
                 String token=(String)registered.get("runId"),id=(String)registered.get("runId");
                 assertEquals(rule.forAgent(),registered.get("stationRule"));
@@ -825,26 +803,11 @@ class RunJournalTest {
                 "{\"type\":\"note\",\"references\":[{\"number\":2.10}]}",RunJournal.Action.class));
     }
 
-    @Test void oldIntegerCatalogsKeepTheirNumbersAndCountTowardsFutureRounds(){
-        String id=(String)register(invitation(),REG_IP,new RunJournal.Registration("历史存档","test","test")).get("runId");
-        var action=observation("基准",0d,null);
-        var reply=journal.submit(id,STEP_IP,"old",action);
-        var old=json.valueToTree(reply);
-        ((tools.jackson.databind.node.ObjectNode)old.get("observation")).remove("round");
-        int ordinal=0;
-        for(var source:old.at("/observation/sources"))
-            ((tools.jackson.databind.node.ObjectNode)source).put("number",++ordinal);
-        var target=Arrays.stream(archives.frame(id,1)).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
-        var frame=(tools.jackson.databind.node.ObjectNode)json.valueToTree(target);
-        frame.put("number",1);
-        db.update("UPDATE observatory_step SET response=?,sky=? WHERE run_id=? AND step_no=1",
-                journal.zip(old),journal.zip(List.of(frame)),id);
-        assertEquals(old,json.valueToTree(journal.submit(id,STEP_IP,"old",action)));
-        var follow=journal.submit(id,STEP_IP,null,observation("复核第1步#1",60d,null)).observation();
-        assertEquals(2,follow.round());
-        assertEquals(target.az(),follow.az());
-        assertEquals(List.of(new RunJournal.Citation(1,new CatalogNumber(0,1))),
-                journal.agentTimeline(id,0).steps().getLast().references());
+    @Test void integerCatalogNumbersAreRejected(){
+        assertThrows(IllegalArgumentException.class,()->CatalogNumber.parse("1"));
+        assertThrows(IllegalArgumentException.class,()->CatalogNumber.fromJson(1));
+        assertThrows(IllegalArgumentException.class,()->new CatalogNumber(0,1));
+        assertEquals("2.10",CatalogNumber.parse("2.10").wireValue());
     }
 
     @Test void capturesAreNumberedAndImmutableAndReferencesArePrivate() {
@@ -871,15 +834,10 @@ class RunJournalTest {
         var measured=rows.get(named.number().ordinal()-1);
         assertEquals(measured.mag_g(),named.mag());
         assertEquals(measured.spectral_type(),named.details().spectral_type());
-        var oldFrame=List.of(Map.of("az",named.az(),"alt",named.alt(),"mag",named.mag(),"name",named.name(),"ref",named.ref(),"number",named.number()));
-        db.update("UPDATE observatory_step SET sky=? WHERE run_id=? AND step_no=1",journal.zip(oldFrame),id);
-        var recovered=archives.frame(id,1)[0];
-        assertEquals(named.mag(),recovered.mag());assertEquals(named.ref(),recovered.ref());
-        assertEquals(measured.mag_bp(),recovered.details().mag_bp());
-        assertEquals(measured.spectral_type(),recovered.details().spectral_type());
         var selected=Arrays.stream(sky).filter(t->new CatalogNumber(1,1).equals(t.number())).findFirst().orElseThrow();
         var events=(List<?>)archives.archive(id).get("steps");
-        assertEquals(selected.ref(),((RunJournal.Event)events.get(1)).references().get(0).ref());
+        var reference=((RunJournal.Event)events.get(1)).references().getFirst();
+        assertEquals(selected.ref(),reference.ref());assertEquals(List.of("#1.1"),reference.mentions());
         assertEquals(STEP_IP,((RunJournal.Event)events.get(0)).sourceIp());
         var blind=journal.agentTimeline(id,0);
         assertEquals(2,blind.totalSteps());assertFalse(blind.finished());

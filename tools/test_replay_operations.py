@@ -82,7 +82,7 @@ class OperationsTest(unittest.TestCase):
         self.assertFalse(any(p.telescope_index is not None for p in classic))
 
     def test_narrator_counts_only_installed_telescopes_then_shows_the_surface(self):
-        portable = dict(surveyMaxSeconds=2,surveyNoiseFactor=5,surveyPerSecond=.2)
+        portable = dict(surveyApertureMm=50,surveyMaxSeconds=2,surveyNoiseFactor=5,surveyPerSecond=.2)
         scope = dict(apertureMm=40,fieldRadiusDeg=6,price=82,perSecond=1)
         for count, first in [(1,"本局可选一款"),(2,"以下为两款"),(3,"以下为三款"),(16,"以下为十六款")]:
             scopes = [dict(scope,name=f"设备{i}",id=f"scope{i}") for i in range(1,count+1)]
@@ -93,7 +93,7 @@ class OperationsTest(unittest.TestCase):
                 spoken = "".join(p.speech for p in pages if p.telescope_index==i)
                 if i == 0:
                     self.assertIn("便携望远镜",spoken)
-                    self.assertIn("100毫米口径",spoken)  # Older exported manifests have no aperture field.
+                    self.assertIn("50毫米口径",spoken)
                 elif i == 1:
                     self.assertTrue(spoken.startswith(first))
                     self.assertIn("第1款是设备1" if count>1 else "是设备1",spoken)

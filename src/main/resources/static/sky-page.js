@@ -33,11 +33,11 @@ document.addEventListener('alpine:init',()=>{
       focus:key=>{if(this.god){this.watch.focus=key;this.watch.draw();}}
      });
      this.switching=false;await this.applyRoute();
-     const url=new URL(location.href), old=url.searchParams.get('manage');
+     const url=new URL(location.href);
      const archive=url.searchParams.get('archive');
-     if(archive||old){
-      const source=archive?{type:'archive',id:archive}:{type:old,id:url.searchParams.get('id')};
-      for(const key of ['archive','manage','id','lat','lon','t'])url.searchParams.delete(key);
+     if(archive){
+      const source={type:'archive',id:archive};
+      url.searchParams.delete('archive');
       history.replaceState(null,'',url);
       if(this.admin && this.god)await this.openTools(source);
      }

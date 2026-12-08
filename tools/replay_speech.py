@@ -15,11 +15,10 @@ HZ = 44100
 
 
 def synthesis_speed(settings):
-    factor = settings.get("durationFactor")
-    value = factor if factor is not None else settings.get("speechSpeed", 1.0)
+    value = settings.get("durationFactor", 1.0)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.5 <= value <= 2:
         raise ValueError("配音倍率须在 0.5 至 2 倍之间")
-    return 1.0 / factor if factor is not None else value
+    return 1.0 / value
 
 
 class ExcessiveDuration(ValueError):

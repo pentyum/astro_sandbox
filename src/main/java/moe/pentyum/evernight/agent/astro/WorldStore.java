@@ -17,24 +17,19 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 @Service
 class WorldStore {
-    record Keys(String ownerKey,String agentKey){}
+    record Keys(String ownerKey,String gameId){}
     private final JdbcTemplate jdbc;private final JsonMapper json;private final SecureRandom rng=new SecureRandom();
     private final WorldFactory factory;private final String version;
     WorldStore(JdbcTemplate jdbc,JsonMapper json,WorldFactory factory,BuildProperties build){
         this.factory=factory;this.version=build.getVersion();
         this.jdbc=jdbc;this.json=json;
-        jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world (owner_hash BINARY(32) PRIMARY KEY, agent_hash BINARY(32) NOT NULL UNIQUE, settings JSON NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
-        jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world_invite (invite_hash BINARY(32) PRIMARY KEY,owner_hash BINARY(32) NOT NULL,FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world (owner_hash BINARY(32) PRIMARY KEY, settings JSON NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_player_grant (grant_hash BINARY(32) PRIMARY KEY, owner_hash BINARY(32) NOT NULL, FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash) ON DELETE CASCADE) ENGINE=InnoDB");
         jdbc.execute("""
             CREATE TABLE IF NOT EXISTS observatory_game (
                 id CHAR(36) CHARACTER SET ascii PRIMARY KEY,owner_hash BINARY(32) NOT NULL UNIQUE,
                 close_hash BINARY(32) NOT NULL,listed BOOLEAN NOT NULL,closed_at TIMESTAMP(6) NULL,
                 FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash)) ENGINE=InnoDB""");
-        jdbc.update("""
-            INSERT IGNORE INTO observatory_game(id,owner_hash,close_hash,listed)
-            SELECT UUID(),w.owner_hash,w.owner_hash,FALSE FROM observatory_world w
-            LEFT JOIN observatory_game g ON g.owner_hash=w.owner_hash WHERE g.id IS NULL""");
     }
     @Transactional
     public Keys manageRun(String id){
@@ -45,27 +40,14 @@ class WorldStore {
     @Transactional
     public Keys manageGame(UUID id){return managementKeys(room(id.toString(),false).owner());}
     private Keys managementKeys(byte[] owner){
-        String invitation=token();
-        jdbc.update("INSERT INTO observatory_world_invite(invite_hash,owner_hash) VALUES(?,?)",digest(invitation),owner);
-        return grant(owner,invitation);
-    }
-    Keys adopt(String agentKey){return grant(inviteOwner(agentKey),agentKey);}
-    private Keys grant(byte[] world,String agentKey){
-        if(agentKey==null||!agentKey.matches("[A-Za-z0-9_-]{32}"))throw denied();
-        String owner=token();
-        jdbc.update("INSERT INTO observatory_player_grant(grant_hash,owner_hash) VALUES(?,?)",digest(owner),world);
-        return new Keys(owner,agentKey);
+        String grant=token();
+        jdbc.update("INSERT INTO observatory_player_grant(grant_hash,owner_hash) VALUES(?,?)",digest(grant),owner);
+        return new Keys(grant,jdbc.queryForObject("SELECT id FROM observatory_game WHERE owner_hash=?",String.class,owner));
     }
     private String token(){return SessionTokens.base64Url(24);}
     private static byte[] digest(String s){
         try{return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.US_ASCII));}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
-    }
-    byte[] inviteOwner(String invite){
-        if(invite==null||!invite.matches("[A-Za-z0-9_-]{32}"))throw denied();
-        var owners=jdbc.queryForList("SELECT owner_hash FROM observatory_world WHERE agent_hash=?",byte[].class,digest(invite));
-        if(owners.isEmpty())owners=jdbc.queryForList("SELECT owner_hash FROM observatory_world_invite WHERE invite_hash=?",byte[].class,digest(invite));
-        if(owners.isEmpty())throw denied();return owners.get(0);
     }
     Game runWorld(byte[] ownerHash){
         return decode(jdbc.queryForObject("SELECT settings FROM observatory_world WHERE owner_hash=?",String.class,ownerHash));
@@ -181,15 +163,15 @@ class WorldStore {
     private Opening persist(World w,StationRule rule,boolean listed){
         // A new room cloned from a historical archive gets today's mode constraints.
         rule=rule.forNewMatch();
-        ObjectNode snapshot=json.valueToTree(factory.withShapes(factory.forNewGame(w)));
+        ObjectNode snapshot=json.valueToTree(w);
         snapshot.put("gameVersion",version);
         snapshot.set("stationRule",json.valueToTree(rule));
-        String owner=token(),invite=token(),password=listed?token():owner;
+        String owner=token(),password=listed?token():owner;
         String id=UUID.randomUUID().toString();byte[] ownerHash=digest(owner);
-        jdbc.update("INSERT INTO observatory_world(owner_hash,agent_hash,settings) VALUES(?,?,?)",
-                ownerHash,digest(invite),json.writeValueAsString(snapshot));
+        jdbc.update("INSERT INTO observatory_world(owner_hash,settings) VALUES(?,?)",
+                ownerHash,json.writeValueAsString(snapshot));
         jdbc.update("INSERT INTO observatory_game(id,owner_hash,close_hash,listed) VALUES(?,?,?,?)",id,ownerHash,digest(password),listed);
-        return new Opening(id,password,new Keys(owner,invite),rule);
+        return new Opening(id,password,new Keys(owner,id),rule);
     }
     void requireOpen(byte[] owner){
         var rows=jdbc.queryForList("SELECT closed_at IS NULL FROM observatory_game WHERE owner_hash=? FOR SHARE",Boolean.class,owner);
@@ -207,15 +189,7 @@ class WorldStore {
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"对局不存在");
         return rows.get(0);
     }
-    @Transactional
-    public Map<String,Object> invite(String id){
-        var room=room(id,false);requireOpen(room.owner());
-        String key=token();
-        jdbc.update("INSERT INTO observatory_world_invite(invite_hash,owner_hash) VALUES(?,?)",digest(key),room.owner());
-        return Map.of("agentKey",key,"stationRule",runWorld(room.owner()).rule().forAgent());
-    }
     World owner(String key){return ownerGame(key).world();}
-    Game ownerGame(String key){return read(key,true);}
     record AdminMatch(String id,boolean open,boolean listedOrPlayed){}
     AdminMatch adminMatch(String ownerKey){
         byte[] hash=digest(ownerKey);
@@ -224,33 +198,20 @@ class WorldStore {
             FROM observatory_game g WHERE g.owner_hash=COALESCE((SELECT owner_hash FROM observatory_player_grant WHERE grant_hash=?),?)
             """,(r,n)->new AdminMatch(r.getString(1),r.getBoolean(2),r.getBoolean(3)),hash,hash);
     }
-    Game agentGame(String auth){return read(auth!=null&&auth.startsWith("Bearer ")?auth.substring(7):null,false);}
-    private Game read(String key,boolean owner){
+    Game ownerGame(String key){
         if(key==null||!key.matches("[A-Za-z0-9_-]{32}"))throw denied();
-        var found=jdbc.queryForList("SELECT settings FROM observatory_world WHERE "+(owner?"owner_hash":"agent_hash")+"=?",String.class,digest(key));
-        if(owner&&found.isEmpty())found=jdbc.queryForList("SELECT w.settings FROM observatory_player_grant g JOIN observatory_world w ON g.owner_hash=w.owner_hash WHERE g.grant_hash=?",String.class,digest(key));
+        byte[] hash=digest(key);
+        var found=jdbc.queryForList("""
+                SELECT settings FROM observatory_world WHERE owner_hash=COALESCE(
+                    (SELECT owner_hash FROM observatory_player_grant WHERE grant_hash=?),?)
+                """,String.class,hash,hash);
         if(found.isEmpty())throw denied();
         return decode(found.get(0));
     }
     private Game decode(String settings){
         ObjectNode node=(ObjectNode)json.readTree(settings);
-        var saved=node.get("stationRule");
-        if(saved instanceof ObjectNode rules){
-            if(rules.get("management") instanceof ObjectNode business && !business.hasNonNull("surveyApertureMm"))
-                business.put("surveyApertureMm",ObservatoryBusiness.REFERENCE_APERTURE_MM); // Historical surveys used unit collecting area.
-            if(!rules.has("timeForwardOnly"))rules.put("timeForwardOnly",false);
-            if(!rules.has("movementMode"))rules.put("movementMode",rules.path("allowStationMove").asBoolean(true)?"coordinates":"fixed");
-            if(!rules.has("revealStartCoordinates"))rules.put("revealStartCoordinates",true);
-            if(!rules.has("allowDaylightObservation"))rules.put("allowDaylightObservation",true); // Games created before the daylight rule.
-            if(!rules.has("revealLandingScope"))rules.put("revealLandingScope",false); // Earlier games did not save their filters.
-            if(!rules.has("allowWebSearch"))rules.put("allowWebSearch",true);
-            if(!rules.has("astrometricNoise"))rules.put("astrometricNoise",false); // Historical catalogs reported exact directions.
-            if(!rules.has("astrometrySigmaArcsec"))rules.put("astrometrySigmaArcsec",0);
-            if(!rules.has("photometricNoise"))rules.put("photometricNoise",false);
-            if(!rules.has("fluxNoisePercent"))rules.put("fluxNoisePercent",ObservationRules.FLUX_SIGMA.defaultValue());
-            rules.remove("allowStationMove");
-        }
-        StationRule rule=saved==null?new StationRule(Movement.coordinates,0,0,false,true,true):json.treeToValue(saved,StationRule.class);
+        var rule=json.treeToValue(node.required("stationRule"),StationRule.class);
+        Objects.requireNonNull(rule.movementMode(),"对局缺少移动规则");
         String gameVersion=node.path("gameVersion").asString(null);
         node.remove("gameVersion");node.remove("stationRule");
         return new Game(factory.withStellarData(json.treeToValue(node,World.class)),rule,gameVersion);

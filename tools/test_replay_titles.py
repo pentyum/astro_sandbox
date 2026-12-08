@@ -24,13 +24,13 @@ class ReplayTitleTest(unittest.TestCase):
 
     def test_elapsed_exposure_is_per_observation_even_with_several_pages_or_an_older_sky(self):
         obs = {"type":"observation","stars":[]}
-        steps = [dict(obs, step=1), dict(obs, step=2, exposureSeconds="0.125", thought="很长的观测记录。" * 60),
+        steps = [dict(obs, step=1, exposureSeconds=1), dict(obs, step=2, exposureSeconds="0.125", thought="很长的观测记录。" * 60),
                  {"step":3,"type":"note","text":"复核。"},dict(obs, step=4, t=-500, exposureSeconds="60.250"),
                  {"step":5,"type":"final","text":"完成。"}]
         pages, _ = storyboard({"steps":steps})
-        expected = {0:"累计曝光  0 秒", 1:"累计曝光  未记录（1 次观测）",
-                    2:"累计曝光  125 毫秒（另有 1 次未计时）", 3:"累计曝光  125 毫秒（另有 1 次未计时）",
-                    4:"累计曝光  1 分钟 0.375 秒（另有 1 次未计时）", 5:"累计曝光  1 分钟 0.375 秒（另有 1 次未计时）"}
+        expected = {0:"累计曝光  0 秒", 1:"累计曝光  1 秒",
+                    2:"累计曝光  1.125 秒", 3:"累计曝光  1.125 秒",
+                    4:"累计曝光  1 分钟 1.375 秒", 5:"累计曝光  1 分钟 1.375 秒"}
         self.assertGreater(sum(p.step==2 for p in pages),1)
         for p in pages:
             self.assertEqual(exposure_caption(p),expected[p.step])

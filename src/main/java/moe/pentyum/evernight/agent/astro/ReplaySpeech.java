@@ -15,13 +15,13 @@ final class ReplaySpeech {
     static final String MELO="melo", LOCAL="melo:default";
     static final Set<String> GRADIO=Set.of(TtsProvider.INDEX_TTS,TtsProvider.COSYVOICE,TtsProvider.BREEZE_TTS,TtsProvider.QWEN3_TTS);
     record Options(String provider,boolean available,List<String> presets,Map<String,String> labels,String message){}
-    record Configuration(String endpoint,String cloudKeySource,boolean needsEndpointChoice){}
+    record Configuration(String endpoint,String cloudKeySource){}
     final SpeechBackends backends;
     private final VolcengineCredentials credentials;
     private final VolcengineTtsProvider cloud;
     private final Path directory;
+    private final boolean administrator;
     private final Path addressFile;
-    private final boolean conflictingLegacyAddresses;
     private final String cloudKey;
     private final MeloSpeech melo;
 
@@ -33,21 +33,20 @@ final class ReplaySpeech {
     @org.springframework.beans.factory.annotation.Autowired
     ReplaySpeech(Environment env,JsonMapper json,PublicGradio gateway)throws IOException{
         this(Path.of(env.getProperty("ASTRO_TTS_LIBRARY",Path.of(System.getProperty("user.home"),".local","share","astro-observatory","speech").toString())).toAbsolutePath(),
-                null,env.getProperty("VOLCENGINE_TTS_API_KEY",""),new MeloSpeech(Path.of(env.getProperty("ASTRO_TTS_HOME","/mnt/data/yaoyao/astro-catalog-import/replay-tts"))),json,gateway,null);
+                Accounts.INITIAL_ADMIN,env.getProperty("VOLCENGINE_TTS_API_KEY",""),new MeloSpeech(Path.of(env.getProperty("ASTRO_TTS_HOME","/mnt/data/yaoyao/astro-catalog-import/replay-tts"))),json,gateway,null);
     }
-    private ReplaySpeech(Path library,Path profile,String key,MeloSpeech melo,JsonMapper json,PublicGradio gateway,SpeechBackends shared)throws IOException{
-        this.library=library;this.directory=profile==null?library:profile;this.cloudKey=key;this.melo=melo;this.json=json;this.gateway=gateway;
+    private ReplaySpeech(Path library,long userId,String key,MeloSpeech melo,JsonMapper json,PublicGradio gateway,SpeechBackends shared)throws IOException{
+        this.library=library;this.directory=library.resolve("accounts").resolve(Long.toString(userId));
+        this.administrator=userId==Accounts.INITIAL_ADMIN;this.cloudKey=key;this.melo=melo;this.json=json;this.gateway=gateway;
         addressFile=directory.resolve(".settings/gradio.url");
-        if(profile!=null){
-            Files.createDirectories(addressFile.getParent());
-            for(String name:List.of("qwen3-voices","local-voices",".cache",".settings/volcengine-hidden.txt")){
-                Path link=directory.resolve(name);
-                try{Files.createSymbolicLink(link,library.resolve(name));}catch(FileAlreadyExistsException exists){
-                    if(!Files.isSymbolicLink(link)||!Files.readSymbolicLink(link).equals(library.resolve(name)))throw new IOException("音色库链接无效");
-                }
+        Files.createDirectories(addressFile.getParent());
+        for(String name:List.of("qwen3-voices","local-voices",".cache",".settings/volcengine-hidden.txt")){
+            Path target=library.resolve(name),link=directory.resolve(name);
+            Files.createDirectories(name.startsWith(".settings/")?target.getParent():target);
+            try{Files.createSymbolicLink(link,target);}catch(FileAlreadyExistsException exists){
+                if(!Files.isSymbolicLink(link)||!Files.readSymbolicLink(link).equals(target))throw new IOException("音色库链接无效");
             }
         }
-        conflictingLegacyAddresses=profile==null&&migrateEndpoint();
         var config=new TtsConfig.Paths("",directory.toString(),directory.resolve(".cache").toString(),"ffmpeg");
         backends=shared==null?new SpeechBackends(config,json,new VolcengineVoices(List.of()),key):shared;
         credentials=shared==null?backends.credentials:new VolcengineCredentials(config,key);
@@ -56,27 +55,13 @@ final class ReplaySpeech {
     synchronized ReplaySpeech forUser(long id)throws IOException{
         if(id==Accounts.INITIAL_ADMIN)return this;
         var profile=profiles.get(id);
-        if(profile==null){profile=new ReplaySpeech(library,library.resolve("accounts").resolve(Long.toString(id)),"",melo,json,gateway,backends);profiles.put(id,profile);}
+        if(profile==null){profile=new ReplaySpeech(library,id,"",melo,json,gateway,backends);profiles.put(id,profile);}
         return profile;
     }
     String route(String endpoint){
-        if(directory.equals(library)||endpoint.isBlank())return endpoint;
+        if(administrator||endpoint.isBlank())return endpoint;
         try{return gateway.route(endpoint);}catch(IOException e){throw new java.io.UncheckedIOException(e);}
     }
-    private boolean migrateEndpoint() throws IOException {
-        if (Files.exists(addressFile)) return false;
-        Set<String> previous = new HashSet<>();
-        for (String provider : GRADIO) {
-            Path legacy = addressFile.resolveSibling(provider + ".url");
-            if (Files.isRegularFile(legacy)) {
-                String address = Files.readString(legacy).strip().replaceFirst("/+$", "");
-                if (!address.isEmpty()) previous.add(address);
-            }
-        }
-        if (previous.size() == 1) setEndpoint(previous.iterator().next());
-        return previous.size() > 1;
-    }
-
     String endpoint() throws IOException {
         return Files.isRegularFile(addressFile) ? Files.readString(addressFile).strip() : "";
     }
@@ -93,7 +78,7 @@ final class ReplaySpeech {
             } catch(IllegalArgumentException invalid){throw WorldFactory.bad("请输入 HTTP(S) 服务地址，可包含部署路径");}
         }
         address=address.replaceFirst("/+$","");
-        if(!directory.equals(library))PublicGradio.check(address);
+        if(!administrator)PublicGradio.check(address);
         Files.createDirectories(addressFile.getParent());
         Path tmp=Files.createTempFile(addressFile.getParent(),"endpoint-",".tmp");
         try{
@@ -103,7 +88,7 @@ final class ReplaySpeech {
         return address;
     }
     Configuration configuration()throws IOException{
-        return new Configuration(endpoint(),credentials.source(),conflictingLegacyAddresses && !Files.exists(addressFile));
+        return new Configuration(endpoint(),credentials.source());
     }
     String saveCloudKey(String key){
         new VolcengineKeyVerifier(credentials,backends.catalog).testKey(key,true);

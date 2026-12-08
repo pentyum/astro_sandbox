@@ -267,7 +267,7 @@ def run(args):
         if state is None:
             raise ValueError("当前目录没有运行，请先 join 或用平台 API Key 和运行编号执行 resume")
         if not state.get("apiKey") or not state.get("runId"):
-            raise ValueError("旧版运行凭据已停用。请在新目录中使用账号生成的平台 Key 和对局提示词。")
+            raise ValueError("运行文件缺少平台 API Key 或运行编号，请使用 resume 恢复运行。")
         if args.command in ("status", "catalog"):
             return call(state["api"], "run" if args.command == "status" else "catalog", state["apiKey"], run=state["runId"])
         if args.command == "rules":

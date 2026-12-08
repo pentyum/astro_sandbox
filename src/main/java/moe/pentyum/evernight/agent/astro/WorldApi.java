@@ -19,8 +19,6 @@ final class WorldApi {
         this.env=env;this.publicUrl=env.getProperty("ASTRO_WEB_PUBLIC_URL","").strip();
     }
     @PostMapping("/admin/archives/{id}/world") WorldStore.Keys manageRun(@PathVariable UUID id){return store.manageRun(id.toString());}
-    record Adoption(String agentKey){}
-    @PostMapping("/world/adopt") WorldStore.Keys adopt(@RequestBody Adoption request){return store.adopt(request.agentKey());}
     @GetMapping("/observe/endpoint") Map<String,Object> endpoint(jakarta.servlet.http.HttpServletRequest req){
         return Map.of("agentPort",req.getLocalPort(),"agentPublicUrl",publicUrl,"adminLoginAvailable",true);
     }
