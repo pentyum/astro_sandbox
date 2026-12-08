@@ -14,12 +14,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie|/voices|/code-audit)?");
+    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie|/voices|/code-audit|/pvp)?");
     private static final Pattern CANCEL_VIDEO=Pattern.compile("/api/video-queue/"+UUID_PATH);
     private static final Pattern KEY_ACTION=Pattern.compile("/api/account/keys/"+UUID_PATH+"(?:/secret|/default)?");
     private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");
     private static final Pattern GAME_RUNS=Pattern.compile("/api/watch/games/"+UUID_PATH+"/runs");
-    private static final Pattern GAME_ACTION=Pattern.compile("/api/watch/games/"+UUID_PATH+"/(?:invite|close)");
+    private static final Pattern PVP_VIEW=Pattern.compile("/api/watch/games/"+UUID_PATH+"/pvp");
+    private static final Pattern GAME_ACTION=Pattern.compile("/api/watch/games/"+UUID_PATH+"/(?:invite|close|start)");
     private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream|/observation)?");
     private static final Set<String> PUBLIC_READ=Set.of("/login","/signup.js","/observe","/api/account/session",
         "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js","/sky-canvas.js",
@@ -46,9 +47,9 @@ class AgentListener {
                 String path=req.getRequestURI(),method=req.getMethod();
                 boolean get="GET".equals(method),read=get||"HEAD".equals(method),post="POST".equals(method);
                 boolean agentRoute=(read&&Set.of("/api/agent/AGENT.md","/api/agent/astro.py","/api/agent/manifest").contains(path))
-                    ||(get&&Set.of("/api/agent/catalog","/api/agent/run","/api/agent/rules","/api/agent/code-audit").contains(path))
+                    ||(get&&Set.of("/api/agent/pvp","/api/agent/catalog","/api/agent/run","/api/agent/rules","/api/agent/code-audit").contains(path))
                     ||("PUT".equals(method)&&path.equals("/api/agent/code-audit"))
-                    ||(post&&Set.of("/api/agent/runs","/api/agent/steps").contains(path));
+                    ||(post&&Set.of("/api/agent/pvp","/api/agent/runs","/api/agent/steps").contains(path));
                 res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","same-origin");res.setHeader("X-Content-Type-Options","nosniff");
                 if(path.startsWith("/api/agent/")&&!agentRoute){res.setStatus(404);return;}
                 if(!agentRoute&&req.getHeader("Authorization")!=null){res.setStatus(403);return;}
@@ -65,7 +66,7 @@ class AgentListener {
                     if(!same.equals(origin)&&!origin.equals(publicOrigin)&&!sameOriginBrowser){res.setStatus(403);return;}
                 }
                 if(read&&(path.equals("/")||path.equals("/index.html"))){redirect(res,user==null?"/observe":"/watch");return;}
-                boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
+                boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||PVP_VIEW.matcher(path).matches()||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
                     ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/site-globe.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts","/api/account/visual-groups").contains(path)))
                     ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
                     ||("DELETE".equals(method)&&CANCEL_VIDEO.matcher(path).matches())||KEY_ACTION.matcher(path).matches();

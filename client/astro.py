@@ -201,13 +201,46 @@ def archive(files):
         path.replace(path.with_suffix(".sent" + path.suffix))
 
 
+def pvp_read(state, wait=0, after=None):
+    cursor = state.get("cursor", 0) if after is None else after
+    query = parse.urlencode({"after": cursor, "waitSeconds": wait, "knownTurn": state.get("turn") or ""})
+    reply = call(state["api"], "pvp?" + query, state["apiKey"], run=state["runId"])
+    state["turn"] = reply.get("turn")
+    state["cursor"] = max(state.get("cursor", 0), reply["cursor"])
+    save(state)
+    return reply
+
+
+def pvp_command(args):
+    body = {"type": args.operation}
+    files = {}
+    for field in ("to", "site", "lease", "booking", "price", "expires", "priority", "wakeAt", "wakeMail", "wakeBroadcast", "wakeRent"):
+        value = getattr(args, field, None)
+        if value is not None:
+            body[field] = value
+    if getattr(args, "file", None):
+        body["text"] = draft(args.file, files)
+    terms = {k: getattr(args, k) for k in ("start", "seconds", "band", "az", "alt", "radius") if getattr(args, k, None) is not None}
+    if terms:
+        body["terms"] = terms
+    return body, files
+
+
 def submit(state, args):
     pending = state.get("pending")
     if args.command == "retry":
         if not pending:
             raise ValueError("没有等待确认的提交")
     else:
-        body, files = action(args)
+        if args.command == "pvp":
+            body, files = pvp_command(args)
+        else:
+            body, files = action(args)
+            if state.get("pvp"):
+                body = {"type": "action", "action": body}
+        endpoint = "pvp" if state.get("pvp") else "steps"
+        if endpoint == "pvp":
+            body["turn"] = pending["body"].get("turn") if pending else state.get("turn")
         for filename in files:
             path = Path(filename)
             if str(path.with_suffix(".sent" + path.suffix)) in files:
@@ -215,17 +248,24 @@ def submit(state, args):
         if pending and (pending["body"] != body or pending["files"] != files):
             raise ValueError("上次提交仍待确认。先运行 python astro.py retry 取回结果。")
         if not pending:
-            pending = {"key": uuid.uuid4().hex, "body": body, "files": files}
+            pending = {"key": uuid.uuid4().hex, "body": body, "files": files, "endpoint": endpoint}
             state["pending"] = pending
             save(state)
     try:
-        reply = call(state["api"], "steps", state["apiKey"], pending["body"], pending["key"], run=state["runId"])
+        reply = call(state["api"], pending.get("endpoint", "steps"), state["apiKey"], pending["body"], pending["key"], run=state["runId"])
     except error.HTTPError as exc:
         if exc.code in (400, 401, 403, 404, 409, 422):
             state.pop("pending")
             save(state)
         raise
-    if not isinstance(reply, dict) or reply.get("type") != pending["body"]["type"] or not isinstance(reply.get("step"), int):
+    valid = isinstance(reply, dict) and reply.get("type") == pending["body"]["type"]
+    if pending.get("endpoint") == "pvp":
+        valid = valid and bool(reply.get("orderId")) and reply.get("status") in ("sent", "queued", "waiting")
+        if valid and reply["status"] == "waiting":
+            state["turn"] = None
+    else:
+        valid = valid and isinstance(reply.get("step"), int)
+    if not valid:
         raise ValueError("未收到有效的步骤回执。请用 python astro.py retry 重试。")
     archive(pending["files"])
     state.pop("pending")
@@ -255,19 +295,26 @@ def run(args):
                 if exc.code in (400, 401, 403, 404, 409, 413, 422):
                     STATE.unlink()
                 raise
-            save({"api": state["api"], "apiKey": state["apiKey"], "runId": reply["runId"]})
+            save({"api": state["api"], "apiKey": state["apiKey"], "runId": reply["runId"], "pvp": bool((reply.get("stationRule", {}).get("management") or {}).get("pvp"))})
             return reply
         if args.command == "resume":
             if state is not None:
                 raise ValueError("当前目录已有运行。用 status 查看，加入其他运行请使用单独目录。")
             api = api_directory(args.guide)
             reply = call(api, "run", args.api_key, run=args.run_id)
-            save({"api": api, "apiKey": args.api_key, "runId": reply["runId"]})
+            save({"api": api, "apiKey": args.api_key, "runId": reply["runId"], "pvp": bool((reply.get("stationRule", {}).get("management") or {}).get("pvp"))})
             return reply
         if state is None:
             raise ValueError("当前目录没有运行，请先 join 或用平台 API Key 和运行编号执行 resume")
         if not state.get("apiKey") or not state.get("runId"):
             raise ValueError("运行文件缺少平台 API Key 或运行编号，请使用 resume 恢复运行。")
+        if args.command == "pvp":
+            if not state.get("pvp"):
+                raise ValueError("当前运行未开启 PvP")
+            if args.operation == "inbox":
+                return pvp_read(state, args.wait, args.after)
+        if args.command == "catalog" and getattr(args, "step", None) is not None:
+            return call(state["api"], "catalog?step=" + str(args.step), state["apiKey"], run=state["runId"])
         if args.command in ("status", "catalog"):
             return call(state["api"], "run" if args.command == "status" else "catalog", state["apiKey"], run=state["runId"])
         if args.command == "rules":
@@ -325,7 +372,37 @@ def arguments():
     commands.add_parser("status", help="查看本次运行的状态和规则")
     rules = commands.add_parser("rules", help="读取本局规则总览或指定主题")
     rules.add_argument("topic", nargs="?", default="overview", help="省略以查看本局可查询的主题")
-    commands.add_parser("catalog", help="重读最近一次星表")
+    commands.add_parser("catalog", help="重读已完成的星表").add_argument("--step", type=int, help="指定操作步骤，默认最近一次")
+    pvp = commands.add_parser("pvp", help="经营对抗赛通信、租赁与回合交接")
+    ops = pvp.add_subparsers(dest="operation", required=True)
+    inbox = ops.add_parser("inbox", help="读取状态、市场和新事件，更新当前行动凭证")
+    inbox.add_argument("--wait", type=int, default=0, choices=range(26), metavar="0..25")
+    inbox.add_argument("--after", type=int, help="从指定游标重读")
+    for name in ("broadcast", "private", "request", "quote", "accept", "reject", "cancel", "yield"):
+        op = ops.add_parser(name)
+        if name in ("private", "broadcast", "request", "quote", "accept", "reject"):
+            op.add_argument("--file", required=name in ("broadcast", "private", "accept"), help="消息、说明或观测理由的 .txt 文件")
+        if name == "private":
+            op.add_argument("--to", required=True, help="对方的运行 UUID")
+        if name == "request":
+            op.add_argument("--site", required=True, help="市场台址的完整编号")
+        if name in ("quote", "accept", "reject"):
+            op.add_argument("--lease", required=True, help="申请或最新报价编号")
+        if name in ("request", "quote"):
+            op.add_argument("--price", type=finite_number, required=name == "quote")
+        if name == "quote":
+            op.add_argument("--expires", type=finite_number)
+            op.add_argument("--priority", type=int, help="报价优先级 0–100，默认 0")
+        if name in ("request", "quote", "accept"):
+            for field in ("start", "seconds", "az", "alt", "radius"):
+                op.add_argument("--" + field, type=finite_number)
+            op.add_argument("--band", type=str.upper, choices=("G", "BP", "RP", "V"))
+        if name == "cancel":
+            op.add_argument("--booking", required=True)
+        if name == "yield":
+            op.add_argument("--wake-at", dest="wakeAt", type=finite_number)
+            for flag, dest in (("mail", "wakeMail"), ("broadcast", "wakeBroadcast"), ("rent", "wakeRent")):
+                op.add_argument("--wake-" + flag, dest=dest, action=argparse.BooleanOptionalAction)
     commands.add_parser("retry", help="用原请求和原幂等键重试待确认的提交")
     return parser.parse_args()
 
@@ -340,7 +417,7 @@ def main():
         return 1
     except (error.URLError, TimeoutError, ConnectionError, HTTPException) as exc:
         print(f"连接中断：{exc}", file=sys.stderr)
-        if args.command in (*TEXT_STEPS, "join", "observe", "build-site", "equip", "retry"):
+        if args.command in (*TEXT_STEPS, "join", "observe", "build-site", "equip", "retry", "pvp"):
             print("请在同一目录执行 python astro.py retry 确认本步。", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError) as exc:

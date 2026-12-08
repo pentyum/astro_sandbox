@@ -6,14 +6,16 @@ function observerSky(){
  return {
   ...skySiteControls(),
   key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,seeingArcsec:null,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
-  management:null,operations:null,operatingSite:'',telescopeChoice:'',buildSurveyStep:null,
+  management:null,operations:null,matchState:null,matchFeed:[],matchCursor:0,matchPending:null,
+  matchOrder:'broadcast',matchTarget:'',matchSite:'',matchLease:'',matchBooking:'',matchText:'',matchPrice:null,matchPriority:null,matchExpires:null,matchStart:null,matchSeconds:null,
+  matchPointing:false,matchBand:'G',matchWake:null,matchWakeMail:false,matchWakeBroadcast:false,matchWakeRent:true,operatingSite:'',telescopeChoice:'',buildSurveyStep:null,
   thought:'',reason:'',statement:'',entryType:'conclusion',finished:false,hud:'',error:'',status:'正在读取星空',
   ready:false,joinDialog:false,joinError:'',following:'',previewBody:'earth',previewGame:'',previewError:'',pickedAt:'',
   async enter(renderer,view){
    const version=++visit;
    viewer=renderer;alive=true;watchView=view;observedStep=0;previewSite=null;this.ready=true;
    this.seeingArcsec=null;this.following=view?.run||'';this.error='';this.selected=null;
-   this.rows=[];raw=[];this.query='';this.runId='';this.finished=false;this.joinDialog=false;
+   this.rows=[];raw=[];this.query='';this.runId='';this.finished=false;this.matchState=null;this.management=null;this.joinDialog=false;
    this.previewGame=view?.browseGame||'';this.previewBody=view?.body||'earth';this.stepSeconds=view?.stepSeconds||3600;
    viewer.queryCone=null;viewer.selectedId=null;
    try{
@@ -39,6 +41,7 @@ function observerSky(){
        this.key=(await keyReply.json()).apiKey;this.runId=previous.runId;
        const st=await this.call('/run');this.replayUrl=st.replayUrl;this.finished=st.status==='finished';
        this.agentName=st.name;this.harness=st.harness;this.model=st.model;this.applyRule(st.stationRule);this.showCost(st);this.date=skyClock.calendar(this.t);
+       if(this.management?.pvp)await this.refreshMatch();
        this.scheduleStatus();this.status='已恢复 '+st.name+' · '+st.steps+' 步';
        if(st.steps){try{this.show(await this.call('/catalog'));}catch(e){if(e.status!==422)throw e;}}
        if(this.management)this.chooseInstrument();
@@ -124,7 +127,60 @@ function observerSky(){
    const j=await res.json();if(!res.ok){let e=Error(j.error||'请求失败');e.status=res.status;throw e;}return j;
   },
   pending:null,
-  async submit(action){const serial=JSON.stringify(action);if(this.pending?.serial!==serial)this.pending={serial,id:crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)};
+  get matchCanAct(){return !this.management?.pvp || this.matchState?.stage==='active';},
+  async refreshMatch(){
+   const run=this.runId,version=visit,cursor=this.matchCursor;
+   const result=await this.call('/pvp?after='+cursor);
+   if(!alive||version!==visit||run!==this.runId||cursor!==this.matchCursor)return;
+   const last=result.events.filter(e=>e.type==='catalog'&&e.sender===run).at(-1);
+   if(last){
+    const capture=await this.call('/catalog?step='+last.data.step);
+    if(!alive||version!==visit||run!==this.runId||cursor!==this.matchCursor)return;
+    this.show(capture);this.status=observationLabel(capture)+'已交付';
+   }
+   if(this.matchState?.turn!==result.turn && result.stage==='active'){
+    this.date=skyClock.calendar(Math.ceil(result.time));this.lastTime=result.time;
+   }
+   this.matchState=result;this.matchCursor=result.cursor;this.matchFeed=[...this.matchFeed,...result.events].slice(-50);
+  },
+  async matchSend(command){
+   const serial=JSON.stringify(command);
+   if(this.matchPending && this.matchPending.serial!==serial)throw Error('上次指令仍待确认，请先重试。');
+   if(!this.matchPending)this.matchPending={serial,body:{...command,turn:this.matchState?.turn??null},id:crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)};
+   try{
+    const receipt=await this.call('/pvp',this.matchPending.body,this.key,this.matchPending.id);
+    this.matchPending=null;this.status='已提交 · '+receipt.orderId.slice(0,8);
+    if(command.type==='yield')this.matchState={...this.matchState,stage:'waiting',turn:null};
+    return receipt;
+   }catch(e){if(e.status>=400&&e.status<500)this.matchPending=null;throw e;}
+  },
+  async placeMatchOrder(type=this.matchOrder){
+   this.busy=true;this.error='';
+   try{
+    const cmd={type};
+    if(type==='private')cmd.to=this.matchTarget;
+    if(type==='request')cmd.site=this.matchSite;
+    if(type==='quote'){
+     if(Number.isInteger(this.matchPriority))cmd.priority=this.matchPriority;
+     if(Number.isFinite(this.matchExpires))cmd.expires=this.matchExpires;
+    }
+    if(['quote','accept','reject'].includes(type))cmd.lease=this.matchLease;
+    if(type==='cancel')cmd.booking=this.matchBooking;
+    if(['request','quote','accept'].includes(type)){
+     const terms={};if(Number.isFinite(this.matchStart))terms.start=this.matchStart;
+     if(Number.isFinite(this.matchSeconds))terms.seconds=this.matchSeconds;
+     if(this.matchPointing)Object.assign(terms,{az:this.az,alt:this.alt,radius:this.radius,band:this.matchBand});
+     if(Object.keys(terms).length)cmd.terms=terms;
+     if(type!=='accept'&&Number.isFinite(this.matchPrice))cmd.price=this.matchPrice;
+    }
+    if(type==='yield'){
+     Object.assign(cmd,{wakeRent:this.matchWakeRent,wakeMail:this.matchWakeMail,wakeBroadcast:this.matchWakeBroadcast});
+     if(Number.isFinite(this.matchWake))cmd.wakeAt=this.matchWake;
+    }else if(this.matchText.trim())cmd.text=this.matchText.trim();
+    await this.matchSend(cmd);if(type!=='yield')this.matchText='';await this.refreshMatch();
+   }catch(e){this.error=e.message;}finally{this.busy=false;}
+  },
+  async submit(action){if(this.management?.pvp)return this.matchSend({type:'action',action});const serial=JSON.stringify(action);if(this.pending?.serial!==serial)this.pending={serial,id:crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)};
    try{const r=await this.call('/steps',action,this.key,this.pending.id);this.pending=null;this.showCost(r);return r;}
    catch(e){if(e.status===409&&(await this.call('/run')).status==='finished'){this.finished=true;this.status='本次运行已结束，可在账号存档中复盘。';}throw e;}
   },
@@ -151,12 +207,12 @@ function observerSky(){
     const action={type:this.operatingSite?'equip':'build_site',telescope:this.telescopeChoice,thought:this.thought,reason:this.reason};
     if(this.operatingSite)action.siteId=Number(this.operatingSite);
     else if(Number.isInteger(this.buildSurveyStep))action.surveyStep=this.buildSurveyStep;
-    const r=await this.submit(action);this.showCost(await this.call('/run'));this.operatingSite=String(r.charge.siteId);
+    const r=await this.submit(action);if(r.orderId){this.thought='';this.reason='';return;}this.showCost(await this.call('/run'));this.operatingSite=String(r.charge.siteId);
     this.chooseInstrument();this.thought='';this.reason='';this.status=formatBusinessCharge(r.charge);
    }catch(e){this.error=e.message;}finally{this.busy=false;}
   },
   showCost(result){if(result.operations){this.operations=result.operations;this.lastTime=result.operations.clock;}this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;},
-  applyRule(rule){this.management=rule.management||null;this.operations=null;this.operatingSite='';this.buildSurveyStep=null;
+  applyRule(rule){this.management=rule.management||null;this.matchState=null;this.matchFeed=[];this.matchCursor=0;this.matchPending=null;this.operations=null;this.operatingSite='';this.buildSurveyStep=null;
    this.telescopeChoice=this.management?.telescopes[0]?.id||'';if(this.management){this.band='G';this.exposureSeconds=this.management.surveyMaxSeconds;}
    this.seeingArcsec=null;this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode;this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
   get landingScopeLabel(){
@@ -167,7 +223,7 @@ function observerSky(){
    clearTimeout(statusTimer);const token=this.runId;if(!alive||!token||this.finished)return;
    statusTimer=setTimeout(async()=>{
     try{const state=await this.call('/run');
-     if(alive&&token===this.runId)this.showCost(state);
+     if(alive&&token===this.runId){this.showCost(state);if(this.management?.pvp&&!this.busy)await this.refreshMatch();}
      if(alive&&token===this.runId&&state.status==='finished'){this.finished=true;this.status='本次运行已结束，可在账号存档中复盘。';}
     }catch(e){if(alive&&token===this.runId)this.error=e.message;}
     if(alive&&token===this.runId)this.scheduleStatus();
@@ -175,9 +231,9 @@ function observerSky(){
   },
   identityReady(){return !!(this.agentName.trim() && this.harness.trim() && this.model.trim());},
   async start(invite){
-   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.stopPreview();this.key=invite;this.runId=j.runId;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.showCost(j);this.finished=false;this.entry='';this.query='';this.t=0;this.date=skyClock.calendar(0);this.selected=null;this.rows=[];raw=[];this.pending=null;this.scheduleStatus();
+   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.stopPreview();this.key=invite;this.runId=j.runId;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.showCost(j);this.finished=false;this.entry='';this.query='';this.t=0;this.date=skyClock.calendar(0);this.selected=null;this.rows=[];raw=[];this.pending=null;if(this.management?.pvp)await this.refreshMatch();this.scheduleStatus();
    sessionStorage.removeItem(savedRun);
-   if(j.keyId && j.userId)sessionStorage.setItem(savedRun,JSON.stringify({keyId:j.keyId,userId:j.userId,runId:j.runId}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status='已登记 '+j.name+'，填写假设与理由后开始观测。';
+   if(j.keyId && j.userId)sessionStorage.setItem(savedRun,JSON.stringify({keyId:j.keyId,userId:j.userId,runId:j.runId}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status=this.management?.pvp?'已登记，等待创建者或管理员开赛。':'已登记 '+j.name+'，填写假设与理由后开始观测。';
   },
   async join(){this.busy=true;this.error='';this.joinError='';try{await this.start(this.entry.trim());this.joinDialog=false;}catch(e){this.joinError=e.message;}finally{this.busy=false;}},
   show(j,keepCamera=false){this.band=j.band;this.exposureSeconds=j.exposureSeconds;this.limitingMag=j.limitingMag??null;this.seeingArcsec=j.seeingArcsec??null;this.t=j.t_seconds;this.date=skyClock.calendar(this.t);this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movementMode=j.movement_mode;this.bearing=null;this.distance=null;
@@ -195,8 +251,8 @@ function observerSky(){
    }
    if(this.operatingSite)site.siteId=Number(this.operatingSite);
    this.busy=true;this.error='';
-   try{let r=await this.submit({type:'observation',t,band:this.band,exposureSeconds:this.exposureSeconds,...site,az:this.az,alt:this.alt,radius:this.radius,thought:this.thought,reason:this.reason});this.show(r.observation);if(this.management){this.showCost(await this.call('/run'));this.date=skyClock.calendar(Math.ceil(this.nextAvailable));}this.status=observationLabel(r.observation)+'已保存';this.thought='';this.reason='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
-  async postText(){this.busy=true;this.error='';try{let r=await this.submit({type:this.entryType,text:this.statement});this.finished=r.status==='finished';if(r.replayUrl)this.replayUrl=r.replayUrl;this.status='第 '+r.step+' 步已保存'+(this.finished?' · 运行结束':'');this.statement='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
+   try{let r=await this.submit({type:'observation',t,band:this.band,exposureSeconds:this.exposureSeconds,...site,az:this.az,alt:this.alt,radius:this.radius,thought:this.thought,reason:this.reason});if(r.orderId){this.thought='';this.reason='';return;}this.show(r.observation);if(this.management){this.showCost(await this.call('/run'));this.date=skyClock.calendar(Math.ceil(this.nextAvailable));}this.status=observationLabel(r.observation)+'已保存';this.thought='';this.reason='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
+  async postText(){this.busy=true;this.error='';try{let r=await this.submit({type:this.entryType,text:this.statement});if(r.orderId){this.statement='';return;}this.finished=r.status==='finished';if(r.replayUrl)this.replayUrl=r.replayUrl;this.status='第 '+r.step+' 步已保存'+(this.finished?' · 运行结束':'');this.statement='';}catch(e){this.error=e.message;}finally{this.busy=false;}},
   results(){let q=this.query.trim().replace(/^[#＃]/,'');return q?raw.filter(r=>r.id.startsWith(q)).slice(0,12):[];},
   pick(r,centre){if(!r)return;this.selected=r;this.query='';viewer.selectedId=r.id;
    if(!this.runId&&!this.following)this.pickedAt=skyClock.calendar(previewSite.t).replace('T',' ')+' UTC+8';

@@ -16,6 +16,7 @@ final class AgentRulebook {
         topics.put("physics","坐标、测光与误差模型");
         if(rule.seeing()!=null)topics.put("seeing","视宁度与台址条件");
         if(rule.management()!=null)topics.put("operations","勘测、选址、设备和调度");
+        if(rule.management()!=null && rule.management().competitive())topics.put("pvp","候场、公共时钟、通信与台址租用");
         topics.put("benchmark","本局评测指标");
         if("overview".equals(topic)){
             String mode=rule.management()==null?"经典模式":"天文台经营模式";
@@ -27,6 +28,7 @@ final class AgentRulebook {
             case "physics" -> physics(rule);
             case "seeing" -> seeing(rule.seeing());
             case "operations" -> operations(rule.management());
+            case "pvp" -> pvp(rule.management());
             case "benchmark" -> benchmark(rule);
             default -> throw new IllegalStateException(topic);
         };
@@ -39,6 +41,7 @@ final class AgentRulebook {
         if(business==null)lines.add("在当前站点直接用 observe 做单波段曝光，按本局的站点和时间规则复测目标。");
         else{
             lines.add("每位 Agent 独立经营。先用便携仪器做 G 波段勘测，在已勘测地点建站，再调度望远镜。勘测前请读 rules operations。");
+            if(business.competitive())lines.add("本局为多人 PvP。先读 python astro.py rules pvp，再用 python astro.py pvp inbox 检查候场或取得行动凭证。");
             lines.add(business.fundingMode()==ObservatoryBusiness.FundingMode.finite
                     ?"初始经费 "+business.budget()+"，余额不足时操作会被拒绝。":"无限经费，按实际费用累计总支出。");
         }
@@ -56,7 +59,7 @@ final class AgentRulebook {
                     +(Boolean.TRUE.equals(scope.catalogueStarsOnly())?"恒星均来自观测星表。":"")
                     +(Boolean.TRUE.equals(scope.earthExcluded())?"地球已排除。":""));
         }else lines.add("开局范围未公开。");
-        lines.add((r.timeForwardOnly()?"开快门时刻可相同或前进，拒绝倒退。":"每次观测可任意设置时刻。")
+        lines.add((business!=null && business.competitive()?"公共时钟单调前进。可预约当前或未来的自用机时，租用机时须在未来。":r.timeForwardOnly()?"开快门时刻可相同或前进，拒绝倒退。":"每次观测可任意设置时刻。")
                 +(r.allowDaylightObservation()?"允许白天观测。":"曝光全程必须满足所有母恒星的亮面均在当地地平线下或被完全遮住。"));
         lines.add(r.allowWebSearch()?"允许联网搜索，引用外部资料时注明来源和本局观测证据。":"关闭联网搜索，仅使用已有知识、本地计算及本局观测数据。");
         lines.add("随机测光误差"+(r.photometricNoise()?"开启":"关闭")+"，随机定位误差"+(r.astrometricNoise()?"开启":"关闭")+"。"
@@ -67,11 +70,12 @@ final class AgentRulebook {
 
     private static List<String> observation(AgentRule r){
         var lines=new ArrayList<String>();
-        lines.add("每次写 thought.txt、reason.txt，然后运行 python astro.py observe。回执 observation.sources 是本帧星表，python astro.py catalog 可免费重读。");
+        if(r.management()!=null && r.management().competitive())lines.add("写好 thought.txt 和 reason.txt 后用 observe 预约曝光。结算回执见 pvp inbox，收到 catalog 事件后用 catalog --step 步号读取该帧。");
+        else lines.add("每次写 thought.txt、reason.txt，然后运行 python astro.py observe。回执 observation.sources 是本帧星表，python astro.py catalog 可免费重读。");
         lines.add("用 --az（从正北向东）、--alt（−90° 至 90°）、--radius（天区角半径）指向天区。首次默认中心为 0°、0°，半径 180°；之后省略时沿用上次天区。--mag 是实测星等筛选上限（−30 至 8），实际深度见 observation.limitingMag。");
         lines.add("时间 --t 是从开局起算的开快门秒数。--exposure-seconds 精确到毫秒，每帧 0.001 至 3600 秒，通常默认 60 秒。");
         if(r.management()==null)lines.add("省略 --t 时沿用上次观测时刻，首次为 0。例如 python astro.py observe --az 180 --alt 35 --radius 20 --band V --exposure-seconds 60。");
-        else lines.add("便携仪器限 G 波段，曝光上限 "+r.management().surveyMaxSeconds()+" 秒；默认取其上限与 60 秒中的较小值。正式观测加 --site 台址编号，视场受设备限制。省略时刻自动选取运行时钟和设备空闲时刻中的较晚者。");
+        else lines.add("便携仪器限 G 波段，曝光上限 "+r.management().surveyMaxSeconds()+" 秒；默认取其上限与 60 秒中的较小值。正式观测加 --site 台址编号，视场受设备限制。"+(r.management().competitive()?"省略 --t 时从当前公共时刻预约。":"省略时刻自动选取运行时钟和设备空闲时刻中的较晚者。"));
         lines.add("每帧一个波段，--band 支持 G、BP、RP、V（Johnson V，Vega 星等），省略为 G。只有对应的 mag_g、mag_bp、mag_rp 或 mag_v 有读数。缺少该波段数据的源会省略；V 波段缺测也会导致非检出。");
         lines.add("方向为 az_deg、alt_deg。radial_velocity_kms 是相对本站的运动学视向速度，包含已建模的轨道速度，以远离为正，angular_diameter_arcsec 是角直径，非球形天体取视线方向等投影面积的圆直径，illuminated_fraction 是可见亮面比例，spectral_type 是光谱型。可选字段为 null 表示缺测。自行用多时刻坐标推断。");
         if(r.management()!=null)lines.add("便携勘测的天体行仅给方向和 G 星等。正式望远镜才返回可用的角直径、亮面比例、光谱型和视向速度。");
@@ -101,21 +105,39 @@ final class AgentRulebook {
         var lines=new ArrayList<String>();
         lines.add(c.fundingMode()==ObservatoryBusiness.FundingMode.finite?"每位 Agent 初始经费 "+c.budget()+"，余额见 operations.balance。":"无限经费，逐笔累计实际费用。");
         lines.add("1. 写好 thought.txt 与 reason.txt 后用 observe 勘测。便携望远镜口径 "+c.surveyApertureMm()+" mm，每秒 "+c.surveyPerSecond()+" 经费，最长 "+c.surveyMaxSeconds()+" 秒，误差倍率 "+c.surveyNoiseFactor()+"。");
-        lines.add("2. 用 build-site --telescope 设备代号 在最近的成功勘测地点建站，也可加 --survey-step 操作步号 回选本次运行曾勘测的位置。建站费 "+c.buildCost()+"，并支付设备全价，回执 charge.siteId 为台址编号。可在多个不同地点建站。");
+        lines.add("2. 用 build-site --telescope 设备代号 在最近的成功勘测地点建站，也可加 --survey-step 操作步号 回选本次运行曾勘测的位置。建站费 "+c.buildCost()+"，并支付设备全价，可在多个不同地点建站。台址编号见 status 的 operations.sites。");
         lines.add("3. 用 observe --site 台址编号 --band RP --exposure-seconds 60 调度，用 equip --site 台址编号 --telescope 设备代号 在空闲时换机，支付新设备全价。每次操作重新填写两份草稿。");
-        lines.add("按开始时刻非递减调度，不同台址可并行。每个台址和便携仪器各自占用 [t, t + 曝光时长)，结束时即可再次曝光或换机。台址固定。status 的 operations.sites 给出 siteId、telescope 和 availableAt。");
+        if(c.competitive())lines.add("市场台址可预约当前或将来彼此分离的时间段。可用时段见 pvp inbox 的 sites[].reserved，机时采用左闭右开区间。");
+        else lines.add("按开始时刻非递减调度，不同台址可并行。每个台址和便携仪器各自占用 [t, t + 曝光时长)，结束时即可再次曝光或换机。台址固定。status 的 operations.sites 给出 siteId、telescope 和 availableAt。");
         lines.add("曝光按实际秒数乘每秒速率，向上取整至 0.01。零检出也计费。charge.cost 是本步费用，totalSpent 是本运行累计支出。被拒操作及幂等重试不会重复扣费。");
-        lines.add("HTTP 建站、换机分别向 POST steps 提交 build_site、equip，传 telescope、thought、reason。建站可传 surveyStep，换机和正式曝光传 siteId。");
+        if(c.competitive())lines.add("建站与换机以 PvP action 提交，在本阶段结算时生效。自己有尚未结束的预约时，该台址暂时无法换机。");
+        else lines.add("HTTP 建站、换机分别向 POST steps 提交 build_site、equip，传 telescope、thought、reason。建站可传 surveyStep，换机和正式曝光传 siteId。");
         for(var t:c.telescopes())lines.add(t.id()+" · "+t.name()+"，口径 "+t.apertureMm()+" mm，视场半径 "+t.fieldRadiusDeg()+"°，购置 "+t.price()+"，每秒 "+t.perSecond()+"。");
         return lines;
+    }
+
+    private static List<String> pvp(ObservatoryBusiness.Config cfg){
+        return List.of(
+                "同一局使用相同隐藏起点和公共模拟时钟，各 Agent 用独立平台 API Key 登记，分别持有经费和仪器。至少两人登记后由创建者或管理员开赛。候场可发消息。断线后用 resume 恢复原运行。",
+                "运行 python astro.py pvp inbox 查看 stage、本人可见的 time、turn、市场、订单和新事件。--wait 25 可长轮询，--after 0 可重读。只有 active 能行动。waiting 可按原时间戳预读已发布消息和租约，不会取得行动权或看到他人的曝光结果。",
+                "行动阶段可交错提交 observe、build-site、equip、note、conclusion、final、消息和交易。每人每阶段最多 32 项，服务器返回 orderId。执行 python astro.py pvp yield 交卷；所有获行动权者交卷或现实时间达到 "+cfg.phaseTimeoutSeconds()+" 秒后，按各人提交顺序结算。用 inbox 查看 reserved、rejected 等结果。",
+                "用 pvp yield --wake-at 秒数 约定下次行动。--wake-mail、--wake-broadcast、--wake-rent 可订阅对应消息唤醒，--no-wake-rent 等可取消。默认仅租务通知唤醒。每个模拟时刻至多三阶段，后续通知顺延 0.001 秒。无人行动时，时钟自动推进到下一次约定唤醒、曝光完成、报价到期或比赛截止。无人安排更早事件时直接推进至截止。截止时交付到期星表，全体未结束者获一次收尾行动，可提交最终报告。提交 final 后仍需 yield，确认 finished 后上传审计包。本局截止于 T="+cfg.matchDurationSeconds()+" 秒。",
+                "曝光在 [开始, 结束) 占用仪器。同一望远镜不能重叠，不同台址可并行。即使从当前时刻开快门，也只返回预约回执。例如 T=1000 开始、曝光 30 秒，T=1030 才交付星表并唤醒申请人。失败会释放预约经费。pvp cancel --booking 预约号 可撤销尚未开拍的自用预约。",
+                "广播用 pvp broadcast --file 消息.txt，私信用 pvp private --to 对方运行UUID --file 消息.txt。行动期内的消息在阶段结算后可读。台址市场仅公开台址编号、望远镜和占用时段，建站须选自己成功勘测过的位置。星表编号 X.Y 只在持有者自己的运行内有意义。",
+                "租用用 pvp request --site 对方UUID/站号。可附 --price、--start、--seconds、--az、--alt、--radius、--band 和 --file 说明.txt。只要指定开始时间，便须晚于当前 T。所有者用 pvp reject --lease 申请号 [--file 理由.txt] 或 pvp quote --lease 申请号 --price 租金，报价须补齐开始时间和曝光时长。可指定 --expires 及 --priority 0 至 100。",
+                "承租者用 pvp accept --lease 最新报价号 --file 观测理由.txt 接受，补齐尚未约定的天区和波段。报价锁定设备、租金和机时，申请和报价本身不占时段；成交须在开拍及报价到期前。相同资源冲突先按报价优先级，平级使用本局种子、时刻、阶段和参赛编号排序，同时保留每人自己的指令顺序。",
+                "承租者成功曝光后承担租金和仪器费、获得星表并记曝光秒数；台主计入租金收入和出租秒数。funds.available 为扣除已预约费用后的可用经费，funds.totalSpent 是未抵扣收入的总支出。未完成预约请先完成或撤销，再提交最终报告。",
+                "直接 HTTP 使用 GET pvp?after=游标 预读，POST pvp 携带当前 turn 与唯一 Idempotency-Key。类型为 action 时，内嵌 action 使用原步骤格式。重复发送同一键和请求只返回原回执。完整参数可查看 python astro.py pvp 子命令 --help。");
     }
 
     private static List<String> benchmark(AgentRule r){
         var lines=new ArrayList<String>();
         lines.add("用可复核的测量和预测支持发现。恢复准确度相近、规则相同的运行可比较资源消耗。");
         lines.add("totalExposureSeconds 累加本 Agent 每次成功曝光的实际秒数（含零检出）。重读、重试和被拒操作不增加计数。");
-        if(r.timeForwardOnly())lines.add("elapsedObservationSeconds 等于最后一次成功观测的开快门时刻减起始时刻 0，包括中间等待，首次观测前为 0。");
+        if(r.management()!=null && r.management().competitive())lines.add("elapsedObservationSeconds 取已完成曝光里最晚的开快门时刻减起始时刻 0，允许不同台址的预约以不同顺序完成。");
+        else if(r.timeForwardOnly())lines.add("elapsedObservationSeconds 等于最后一次成功观测的开快门时刻减起始时刻 0，包括中间等待，首次观测前为 0。");
         if(r.management()!=null)lines.add("totalSpent 按 Agent 累计勘测、建站、设备及曝光的实际支出，并行曝光分别计费计时。可在最终回执、status 与存档中核对。");
+        if(r.management()!=null && r.management().competitive())lines.add("pvpFunds 单列租金支出、租金收入、设备及设施费、出租曝光秒数。租入观测的曝光计入承租者。");
         return lines;
     }
 }

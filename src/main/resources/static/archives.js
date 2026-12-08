@@ -27,6 +27,17 @@ document.addEventListener('alpine:init',()=>{
   });
  }
  Alpine.data('journalBrowser',()=>({
+  pvpHistory:[],pvpHistoryCursor:0,pvpHistoryMore:true,pvpHistoryLoading:false,
+  async loadPvpHistory(){
+   if(this.pvpHistoryLoading||!this.selectedId)return;
+   const version=openVersion,id=this.selectedId;this.pvpHistoryLoading=true;
+   try{
+    const page=await request('/'+id+'/pvp?after='+this.pvpHistoryCursor);
+    if(version!==openVersion)return;
+    this.pvpHistory.push(...page.events);this.pvpHistoryCursor=page.cursor;this.pvpHistoryMore=page.more;
+   }catch(e){if(version===openVersion)this.error=e.message;}
+   finally{if(version===openVersion)this.pvpHistoryLoading=false;}
+  },
   queueItems:[],queueError:'',queueLoaded:false,cancellingTask:'',
   identityDraft:null,tab:'replay',videoDraft:null,videoError:'',videoSubmitting:false,movieUrl:'',
   visualGroups:[{id:'default',label:'default'}],
@@ -94,6 +105,7 @@ document.addEventListener('alpine:init',()=>{
   async reload(){await this.list();if(this.selectedId)await this.open(this.selectedId,this.index);},
   stop(){this.playing=false;ticket++;clearTimeout(advance);},
   async open(id,initial=0){
+   this.pvpHistory=[];this.pvpHistoryCursor=0;this.pvpHistoryMore=true;this.pvpHistoryLoading=false;
    for(const role of this.voiceRoles)voiceVersions[role]++;
    this.voiceChoices={};this.identityDraft=null;this.videoDraft=null;this.videoError='';this.videoSubmitting=false;this.movieUrl='';videoVersion++;
    this.stop();const version=++openVersion;clearTimeout(progressTimer);clearTimeout(videoTimer);frames=new Map();this.selectedId=id;this.data=null;this.current=null;this.error='';this.video={status:'none'};this.caption='';this.hudName='';this.index=-1;

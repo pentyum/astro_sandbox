@@ -28,7 +28,7 @@ function spectatorSky(){
   galaxyObserver:'station',stationPosition:null,galaxyDraft:{x:0,y:0,z:0},galaxyPosition:{x:0,y:0,z:0},galaxyCount:0,galaxyStatus:'',galaxyError:'',
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'',count:0,event:null,
   q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',
-  games:[],gameId:'',gameRule:null,dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
+  games:[],gameId:'',matchRoom:null,matchEvents:[],matchCursor:0,gameRule:null,dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
   ...matchRuleForm(),...matchInvitation(),
   async enter(renderer,view){
    viewer=renderer;active=true;this.initializing=true;
@@ -49,7 +49,7 @@ function spectatorSky(){
    this.cancelGalaxy();this.clearInvitation();active=false;listVersion++;rosterVersion++;ticket++;clearTimeout(poll);
    this.stopBrowsing();stream?.close();stream=null;this.dialog='';
   },
-  gameLabel(g){return g.systemName+' · '+(g.gameMode==='management'?'天文台经营':'经典')+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
+  gameLabel(g){return g.systemName+' · '+(g.pvpStage?'经营 PvP · '+matchStage(g.pvpStage):g.gameMode==='management'?'天文台经营':'经典')+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
   async refreshList(preferred){
    clearTimeout(poll);const v=++listVersion;
    try{
@@ -63,7 +63,7 @@ function spectatorSky(){
   },
   async switchGame(id){
    this.stopBrowsing();
-   this.gameId=id;this.gameRule=null;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
+   this.gameId=id;this.gameRule=null;this.matchRoom=null;this.matchEvents=[];this.matchCursor=0;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
    this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.clearInvitation();
    this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.profile=null;this.count=0;this.pickName='';
    browseGame='';pinned=false;this.moving=false;
@@ -75,11 +75,22 @@ function spectatorSky(){
    const v=++rosterVersion,r=await get('/api/watch/games/'+id+'/runs');
    if(!active||v!==rosterVersion||id!==this.gameId)return;
    this.remembered=r.remembered;this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model,agent.modelFamily)}));
+   if(this.games.find(game=>game.id===id)?.pvpStage){
+    const m=await get('/api/watch/games/'+id+'/pvp?after='+this.matchCursor);
+    if(!active||v!==rosterVersion||id!==this.gameId)return;
+    this.matchRoom=m.stage?m:null;this.matchCursor=m.cursor??0;
+    this.matchEvents=[...this.matchEvents,...(m.events||[])].slice(-40);
+   }
    const current=this.runs.find(agent=>agent.id===this.run);
    if(this.moving||pinned)return;
    if(!this.runs.length){if(this.run||!snapshot)await this.select('');}
    else if(!current)await this.select(this.runs[0].id);
    else if(fallback&&current.steps!==(snapshot?.step?.step||0))await this.loadLive(this.run);
+  },
+  async startCompetition(){
+   const id=this.gameId;this.busy=true;
+   try{await get('/api/watch/games/'+id+'/start',{method:'POST'});if(id===this.gameId)await this.refreshRoster(id);}
+   catch(e){this.error=e.message;}finally{this.busy=false;}
   },
   async select(id){
    this.stopBrowsing();
@@ -331,7 +342,7 @@ function spectatorSky(){
   get gameRuleRows(){
    const r=this.gameRule;if(!r)return [];
    return [
-    ['模式',r.management?'天文台经营模式':'经典模式'],
+    ['模式',r.management?.pvp?'天文台经营 · PvP':r.management?'天文台经营模式':'经典模式'],
     ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['便携镜口径',r.management.surveyApertureMm+' mm'],['勘测上限',r.management.surveyMaxSeconds+' 秒']]:[]),
     ['大气视宁度',r.seeing?'中位数 '+r.seeing.medianArcsec+'″ · 相关长度 '+r.seeing.correlationDeg+'° · 对数标准差 '+r.seeing.logScatter+' · 逃逸速度阈值 '+r.seeing.escapeThresholdKms+' km/s':'关闭'],
     ['定位误差',r.astrometricNoise?r.astrometrySigmaArcsec+' 角秒（参考每轴）':'关闭'],

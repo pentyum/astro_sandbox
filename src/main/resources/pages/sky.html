@@ -42,13 +42,40 @@
 <span class="roster-id"><span x-text="'运行 '+r.id.slice(0,8)"></span><span x-show="r.elapsedObservationSeconds==null" x-text="'观测时刻 '+formatObservationTime(r.t)"></span></span>
 </button></li></template></ul>
 <p class="note" x-show="!runs.length">当前没有 Agent 正在观测。</p></section>
+<template x-if="matchRoom"><section class="sidecard pvp-panel"><h3>经营对抗赛</h3>
+<p x-text="matchStage(matchRoom.stage)+' · T+'+formatDuration(matchRoom.time)+' · '+matchRoom.players.length+' 位参赛者'"></p>
+<p x-show="matchRoom.stage==='lobby'" class="note">至少两人登记后，创建者或管理员可以开始比赛。</p>
+<button class="primary" x-show="matchRoom.canStart" :disabled="busy" @click="startCompetition()">开始比赛</button>
+<template x-if="matchRoom.stage!=='lobby'"><p x-text="'阶段 '+matchRoom.phase+' · '+matchRoom.players.filter(p=>p.active).length+' 人持有行动权'"></p></template>
+<details><summary x-text="'台址与订单 · '+matchRoom.sites.length+' 个台址'"></summary>
+<template x-for="s in matchRoom.sites" :key="s.site"><p x-text="(matchRoom.players.find(p=>p.id===s.owner)?.name||s.owner)+' · '+s.telescope.name+' · '+s.reserved.length+' 笔预约'"></p></template>
+<template x-for="o in matchRoom.orders" :key="o.id"><p x-text="(o.state==='quoted'?'报价':'申请')+' · '+matchLeaseText(o)"></p></template></details>
+<details open><summary>赛况与通信</summary><ul class="pvp-feed"><template x-for="(e,i) in matchEvents.slice().reverse()" :key="i"><li x-text="matchEventText(e,matchRoom.players)"></li></template></ul></details></section></template>
 <section class="sidecard game-rules" x-show="gameId" x-cloak aria-labelledby="game-rules-heading">
 <h3 id="game-rules-heading">本局规则</h3>
 <dl x-show="gameRule"><template x-for="[label,value] in gameRuleRows" :key="label"><div><dt x-text="label"></dt><dd x-text="value"></dd></div></template></dl>
 <p class="note" x-show="!gameRule" x-text="error?'暂未取得本局规则':'正在读取规则…'"></p></section>
 <section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · 观测时刻 '+formatObservationTime(t)"></p></section></div></template>
-<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><section class="sidecard" x-show="runId" x-cloak><h3>本次运行编号</h3><input readonly :value="runId" @focus="$event.target.select()" aria-label="本次运行编号"><a class="view-link" :href="replayUrl" referrerpolicy="same-origin">打开用户复盘</a><p x-show="elapsedObservationSeconds!=null">观测跨度 <span x-text="formatDuration(elapsedObservationSeconds)" :title="elapsedObservationSeconds+' 秒'"></span></p>
-<p>累计曝光 <span x-text="formatDuration(totalExposureSeconds)" :title="totalExposureSeconds+' 秒'"></span></p></section><section class="sidecard" x-show="runId" x-cloak><h3>提交结论</h3><label>记录类型<select x-model="entryType"><option value="note">操作笔记</option><option value="conclusion">阶段结论</option><option value="final">最终结论 · 结束运行</option></select></label><label>内容<textarea x-model="statement" rows="3" maxlength="5000"></textarea></label><button class="wide" :disabled="!runId || finished || busy || !statement.trim()" @click="postText()">提交记录</button></section></div></template></aside>
+<template x-if="!god"><div class="role-controls" x-sky-controls="observer"><template x-if="runId && matchState"><section class="sidecard pvp-panel"><h3>我的对抗回合</h3>
+<p x-text="matchStage(matchState.stage)+' · T+'+formatDuration(matchState.time)+(matchState.phase?' · 阶段 '+matchState.phase:'')"></p>
+<p x-text="'可用经费 '+(matchState.funds.available??'不限')+' · 预约占用 '+matchState.funds.reserved+' · 租金收入 '+matchState.funds.rentIncome"></p>
+<details open><summary>收件箱</summary><ul class="pvp-feed"><template x-for="(e,i) in matchFeed.slice().reverse()" :key="i"><li x-text="matchEventText(e,matchState.players)"></li></template></ul></details>
+<details><summary>台址与预约</summary><template x-for="s in matchState.sites" :key="s.site"><p x-text="(matchState.players.find(p=>p.id===s.owner)?.name||s.owner)+' · '+s.telescope.name+' · '+(s.reserved.map(b=>b.start+'–'+b.end+' s').join('、')||'空闲')"></p></template></details>
+<details><summary>通信与租务</summary><form @submit.prevent="placeMatchOrder()"><label>操作<select x-model="matchOrder" @change="matchLease=''"><option value="broadcast">广播</option><option value="private">私信</option><option value="request">申请租用</option><option value="quote">报价</option><option value="reject">拒绝</option><option value="accept">接受报价</option><option value="cancel">撤销自用预约</option></select></label>
+<label x-show="matchOrder==='private'">收件人<select x-model="matchTarget"><option value="">请选择</option><template x-for="p in matchState.players.filter(p=>p.id!==runId && !p.finished)" :key="p.id"><option :value="p.id" x-text="p.name"></option></template></select></label>
+<label x-show="matchOrder==='request'">台址<select x-model="matchSite"><option value="">请选择</option><template x-for="s in matchState.sites.filter(s=>s.owner!==runId)" :key="s.site"><option :value="s.site" x-text="s.telescope.name+' · '+s.site"></option></template></select></label>
+<label x-show="['quote','reject','accept'].includes(matchOrder)">申请或报价<select x-model="matchLease"><option value="">请选择</option><template x-for="o in matchState.orders.filter(o=>matchOrder==='accept'?o.tenant===runId && o.state==='quoted':o.owner===runId)" :key="o.id"><option :value="o.id" x-text="o.id.slice(0,8)+' · '+(o.terms?.start??'待约定')+' s / '+(o.terms?.seconds??'待议')+' s · 租金 '+(o.price??o.bid??'待议')+' · 仪器费 '+(o.instrumentCost??'待议')"></option></template></select></label>
+<p class="note" x-show="['quote','reject','accept'].includes(matchOrder)" x-text="matchLeaseText(matchState.orders.find(o=>o.id===matchLease))"></p>
+<label x-show="matchOrder==='cancel'">预约<select x-model="matchBooking"><option value="">请选择</option><template x-for="b in matchState.bookings" :key="b.id"><option :value="b.id" x-text="b.id.slice(0,8)+' · '+b.start+'–'+b.end+' s'"></option></template></select></label>
+<div x-show="['request','quote','accept'].includes(matchOrder)"><div class="twocol"><label>开拍 / 模拟秒<input type="number" step="any" x-model.number="matchStart"></label><label>曝光 / 秒<input type="number" step=".001" x-model.number="matchSeconds"></label></div>
+<div class="twocol" x-show="matchOrder==='quote'"><label>报价截止 / 模拟秒<input type="number" step="any" x-model.number="matchExpires"></label><label>优先级<input type="number" min="0" max="100" step="1" x-model.number="matchPriority"></label></div>
+<label x-show="matchOrder!=='accept'">租金<input type="number" step=".01" min="0" x-model.number="matchPrice"></label><label class="toggle">附上观测面板的天区<input type="checkbox" x-model="matchPointing"></label><label x-show="matchPointing">租用观测波段<select x-model="matchBand"><option>G</option><option>BP</option><option>RP</option><option>V</option></select></label></div>
+<label>消息或理由<textarea rows="2" maxlength="5000" x-model="matchText"></textarea></label><button :disabled="busy || !(matchCanAct || (matchState.stage==='lobby' && ['broadcast','private'].includes(matchOrder)))">提交</button></form></details>
+<details x-show="matchCanAct" open><summary>交接行动权</summary><label>下次主动唤醒 / 模拟秒<input type="number" step="any" x-model.number="matchWake" placeholder="等曝光或通知"></label>
+<label class="toggle">租务唤醒<input type="checkbox" x-model="matchWakeRent"></label><label class="toggle">私信唤醒<input type="checkbox" x-model="matchWakeMail"></label><label class="toggle">广播唤醒<input type="checkbox" x-model="matchWakeBroadcast"></label>
+<button type="button" :disabled="busy" @click="placeMatchOrder('yield')">结束本阶段行动</button></details></section></template>
+<section class="sidecard" x-show="runId" x-cloak><h3>本次运行编号</h3><input readonly :value="runId" @focus="$event.target.select()" aria-label="本次运行编号"><a class="view-link" :href="replayUrl" referrerpolicy="same-origin">打开用户复盘</a><p x-show="elapsedObservationSeconds!=null">观测跨度 <span x-text="formatDuration(elapsedObservationSeconds)" :title="elapsedObservationSeconds+' 秒'"></span></p>
+<p>累计曝光 <span x-text="formatDuration(totalExposureSeconds)" :title="totalExposureSeconds+' 秒'"></span></p></section><section class="sidecard" x-show="runId" x-cloak><h3>提交结论</h3><label>记录类型<select x-model="entryType"><option value="note">操作笔记</option><option value="conclusion">阶段结论</option><option value="final">最终结论 · 结束运行</option></select></label><label>内容<textarea x-model="statement" rows="3" maxlength="5000"></textarea></label><button class="wide" :disabled="!runId || finished || busy || !matchCanAct || !statement.trim()" @click="postText()">提交记录</button></section></div></template></aside>
 <div class="watch-observation">
  <section class="instrument"><div class="viewport watch-sky" x-ref="stage" tabindex="0" aria-label="可拖动和缩放的天球">
  <canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas>
@@ -80,13 +107,13 @@
 <p class="note" x-text="'最早可用时刻 t = '+nextAvailable+' 秒'"></p>
 <label x-show="!operatingSite">建站依据（勘测步骤号）<input type="number" min="1" step="1" placeholder="最近一次勘测" x-model.number="buildSurveyStep"></label>
 <label>购置设备<select x-model="telescopeChoice"><template x-for="scope in management.telescopes" :key="scope.id"><option :value="scope.id" x-text="scope.name+' / '+scope.apertureMm+' mm / '+scope.price+' 经费'"></option></template></select></label>
-<button type="button" :disabled="busy||finished||!thought.trim()||!reason.trim()" @click="facilityAction()" x-text="operatingSite?'为所选台址换机':'在勘测点建站'"></button>
+<button type="button" :disabled="busy||finished||!matchCanAct||!thought.trim()||!reason.trim()" @click="facilityAction()" x-text="operatingSite?'为所选台址换机':'在勘测点建站'"></button>
 <p class="note">建站与换机使用下方的观测目的和理由，默认在最早可用时刻执行。</p></section></template>
 <form @submit.prevent="observe($el)"><div class="twocol"><label>方位角 / °<input type="number" step="any" x-model.number="az"></label><label>高度角 / °<input type="number" min="-90" max="90" step="any" x-model.number="alt"></label></div>
 <label>天区半径 / °<input type="number" min="0.001" :max="activeScope?.fieldRadiusDeg??180" step="any" x-model.number="radius"></label>
 <label>曝光时间 / 秒<input type="number" min="0.001" :max="management && !operatingSite ? management.surveyMaxSeconds : 3600" step="0.001" required x-model.number="exposureSeconds"></label>
 <label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label><label>选择理由<textarea rows="2" required maxlength="5000" x-model="reason" placeholder="例如 #2.10 代表第 2 轮观测的第 10 个目标"></textarea></label>
-<button class="wide" :disabled="!runId || busy || finished">提交这步观测</button></form></section></div></template></div></div>
+<button class="wide" :disabled="!runId || busy || finished || !matchCanAct">提交这步观测</button></form></section></div></template></div></div>
 <template x-if="god && watch.mode==='galaxy'"><section class="sidecard watch-dossier" x-sky-controls="watch">
 <h2>银道观测位置</h2>
 <label>视点<select :value="galaxyObserver" @change="setGalaxyObserver($event.target.value)">
@@ -114,6 +141,8 @@
 <form x-show="dialog==='new'" @submit.prevent="configuringOperations ? configuringOperations=false : openGame()">
 <div x-show="!configuringOperations"><div x-html="gameSetupInputs"></div>
 <template x-if="filters.gameMode==='management' && filters.management"><section><p class="note">起始经纬度隐藏。便携勘测按方位角和地表距离（公里）移动，调度时刻只能持平或前进。每位 Agent 经费独立，不同台址可同时夜间曝光。</p>
+<label class="toggle">PvP 多人对抗<input type="checkbox" x-model="filters.management.pvp"></label>
+<template x-if="filters.management.pvp"><div class="twocol"><label>每阶段等待 / 现实秒<input type="number" min="10" max="86400" required x-model.number="filters.management.phaseTimeoutSeconds"></label><label>比赛截止 / 模拟秒<input type="number" min=".001" max="1000000000000" step=".001" required x-model.number="filters.management.matchDurationSeconds"></label></div></template>
 <button type="button" @click="configuringOperations=true">配置经费与望远镜</button></section></template></div>
 <template x-if="configuringOperations && filters.management"><section class="business-settings" aria-label="天文台经营参数">
 <h3>经费与便携勘测</h3><div class="business-costs">

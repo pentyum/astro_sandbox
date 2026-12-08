@@ -27,6 +27,10 @@
 <button type="button" id="tab-video" role="tab" aria-controls="panel-video" :aria-selected="tab==='video'" :tabindex="tab==='video'?0:-1" @click="selectTab('video')">配音视频</button>
 </div>
 <section id="panel-replay" :role="blind?'region':'tabpanel'" aria-label="网页回放" x-show="tab==='replay'">
+<template x-if="data?.pvpFunds"><details class="sidecard pvp-panel" @toggle="if($el.open && !pvpHistory.length)loadPvpHistory()"><summary>对抗赛交易与通信</summary>
+<p x-text="'租金支出 '+data.pvpFunds.rentPaid+' · 租金收入 '+data.pvpFunds.rentIncome+' · 出租机时 '+formatDuration(data.pvpFunds.leasedSeconds)"></p>
+<ul class="pvp-feed"><template x-for="(e,i) in pvpHistory" :key="i"><li x-text="matchEventText(e)"></li></template></ul>
+<button type="button" x-show="pvpHistoryMore" :disabled="pvpHistoryLoading" @click="loadPvpHistory()">读取更多记录</button></details></template>
 <div class="viewport archive-sky" x-ref="stage" tabindex="0"><canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas><section data-target-hud></section><div class="view-tags" x-show="!hudName" x-text="caption"></div><div class="hud-right" x-text="hud"></div></div>
 <div class="timebar"><span x-text="current?'第 '+current.step+' 步 · '+kind(current.type):'尚无步骤'"></span><div class="clockcontrols"><button @click="jump(index-1)" :disabled="index<=0" aria-label="上一步">‹</button><button @click="togglePlay()" :disabled="!current" x-text="playing?'Ⅱ':'▶'" aria-label="播放或暂停"></button><button @click="jump(index+1)" :disabled="!data||index+1>=data.steps.length" aria-label="下一步">›</button></div></div>
 <div class="archive-detail" x-show="current"><p class="muted" x-show="!blind" x-text="'本步来源 IP　'+(current?.sourceIp||'未记录')"></p><p class="muted" x-text="current?'观测时刻 '+formatObservationTime(current.t)+' · '+(current.lat==null?'站点经纬度未公开':'站点 '+current.lat+'°, '+current.lon+'°')+' · 天区 Az '+current.az+'° / Alt '+current.alt+'° · 半径 '+current.radius+'°':''"></p>

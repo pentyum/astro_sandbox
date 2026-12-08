@@ -40,6 +40,8 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
                 spent=spent.add(c.cost());
                 if(activity.equals("survey")){
                     latestSurvey=seeing;surveys.put(e.step(),seeing);
+                }else if(activity.equals("rented_exposure")){
+                    instrument=cfg.instrument(c.telescope()).name();
                 }else{
                     instrument=cfg.instrument(c.telescope()).name();
                     if(activity.equals("build_site")){
@@ -53,7 +55,7 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
                 }
             }
             moments.add(new Moment(e.step(),e.t(),activity,c==null?null:c.siteId(),instrument,c==null?null:c.cost(),
-                    spent,cfg.remaining(spent),seeing,c==null?null:e.lat(),c==null?null:e.lon(),at.apply(e.t())));
+                    spent,c==null?moments.getLast().balance():c.balance(),seeing,c==null?null:e.lat(),c==null?null:e.lon(),at.apply(e.t())));
         }
         return new SiteFilm(game.rule().lon(),List.copyOf(sites.values()),moments,game.world().station().shape());
     }

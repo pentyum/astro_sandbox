@@ -24,7 +24,7 @@ final class AgentRunApi {
         this.accounts=accounts;this.journal=journal;this.source=source;this.json=json;
     }
 
-    private <T> T read(HttpServletRequest request,Class<T> type)throws IOException{
+    static <T> T read(JsonMapper json,HttpServletRequest request,Class<T> type)throws IOException{
         if(request.getContentLengthLong()>MAX_JSON_BYTES)throw tooLarge();
         byte[] bytes=request.getInputStream().readNBytes(MAX_JSON_BYTES+1);
         if(bytes.length>MAX_JSON_BYTES)throw tooLarge();
@@ -72,7 +72,7 @@ final class AgentRunApi {
             HttpServletRequest req)throws IOException{
         var agent=accounts.agent(auth);
         String base=replayBase(req);
-        var body=read(req,RunJournal.Registration.class);
+        var body=read(json,req,RunJournal.Registration.class);
         var result=journal.register(journal.gameOwner(game),agent,source.address(req),body,req.getHeader("Idempotency-Key"));
         result.put("keyId",agent.keyId());result.put("userId",agent.userId());
         result.put("replayUrl",base+result.get("runId"));return result;
@@ -89,13 +89,21 @@ final class AgentRunApi {
     @PostMapping(value="/api/agent/steps",consumes={MediaType.APPLICATION_JSON_VALUE,"application/*+json"}) Object record(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,HttpServletRequest req)throws IOException{
         String id=runId(auth,req);
-        var action=read(req,RunJournal.Action.class);
+        var action=read(json,req,RunJournal.Action.class);
         String url="final".equals(Objects.toString(action.type(),"").strip())?replayBase(req)+id:null;
         var reply=journal.submit(id,source.address(req),retry,action);
         return url==null?reply:new FinalReceipt(reply,url,Map.of("method","PUT","path","code-audit","maxBytes",CodeAuditFiles.MAX_BYTES,"required",true));
     }
     @GetMapping("/api/agent/catalog") Object read(@RequestHeader("Authorization") String auth,HttpServletRequest req){
-        if(!req.getParameterMap().isEmpty())throw WorldFactory.bad("更换时刻或天区请提交观测步骤");
-        return journal.latest(runId(auth,req));
+        String run=runId(auth,req);
+        if(req.getParameterMap().isEmpty())return journal.latest(run);
+        if(req.getParameterMap().size()==1 && req.getParameter("step")!=null){
+            try{
+                var capture=journal.savedReply(run,Integer.parseInt(req.getParameter("step"))).observation();
+                if(capture!=null)return capture;
+            }catch(NumberFormatException ignored){}
+            throw WorldFactory.bad("请选择已完成曝光的操作步号");
+        }
+        throw WorldFactory.bad("更换时刻或天区请提交观测步骤");
     }
 }

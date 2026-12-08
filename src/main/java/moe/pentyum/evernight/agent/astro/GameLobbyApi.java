@@ -39,9 +39,9 @@ final class GameLobbyApi {
     }
     @GetMapping(BASE) Object games(){
         return db.queryForList("""
-            SELECT g.id,w.settings->>'$.title' AS systemName,COALESCE(w.settings->>'$.stationRule.gameMode','classic') AS gameMode,
+            SELECT g.id,w.settings->>'$.title' AS systemName,COALESCE(w.settings->>'$.stationRule.gameMode','classic') AS gameMode,p.stage AS pvpStage,
                    (SELECT COUNT(*) FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished) AS activeRuns
-            FROM observatory_game g JOIN observatory_world w ON w.owner_hash=g.owner_hash
+            FROM observatory_game g JOIN observatory_world w ON w.owner_hash=g.owner_hash LEFT JOIN observatory_pvp p ON p.game_id=g.id
             WHERE g.closed_at IS NULL AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run a
                 WHERE a.owner_hash=g.owner_hash AND NOT a.finished))
             ORDER BY w.created_at DESC,g.id""");
@@ -57,13 +57,16 @@ final class GameLobbyApi {
         return open(opts,req,res,true);
     }
     private Object open(WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res,boolean admin){
-        return opened(store.open(population.draw(opts),store.newRule(opts)),req,res,admin);
+        return opened(store.open(population.draw(opts),store.newRule(opts),creator(req)),req,res,admin);
     }
     @PostMapping("/api/admin/games/revise")
     Object openRevision(@RequestHeader("X-Owner-Key") String owner,@RequestBody WorldApi.Revision revision,
                         HttpServletRequest req,HttpServletResponse res){
         var revised=WorldApi.revised(store.ownerGame(owner),revision);
-        return opened(store.open(revised.world(),revised.rule()),req,res,true);
+        return opened(store.open(revised.world(),revised.rule(),creator(req)),req,res,true);
+    }
+    private static Long creator(HttpServletRequest req){
+        var user=Accounts.current(req.getSession(false));return user==null?null:user.id();
     }
     private Object opened(WorldStore.Opening game,HttpServletRequest req,HttpServletResponse res,boolean admin){
         remember(req,res,game.gameId(),game.gamePassword(),Duration.ofDays(180));

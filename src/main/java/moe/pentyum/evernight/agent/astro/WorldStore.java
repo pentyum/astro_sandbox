@@ -18,9 +18,11 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 @Service
 class WorldStore {
     record Keys(String ownerKey,String gameId){}
+    private final PvpStore pvp;
     private final JdbcTemplate jdbc;private final JsonMapper json;private final SecureRandom rng=new SecureRandom();
     private final WorldFactory factory;private final String version;
-    WorldStore(JdbcTemplate jdbc,JsonMapper json,WorldFactory factory,BuildProperties build){
+    WorldStore(JdbcTemplate jdbc,JsonMapper json,WorldFactory factory,BuildProperties build,PvpStore pvp){
+        this.pvp=pvp;
         this.factory=factory;this.version=build.getVersion();
         this.jdbc=jdbc;this.json=json;
         jdbc.execute("CREATE TABLE IF NOT EXISTS observatory_world (owner_hash BINARY(32) PRIMARY KEY, settings JSON NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
@@ -148,7 +150,10 @@ class WorldStore {
     @Transactional
     public Keys save(World w){return save(w,newRule(null));}
     @Transactional
-    public Keys save(World w,StationRule rule){return persist(w,rule,false).keys();}
+    public Keys save(World w,StationRule rule){
+        if(rule.management()!=null && rule.management().competitive())throw WorldFactory.bad("请从新开一局创建 PvP 房间");
+        return persist(w,rule,false).keys();
+    }
     @Transactional
     public Keys earthManagementTemplate(World w,Coordinates site){
         var draft=persist(w,ObservationRules.startingAt(null,site.lat,site.lon),false);
@@ -157,8 +162,17 @@ class WorldStore {
     }
     @Transactional
     public Opening open(World w,StationRule rule){
+        return open(w,rule,null);
+    }
+    @Transactional
+    public Opening open(World w,StationRule rule,Long creator){
         if(w.isEarth(w.stationKey()))throw WorldFactory.bad("地球不能作为开局落点");
-        return persist(w,rule,true);
+        var opening=persist(w,rule,true);
+        if(rule.management()!=null && rule.management().competitive()){
+            if(creator==null)throw WorldFactory.bad("PvP 对局需要已登录的创建者");
+            pvp.create(opening.gameId(),creator);
+        }
+        return opening;
     }
     private Opening persist(World w,StationRule rule,boolean listed){
         // A new room cloned from a historical archive gets today's mode constraints.

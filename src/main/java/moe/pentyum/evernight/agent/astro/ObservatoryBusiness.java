@@ -23,8 +23,14 @@ final class ObservatoryBusiness {
     enum FundingMode { finite, unlimited }
     record Config(FundingMode fundingMode,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal budget,
                   BigDecimal buildCost,BigDecimal surveyPerSecond,double surveyMaxSeconds,
-                  double surveyNoiseFactor,Double surveyApertureMm,List<Telescope> telescopes){
+                  double surveyNoiseFactor,Double surveyApertureMm,List<Telescope> telescopes,Boolean pvp,Integer phaseTimeoutSeconds,Double matchDurationSeconds){
+        boolean competitive(){return Boolean.TRUE.equals(pvp);}
         Config {
+            if(pvp==null)pvp=false;
+            if(phaseTimeoutSeconds==null)phaseTimeoutSeconds=300;
+            if(phaseTimeoutSeconds<10 || phaseTimeoutSeconds>86400)throw bad("阶段等待须在 10 至 86400 现实秒之间");
+            if(matchDurationSeconds==null)matchDurationSeconds=365.25*86400;
+            GalaxyApi.range(matchDurationSeconds,.001,1e12,"比赛截止时刻");
             if(fundingMode==null)fundingMode=FundingMode.finite;
             if(fundingMode==FundingMode.unlimited)budget=null;
             else if(budget==null||budget.signum()<0||budget.compareTo(amount("1000000000"))>0||budget.stripTrailingZeros().scale()>2)
@@ -48,7 +54,7 @@ final class ObservatoryBusiness {
     static final Config DEFAULT=new Config(FundingMode.finite,amount("10000"),amount("500"),amount("0.20"),5,5,DEFAULT_SURVEY_APERTURE_MM,List.of(
             new Telescope("wide","广域巡天镜",80,60,amount("700"),amount("0.50")),
             new Telescope("standard","通用望远镜",150,15,amount("1500"),amount("1")),
-            new Telescope("deep","深场望远镜",400,3,amount("3500"),amount("2.50"))));
+            new Telescope("deep","深场望远镜",400,3,amount("3500"),amount("2.50"))),false,300,365.25*86400);
     private static BigDecimal amount(String value){return new BigDecimal(value);}
     private static void money(BigDecimal v,String label){
         if(v==null||v.signum()<=0||v.compareTo(amount("1000000000"))>0||v.stripTrailingZeros().scale()>2)

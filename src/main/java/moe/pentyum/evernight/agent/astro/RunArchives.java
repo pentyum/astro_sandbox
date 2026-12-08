@@ -65,7 +65,7 @@ final class RunArchives {
         details.put("stationRule",game.rule());
         var cost=journal.cost(id);
         if(game.rule().management()!=null){
-            details.put("operations",journal.businessState(id,game.rule()).view(game.rule().management(),cost.spent()));
+            journal.putOperations(details,id,game.rule(),cost);
             details.put("siteFilm",SiteFilm.build(game,sky.stars.keys.get(world.hostKey()),events));
         }
         var family=moe.pentyum.evernight.agent.interaction.AgentModels.identify((String)row.get("model"));

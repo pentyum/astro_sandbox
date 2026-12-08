@@ -19,6 +19,7 @@ class ClientTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
+        self.pvp = False
         self.actions = []
         self.replies = {}
         self.reject = False
@@ -47,9 +48,9 @@ class ClientTest(unittest.TestCase):
                         test.disconnect = False
                         self.connection.close()
                         return
-                    self.answer(200, {"runId": "demo-run", "replayUrl": "/archives?run=demo-run", **action})
+                    self.answer(200, {"runId": "demo-run", "replayUrl": "/archives?run=demo-run", "stationRule": {"management": {"pvp": test.pvp}}, **action})
                     return
-                if self.path != "/api/agent/steps" or self.headers["Authorization"] != "Bearer demo-key":
+                if self.path != ("/api/agent/pvp" if test.pvp else "/api/agent/steps") or self.headers["Authorization"] != "Bearer demo-key":
                     self.answer(401, {"error": "wrong credentials"})
                     return
                 test.assertEqual("demo-run",self.headers.get("X-Astro-Run"))
@@ -59,7 +60,10 @@ class ClientTest(unittest.TestCase):
                     self.answer(422, {"error": "daylight"})
                     return
                 if key not in test.replies:
-                    test.replies[key] = {"step": len(test.replies) + 1, "type": action["type"]}
+                    if test.pvp:
+                        test.replies[key] = {"orderId": key, "type": action["type"], "status": "queued"}
+                    else:
+                        test.replies[key] = {"step": len(test.replies) + 1, "type": action["type"]}
                 if test.disconnect:
                     test.disconnect = False
                     self.close_connection = True
@@ -77,6 +81,9 @@ class ClientTest(unittest.TestCase):
 
             def do_GET(self):
                 test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
+                if self.path.startswith("/api/agent/pvp?"):
+                    self.answer(200, {"stage": "active", "turn": "turn-7", "cursor": 5, "events": []})
+                    return
                 if self.path.startswith("/api/agent/rules?topic="):
                     test.assertEqual("Bearer demo-key",self.headers.get("Authorization"))
                     test.assertEqual("demo-run",self.headers.get("X-Astro-Run"))
@@ -112,6 +119,23 @@ class ClientTest(unittest.TestCase):
                              "--harness", "test", "--model", "model")
         self.assertEqual("demo-run", joined["runId"])
         self.assertEqual("/archives?run=demo-run", joined["replayUrl"])
+
+    def test_pvp_uses_sealed_actions_and_recovers_a_lost_receipt(self):
+        self.pvp = True
+        self.join()
+        self.assertEqual("turn-7", self.invoke("pvp", "inbox")["turn"])
+        (self.work / "thought.txt").write_text("测量", encoding="utf-8")
+        (self.work / "reason.txt").write_text("等待收光", encoding="utf-8")
+        self.disconnect = True
+        self.invoke("observe", "--t", "1000", "--exposure-seconds", "30", ok=False)
+        before = self.actions[-1]
+        self.assertEqual("queued", self.invoke("retry")["status"])
+        self.assertEqual(before, self.actions[-1])
+        self.assertEqual("turn-7", before[1]["turn"])
+        self.assertEqual("observation", before[1]["action"]["type"])
+        self.assertTrue((self.work / "reason.sent.txt").exists())
+        self.invoke("pvp", "request", "--site", "someone/1")
+        self.assertEqual({"type": "request", "turn": "turn-7", "site": "someone/1"}, self.actions[-1][1])
 
     def test_registration_retry_recovers_the_original_idempotency_key(self):
         self.disconnect = True

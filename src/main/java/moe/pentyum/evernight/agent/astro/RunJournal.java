@@ -99,11 +99,12 @@ final class RunJournal {
     private final org.springframework.context.ApplicationEventPublisher publisher;
     private final RunSubmissionLocks submissions;
     private final ObservationEngine exposures;
-    RunJournal(JdbcTemplate db,JsonMapper json,TransactionTemplate tx,WorldStore store,ObservationEngine exposures,org.springframework.context.ApplicationEventPublisher publisher,org.springframework.core.env.Environment env){
+    private final PvpStore pvp;
+    RunJournal(PvpStore pvp,JdbcTemplate db,JsonMapper json,TransactionTemplate tx,WorldStore store,ObservationEngine exposures,org.springframework.context.ApplicationEventPublisher publisher,org.springframework.core.env.Environment env){
         submissions=new RunSubmissionLocks(env.getProperty("ASTRO_EXPOSURE_WORKERS",Integer.class,2));
         this.exposures=exposures;
         this.publisher=publisher;
-        this.db=db;this.json=json;this.tx=tx;this.store=store;
+        this.pvp=pvp;this.db=db;this.json=json;this.tx=tx;this.store=store;
 
     }
     record Cost(BigDecimal seconds,Double elapsed,BigDecimal spent){
@@ -145,11 +146,14 @@ final class RunJournal {
                     return (String)saved.getFirst().get("run_id");
                 }
             }
+            boolean competitive=rule.management()!=null && rule.management().competitive();
+            if(competitive)pvp.checkJoin(owner,agent.keyId());
             store.requireOpen(owner);
             String run=UUID.randomUUID().toString();
             db.update("INSERT INTO observatory_run(id,owner_hash,agent_name) VALUES(?,?,?)",run,owner,name);
             db.update("INSERT INTO observatory_run_account(run_id,user_id,key_id) VALUES(?,?,?)",run,agent.userId(),agent.keyId());
             db.update("INSERT INTO observatory_run_identity(run_id,harness,model,registration_ip) VALUES(?,?,?,?)",run,harness,model,sourceIp);
+            if(competitive)pvp.join(owner,run,name);
             if(retry!=null)db.update("INSERT INTO observatory_registration(key_id,retry_key,input_hash,run_id) VALUES(?,?,?,?)",agent.keyId(),retry,input,run);
             return run;
         });
@@ -171,7 +175,7 @@ final class RunJournal {
         var rows=db.queryForList("SELECT state FROM observatory_business WHERE run_id=?",String.class,run);
         return rows.isEmpty()?ObservatoryBusiness.State.initial(rule):json.readValue(rows.getFirst(),ObservatoryBusiness.State.class);
     }
-    private ObservatoryBusiness.SurveyPoint surveyPoint(String run,int step){
+    ObservatoryBusiness.SurveyPoint surveyPoint(String run,int step){
         var rows=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND step_no=? AND kind='observation'",String.class,run,step);
         var event=rows.isEmpty()?null:json.readValue(rows.getFirst(),Event.class);
         if(event==null||event.charge==null||!"survey".equals(event.charge.activity()))
@@ -183,9 +187,22 @@ final class RunJournal {
         return tx.execute(ignored->{
             Entry e=entry(runId,false);var cost=cost(e.id);var rule=store.runWorld(e.world).rule();
             var status=new LinkedHashMap<String,Object>(Map.of("runId",e.id,"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",rule.forAgent()));
-            if(rule.management()!=null)status.put("operations",businessState(runId,rule).view(rule.management(),cost.spent));
+            putOperations(status,runId,rule,cost);
             cost.putInto(status);return status;
         });
+    }
+    void putOperations(Map<String,Object> result,String id,WorldStore.StationRule rule,Cost cost){
+        var cfg=rule.management();
+        if(cfg==null)return;
+        var summary=businessState(id,rule).view(cfg,cost.spent);
+        if(cfg.competitive()){
+            var room=pvp.require(pvp.gameOf(id),false);
+            var funds=PvpMatch.finances(room,id,cfg);
+            result.put("pvpFunds",funds);
+            summary=new ObservatoryBusiness.Summary(summary.fundingMode(),(BigDecimal)funds.get("available"),cost.spent,
+                    room.players.get(id).seenAt,summary.surveyStep(),summary.surveyAvailableAt(),summary.surveyLat(),summary.surveyLon(),summary.sites());
+        }
+        result.put("operations",summary);
     }
     WorldStore.Game gameForRun(String run){return store.runWorld(entry(run,false).world());}
     long ownerOf(String id){
@@ -204,7 +221,7 @@ final class RunJournal {
     Capture latest(String runId){
         Entry e=entry(runId,false);
         var rows=db.queryForList("SELECT response FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",byte[].class,e.id);
-        if(rows.isEmpty())throw WorldFactory.bad("请先向 /api/agent/steps 提交观测、假设和理由");
+        if(rows.isEmpty())throw WorldFactory.bad("本次运行尚无已完成的曝光");
         return unpack(rows.get(0),Reply.class).observation;
     }
     private static String identity(String value,String label,int limit){
@@ -243,7 +260,7 @@ final class RunJournal {
             var snapshot=tx.execute(s->{
                 Entry run=entry(runId,false);
                 Reply replay=previousReply(runId,retry,input);
-                return replay==null ? new Submission(run,plan(run,sourceIp,request,kind),null)
+                return replay==null ? new Submission(run,plan(run,sourceIp,request,kind,null,null),null)
                                     : new Submission(run,null,replay);
             });
             if(snapshot.replay()!=null)return snapshot.replay();
@@ -261,7 +278,7 @@ final class RunJournal {
         }
     }
     private record Submission(Entry run,java.util.function.Supplier<PreparedStep> prepare,Reply replay){}
-    private record PreparedStep(Event event,Reply reply,byte[] response,byte[] sky,String business){}
+    record PreparedStep(Event event,Reply reply,byte[] response,byte[] sky,String business){}
     private Reply previousReply(String run,String retry,byte[] input){
         if(retry==null)return null;
         var rows=db.queryForList("SELECT input_hash,response FROM observatory_step WHERE run_id=? AND retry_key=?",run,retry);
@@ -269,7 +286,7 @@ final class RunJournal {
         verifyInput(input,(byte[])rows.getFirst().get("input_hash"));
         return unpack((byte[])rows.getFirst().get("response"),Reply.class);
     }
-    private java.util.function.Supplier<PreparedStep> plan(Entry run,String sourceIp,Action a,StepKind kind){
+    private java.util.function.Supplier<PreparedStep> plan(Entry run,String sourceIp,Action a,StepKind kind,ObservatoryBusiness.Plan scheduled,Double matchTime){
         if(run.finished)throw new ResponseStatusException(HttpStatus.CONFLICT,"这次 Agent 运行已结束");
         String type=kind.wireName();
         boolean observing=kind==StepKind.OBSERVATION,facility=kind.facility();
@@ -279,12 +296,14 @@ final class RunJournal {
         if(!observing&&(!facility&&a.t!=null||a.lat!=null||a.lon!=null||a.az!=null||a.alt!=null||a.radius!=null||a.mag!=null||a.move!=null||a.band!=null||a.exposureSeconds!=null))
             throw WorldFactory.bad("设置时刻、站点、天区、波段或曝光时间请提交 observation 步骤");
         var game=store.runWorld(run.world);var rule=game.rule();
+        if(matchTime==null && rule.management()!=null && rule.management().competitive())
+            throw WorldFactory.bad("竞技局请在行动阶段使用 /api/agent/pvp 提交指令");
         if(a.surveyStep!=null&&!"build_site".equals(type))throw WorldFactory.bad("只有建站可指定 surveyStep");
         if((facility||a.siteId!=null||a.telescope!=null)&&(rule.management()==null||!observing&&!facility))
             throw WorldFactory.bad("台址和设备参数仅适用于经营模式的观测、建站和换机");
-        ObservatoryBusiness.Plan plan=null;
+        ObservatoryBusiness.Plan plan=scheduled;
         var previousCost=cost(run.id);
-        if(rule.management()!=null&&(observing||facility))
+        if(plan==null&&rule.management()!=null&&(observing||facility))
             plan=ObservatoryBusiness.plan(rule,businessState(run.id,rule),previousCost.spent,kind,a,run.steps+1,game.world().station().surface(),
                     a.surveyStep==null?null:surveyPoint(run.id,a.surveyStep));
         var lastRows=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",String.class,run.id);
@@ -298,7 +317,8 @@ final class RunJournal {
         double t=plan==null?pick(a.t,currentTime):plan.time();
         if(plan==null&&rule.management()!=null)t=businessState(run.id,rule).clock();
         GalaxyApi.finite(t,"时刻");
-        if(rule.timeForwardOnly() && t<currentTime)
+        if(matchTime!=null && plan==null)t=matchTime;
+        if(matchTime==null && rule.timeForwardOnly() && t<currentTime)
             throw WorldFactory.bad("本局观测时间不可倒退，本次运行的当前时刻为 "+currentTime+" 秒。");
         double az=pick(a.az,last==null?0:last.az),alt=pick(a.alt,last==null?0:last.alt),
                 radius=pick(a.radius,last==null?180:last.radius),mag=pick(a.mag,last==null?CatalogDetector.QUERY_LIMIT:last.mag);
@@ -337,10 +357,39 @@ final class RunJournal {
                     operation==null?null:json.writeValueAsString(operation.next()));
         };
     }
+    java.util.function.Supplier<PreparedStep> matchStep(String run,String ip,Action action,ObservatoryBusiness.Plan operation,double now){
+        return plan(entry(run,false),ip,action,StepKind.parse(action.type()),operation,now);
+    }
+    void commitMatchStep(String run,PreparedStep step,ObservatoryBusiness.State business){
+        if(business!=null)saveBusinessState(run,business);
+        persist(run,step,null,null);
+    }
+    void saveBusinessState(String run,ObservatoryBusiness.State business){
+        String serialized=json.writeValueAsString(business);
+        db.update("INSERT INTO observatory_business(run_id,state) VALUES(?,?) ON DUPLICATE KEY UPDATE state=?",run,serialized,serialized);
+    }
+    PreparedStep computeExposure(String run,java.util.function.Supplier<PreparedStep> computation){
+        return submissions.withRun(run,true,computation);
+    }
+    Action freezePointing(String run,Action a,double now,WorldStore.StationRule rule,double fieldLimit){
+        var last=db.queryForList("SELECT event FROM observatory_step WHERE run_id=? AND kind='observation' ORDER BY step_no DESC LIMIT 1",String.class,run);
+        Event prior=last.isEmpty()?null:json.readValue(last.getFirst(),Event.class);
+        double az=pick(a.az,prior==null?0:prior.az),alt=pick(a.alt,prior==null?0:prior.alt);
+        var refs=resolve(run,a.references,String.join("\n",Objects.toString(a.thought,""),Objects.toString(a.reason,""),Objects.toString(a.text,"")));
+        if(!refs.isEmpty() && (a.az==null||a.alt==null)){
+            var ref=refs.getFirst();
+            var position=rule.astrometricNoise()?savedReply(run,ref.step).observation.sources.get(ref.number.ordinal()-1):null;
+            if(a.az==null)az=position==null?ref.az:position.az_deg;
+            if(a.alt==null)alt=position==null?ref.alt:position.alt_deg;
+        }
+        return new Action(a.type,a.thought,a.reason,a.text,pick(a.t,now),a.lat,a.lon,az,alt,
+                a.radius==null?Math.min(fieldLimit,prior==null?180:prior.radius):a.radius,pick(a.mag,prior==null?CatalogDetector.QUERY_LIMIT:prior.mag),
+                a.references,a.move,a.band,a.exposureSeconds,a.siteId,a.telescope,a.surveyStep);
+    }
     private PreparedStep prepare(Event event,boolean finished,Capture capture,Cost previous,byte[] sky,String business){
         BigDecimal total=previous.seconds.add(capture==null?BigDecimal.ZERO:capture.exposureSeconds).stripTrailingZeros();
         Double elapsed=previous.elapsed;
-        if(elapsed!=null && capture!=null)elapsed=event.t;
+        if(elapsed!=null && capture!=null)elapsed=Math.max(elapsed,event.t);
         var spent=event.charge==null?previous.spent:event.charge.spent();
         var reply=new Reply(event.step,event.type,finished?"finished":"active",capture,total,elapsed,event.charge,spent);
         return new PreparedStep(event,reply,zip(reply),sky,business);
@@ -357,18 +406,23 @@ final class RunJournal {
             var room=store.room(id,true);
             if(!room.accepts(password))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"需要正确的本局结束密码");
             if(room.closed())return;
-            var runs=db.queryForList("SELECT id,step_count FROM observatory_run WHERE owner_hash=? AND NOT finished ORDER BY id FOR UPDATE",room.owner());
-            var rule=store.runWorld(room.owner()).rule();
+            pvp.end(id);
+            finishRoom(id,room.owner(),sourceIp);
+        });
+    }
+    void finishRoom(String id,byte[] owner,String sourceIp){
+            var runs=db.queryForList("SELECT id,step_count FROM observatory_run WHERE owner_hash=? AND NOT finished ORDER BY id FOR UPDATE",owner);
+            var rule=store.runWorld(owner).rule();
+            var competition=rule.management()!=null && rule.management().competitive()?pvp.get(id,false):null;
             for(var run:runs){
                 String runId=(String)run.get("id");int count=((Number)run.get("step_count")).intValue();
                 Event last=count==0?null:json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=? FOR SHARE",String.class,runId,count),Event.class);
-                var end=new Event(count+1,"game_end","","","开局观众已结束对局。",last==null?0:last.t,last==null?rule.lat():last.lat,
+                var end=new Event(count+1,"game_end","","","pvp".equals(sourceIp)?"对抗赛结束。":"开局观众已结束对局。",competition==null?(last==null?0:last.t):competition.now,last==null?rule.lat():last.lat,
                         last==null?rule.lon():last.lon,last==null?0:last.az,last==null?0:last.alt,last==null?180:last.radius,
                         last==null?6:last.mag,0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden),null,null,null,null,null);
                 persist(runId,prepare(end,true,null,cost(runId),null,null),null,null);
             }
             db.update("UPDATE observatory_game SET closed_at=CURRENT_TIMESTAMP(6) WHERE id=?",id);
-        });
     }
     private static double pick(Double v,double fallback){return v==null?fallback:v;}
     // Shared with the replay renderer, which locates the spoken number in the original text.

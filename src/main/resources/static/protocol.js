@@ -175,3 +175,28 @@ function matchRuleForm(){
    <div x-show="ruleLoadError"><span role="alert" x-text="ruleLoadError"></span> <button type="button" @click="loadMatchRules()">重试</button></div>`
  };
 }
+
+function matchStage(stage){
+ return ({lobby:'候场',running:'行动中',settling:'正在结算',active:'可以行动',waiting:'等候唤醒',finished:'已结束',closed:'已结束'})[stage]||'正在连接';
+}
+function matchLeaseText(order){
+ if(!order)return '';
+ const t=order.terms||{};
+ return [
+  order.site?'台址 '+order.site.slice(0,8)+'/'+order.site.split('/').at(-1):'',
+  t.start!=null?'开拍 T+'+formatDuration(t.start):'',t.seconds!=null?'曝光 '+formatDuration(t.seconds):'',
+  t.az!=null?'方位 '+t.az+'°':'',t.alt!=null?'高度 '+t.alt+'°':'',t.radius!=null?'半径 '+t.radius+'°':'',t.band?t.band+' 波段':'',
+  order.bid!=null?'出价 '+order.bid:'',order.price!=null?'租金 '+order.price:'',order.instrumentCost!=null?'仪器费 '+order.instrumentCost:'',
+  order.expires!=null?'有效至 T+'+formatDuration(order.expires):'',order.priority?'优先级 '+order.priority:''
+ ].filter(Boolean).join(' · ');
+}
+function matchEventText(event,players=[]){
+ const names=id=>players.find(player=>player.id===id)?.name||id?.slice(0,8)||'系统';
+ const kinds={joined:'入场',started:'开赛',private:'私信',broadcast:'广播',request:'申请租用',quote:'报价',accept:'成交',reject:'拒绝租用',
+  last_turn:'截止报告回合',expired:'报价到期',reserved:'机时已预约',paid:'租金到账',catalog:'星表已交付',failed:'曝光失败',cancelled:'预约撤销',yield:'结束行动',
+  rejected:'指令未执行',build_site:'建站',equip:'换机',finished:'提交最终报告',ended:'对局结束',note:'笔记',conclusion:'阶段结论'};
+ const d=event.data||{}, route=names(event.sender)+(event.recipient&&event.sender!==event.recipient?' → '+names(event.recipient):'');
+ const detail=[d.text,d.reason,d.step!=null?'第 '+d.step+' 步':'',d.start!=null?'机时 '+d.start+'–'+d.end+' s':'',
+  matchLeaseText(d.order),d.rent!=null?'租金 '+d.rent:''].filter(Boolean).join(' · ');
+ return 'T+'+formatDuration(event.t)+' · '+route+' · '+(kinds[event.type]||event.type)+(detail?' · '+detail:'');
+}
