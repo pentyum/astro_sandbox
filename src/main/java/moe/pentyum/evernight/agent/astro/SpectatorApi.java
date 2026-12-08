@@ -52,7 +52,8 @@ class SpectatorApi {
         // A purchase or remote dispatch can have a different site and time than the last captured sky.
         double t=observed==null?0:observed.t(),lat=observed==null?game.rule().lat():observed.lat(),lon=observed==null?game.rule().lon():observed.lon();
         var stars=observed==null?archives.stationSky(game,t,lat,lon):archives.frame(run,observed.step(),game.world());
-        var result=snapshot(game,t,lat,lon,stars);
+        double middle=t+(observed==null||observed.exposureSeconds()==null?0:observed.exposureSeconds().doubleValue()/2);
+        var result=snapshot(game,middle,lat,lon,stars);
         result.put("gameRule",game.rule());
         result.put("step",event==null?null:feed.visible(event));
         return result;
@@ -166,8 +167,15 @@ class SpectatorApi {
         var result=new LinkedHashMap<String,Object>();
         result.put("world",worlds.describe(game));result.put("scene",worlds.scene(game,t,lat,lon));
         result.put("t",t);result.put("lat",lat);result.put("lon",lon);result.put("stars",stars);
-        var site=worlds.sky.context(game.world(),t,lat,lon).site();
+        var context=worlds.sky.context(game.world(),t,lat,lon);
+        var site=context.site();result.put("position_pc",context.eye().p());
         result.put("axes",Map.of("north",site.north(),"east",site.east(),"up",site.up()));
+        var terms=new HashMap<String,String>();
+        for(var row:stars){
+            String key=row.ref().startsWith("star:")?row.ref().substring(5):game.world().body(row.ref().substring(5)).starKey();
+            if(key!=null)terms.put(row.ref(),worlds.targets.searchTerms(key));
+        }
+        result.put("searchTerms",terms);
         return result;
     }
 }

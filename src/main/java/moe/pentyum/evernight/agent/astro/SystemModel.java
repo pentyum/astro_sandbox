@@ -13,7 +13,7 @@ final class SystemModel {
     }
     record Body(String key,String name,String kind,String parent,String origin,String note,
                 double massEarth,double radiusKm,double tempK,double absG,double absBP,double absRP,double luminosity,
-                double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin,Double absV,Ellipsoid shape){
+                double albedo,double bond,double greenhouse,String colour,Orbit orbit,Spin spin,Double absV,Ellipsoid shape,String starKey){
         Body {
             if(absV==null && "generated".equals(origin) && "star".equals(kind) && radiusKm>0 && tempK>0)
                 absV=Bands.SUN_V+Bands.mag(pow(radiusKm/RS,2)*Bands.spectrum(tempK)[3]);
@@ -22,16 +22,12 @@ final class SystemModel {
              double tempK,double absG,double absBP,double absRP,double luminosity,double albedo,double bond,
              double greenhouse,String colour,Orbit orbit,Spin spin){
             this(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,albedo,bond,
-                    greenhouse,colour,orbit,spin,null,null);
+                    greenhouse,colour,orbit,spin,null,null,null);
         }
         Ellipsoid surface(){return shape==null?Ellipsoid.sphere(radiusKm):shape;}
         Body withShape(Ellipsoid axes){
             return new Body(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,
-                    albedo,bond,greenhouse,colour,orbit,spin,absV,axes);
-        }
-        Body withV(double v){
-            return new Body(key,name,kind,parent,origin,note,massEarth,radiusKm,tempK,absG,absBP,absRP,luminosity,
-                    albedo,bond,greenhouse,colour,orbit,spin,v,shape);
+                    albedo,bond,greenhouse,colour,orbit,spin,absV,axes,starKey);
         }
         double escapeKms(){return sqrt(2*GM_EARTH*massEarth/(shape==null?radiusKm:shape.volumeRadius()));}
         boolean star(){return kind.equals("star");}
@@ -44,6 +40,7 @@ final class SystemModel {
     }
     record State(Vec p,Vec v){
         static final State ZERO_STATE=new State(ZERO,ZERO);
+        State scaled(double k){return new State(p.mul(k),v.mul(k));}
         State add(State s){return new State(p.add(s.p),v.add(s.v));}
     }
     record Axes(Vec x,Vec y,Vec z){
@@ -63,10 +60,16 @@ final class SystemModel {
         return new State(orient(p,o,frame),orient(v,o,frame));
     }
     static Vec orient(Vec p,Orbit o,Axes frame){return frame.apply(p.rz(o.peri*RAD).rx(o.inc*RAD).rz(o.node*RAD));}
-    static Axes frame(Orbit o,Stars.Star host){return "sky".equals(o.plane)?skyPlane(host.u):ECLIPTIC;}
+    static Axes frame(Orbit o,Stars.Star host){return "visual".equals(o.plane)?StellarMotion.visual(host.u):"sky".equals(o.plane)?skyPlane(host.u):ECLIPTIC;}
     static Map<String,State> states(World world,Stars.Star host,double time){
         Map<String,State> map=new LinkedHashMap<>();map.put("bary",State.ZERO_STATE);
+        State primary=host!=null&&host.track!=null?Stars.physical(host,time):null;
         for(Body b:world.bodies){
+            if(primary!=null && b.starKey!=null && host.members.containsKey(b.starKey)){
+                State member=Stars.physical(host.members.get(b.starKey),time);
+                map.put(b.key,member.add(primary.scaled(-1)));
+                continue;
+            }
             State rel=b.orbit==null?State.ZERO_STATE:orbit(b.orbit,time,frame(b.orbit,host));
             map.put(b.key,map.getOrDefault(b.parent,State.ZERO_STATE).add(rel));
         }

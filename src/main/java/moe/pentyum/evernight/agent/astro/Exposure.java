@@ -41,7 +41,7 @@ final class Exposure {
             var excluded=Set.copyOf(w.backgroundExclusions());
             for(int j=0;j<=coarseSteps;j++){
                 var c=j==0?start:sky.observingSite(w,t+seconds*j/coarseSteps,lat,lon,daylight);
-                var lights=sky.stars.observe(sky.stars.all,c.eye(),c.skyTime(),band==CatalogDetector.Band.G?limit:Double.POSITIVE_INFINITY,
+                var lights=sky.stars.observe(sky.stars.all,c.eye(),c.time(),band==CatalogDetector.Band.G?limit:Double.POSITIVE_INFINITY,
                         ray->ray.dot(aim)>=edge-1e-14,excluded,Occultation.Horizon.at(c.site().up(),c.eye().v()));
                 for(var light:lights){
                     Double m=switch(band){case G->Double.valueOf(light.g());case BP->light.bp();case RP->light.rp();case V->light.johnsonV();};

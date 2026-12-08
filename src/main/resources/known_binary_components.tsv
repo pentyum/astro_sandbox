@@ -1,0 +1,9 @@
+system	component	star_key	hip_id	cns5_id	spectral_type	mass_msun	radius_rsun	teff_K	luminosity_lsun	reference	notes
+alpha_cen	A	CNS5:3627	71683	3627	G2V	1.0788	1.2175	5794.8	1.5059	Akeson2021	T from published L and R; CNS5 labels AB but original Hipparcos whatMag/whatPos = A/A and Hp=0.1373
+alpha_cen	B	5877748442128924544	71681		K1V	0.9092	0.8591	5231.6	0.4981	Akeson2021	Hip spectral type and G estimate; original Hipparcos B/B and Hp=1.2429
+sirius	A	CNS5:1676	32349	1676	A1V	2.063	1.7144	9845	24.74	Bond2017	Metallic-line A1 V; historical GAVO spectral string A0m...
+sirius	B	2947050466531873024		1675	DA2	1.018	0.008098	25369	0.02448	Bond2017	Hydrogen-atmosphere white dwarf
+61_cyg	A	1872046609345556480	104214	5217	K5V	0.6771	0.665	4400	0.153	Giovinazzi2025+Kervella2008	Published orbit mass secondary refers to A; radius T luminosity from Kervella2008
+61_cyg	B	1872046574983497216	104217	5218	K7V	0.6289	0.595	4040	0.085	Giovinazzi2025+Kervella2008	Published orbit mass primary refers to B; radius T luminosity from Kervella2008
+gj_896	A	2824770686019003904				0.43814				Curiel2022	Dynamical primary mass including Ab for the outer orbit
+gj_896	B	2824770686019004032			M4.5V	0.16527				Curiel2022	Table 3 full fit

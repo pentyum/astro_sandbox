@@ -108,15 +108,18 @@ final class RunArchives {
                 if(d==null){
                     if(s.details()!=null)continue;
                     String key=s.ref().startsWith("star:")?s.ref().substring(5):null;
-                    if("body:primary".equals(s.ref()))
-                        key=world.hostKey();
+                    if(s.ref().startsWith("body:"))key=world.body(s.ref().substring(5)).starKey();
                     var star=sky.stars.keys.get(key);
                     d=new Details(null,null,null,star==null?null:star.spec,null,null,null);
                 }
                 frame[i]=new Truth(s.az(),s.alt(),s.mag(),s.name(),s.ref(),s.number(),d,null);
             }
         }
-        for(int i=0;i<frame.length;i++)frame[i]=frame[i].labelled(world);
+        for(int i=0;i<frame.length;i++){
+            var s=frame[i];
+            String label=names.archiveName(world,s.ref(),s.name());
+            frame[i]=new Truth(s.az(),s.alt(),s.mag(),label,s.ref(),s.number(),s.details(),null).labelled(world);
+        }
         return frame;
     }
 }

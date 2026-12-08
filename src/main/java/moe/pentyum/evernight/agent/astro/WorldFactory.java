@@ -21,24 +21,25 @@ final class WorldFactory {
         }
     }
     private final Stars stars;
+    private final TargetIndex targets;
     private final Map<String,List<Map<String,String>>> confirmed=new HashMap<>();
     private final List<Map<String,String>> solar;
     private final Map<String,Ellipsoid> solarShapes=new HashMap<>();
-    private final Map<String,List<Map<String,String>>> companions=new HashMap<>();
+    private final Map<String,List<Map<String,String>>> companions;
     private final Map<String,String> aliases=new HashMap<>();
     private final List<Stars.Star> pool;
     private final java.security.SecureRandom random=new java.security.SecureRandom();
-    WorldFactory(Stars stars,Environment env)throws IOException{
-        this.stars=stars;
+    WorldFactory(Stars stars,TargetIndex targets,Environment env)throws IOException{
+        this.stars=stars;this.targets=targets;
         Path dir=Path.of(env.getProperty("ASTRO_REFERENCE","/mnt/data/yaoyao/astro-catalog-import/observer-reference"));
         for(Map<String,String> p:tsv(Files.newBufferedReader(dir.resolve("confirmed_planets.tsv"))))
             confirmed.computeIfAbsent(p.get("star_key"),k->new ArrayList<>()).add(p);
         solar=tsv(new InputStreamReader(Objects.requireNonNull(getClass().getResourceAsStream("/solar-bodies.tsv"))));
         for(var row:solar)solarShapes.put(row.get("key"),new Ellipsoid(
                 Double.parseDouble(row.get("axis_a_km")),Double.parseDouble(row.get("axis_b_km")),Double.parseDouble(row.get("axis_c_km"))));
-        for(var row:tsv(Files.newBufferedReader(dir.resolve("confirmed_companions.tsv")))){
+        companions=stars.motion.companions;
+        for(var group:companions.values())for(var row:group){
             String host=row.get("host_key"),other=row.get("companion_key");
-            companions.computeIfAbsent(host,k->new ArrayList<>()).add(row);
             if(!row.getOrDefault("suppress_alias_key","").isBlank())aliases.put(row.get("suppress_alias_key"),host);
             if(other!=null&&!other.isBlank()&&!other.equals(host)){
                 if(!confirmed.containsKey(other)||confirmed.get(host).get(0).get("hostname").compareTo(confirmed.get(other).get(0).get("hostname"))<0)aliases.put(other,host);
@@ -77,14 +78,14 @@ final class WorldFactory {
         int nm=rules.maxMoons();
         List<Body> bodies=new ArrayList<>();List<String> excludes=new ArrayList<>(List.of(s.key));
         String hostName=systemName(s);
-        Body primary=primaryStar(s,hostName);
+        Body primary=catalogueBody("primary",s);
         bodies.add(primary);
         if(s.sun) addSolar(bodies);
         else{
-            Binary binary=binary(s);
-            if(binary!=null){
+            var binary=stars.motion.measured.get(s.key);
+            if(binary!=null&&!companions.containsKey(s.key)){
                 primary=addBinary(binary,s,bodies,excludes);
-                hostName=binary.name;
+                hostName=binary.name();
             }
             if(confirmed.containsKey(s.key)){
                 Map<String,Body> partners=addKnownCompanions(s,bodies,excludes);
@@ -95,7 +96,7 @@ final class WorldFactory {
             else generate(bodies,r,np,nm,binary,rules);
         }
         String first=bodies.stream().filter(b->!b.star()).findFirst().orElseThrow().key();
-        return withJohnsonV(withShapes(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies))));
+        return withShapes(new World(seed,s.key,hostName,first,s.sun,List.copyOf(excludes),List.copyOf(bodies)));
     }
     World withShapes(World world){
         if(world.bodies().stream().allMatch(b->b.star()||b.shape()!=null))return world;
@@ -123,56 +124,65 @@ final class WorldFactory {
         if(confirmed.containsKey(s.key))return confirmed.get(s.key).get(0).get("hostname");
         return s.hip>0?"HIP "+s.hip:"Gaia DR3 "+s.key;
     }
-    private Body primaryStar(Stars.Star s,String name){
-        return star("primary",s.sun?"太阳":name,s,s.mass,s.radius,s.lum,s.temp,null);
-    }
     // Restore the catalogue primary at the barycentre when importing an old simulated binary into a new game.
     World forNewGame(World world){
         if(world.bodies().stream().noneMatch(b->b.key().equals("secondary")&&b.star()&&b.origin().equals("generated")))return world;
         var host=Objects.requireNonNull(stars.keys.get(world.hostKey()));
-        if(binary(host)!=null)return world; // A measured binary can lack a separate photometry row.
+        if(stars.motion.measured.containsKey(host.key))return world; // A measured binary can lack a separate photometry row.
         String name=systemName(host);
         var bodies=new ArrayList<Body>();
-        bodies.add(primaryStar(host,name));
+        bodies.add(catalogueBody("primary",host));
         for(var body:world.bodies())if(!body.key().equals("primary")&&!body.key().equals("secondary"))bodies.add(body);
         return new World(world.salt(),host.key,name,world.stationKey(),world.solar(),world.backgroundExclusions(),List.copyOf(bodies));
     }
-    // Enrich frozen generations and older world snapshots without regenerating their orbits or bodies.
-    World withJohnsonV(World w){
+    // Worlds store the planet population and stable local keys. Stellar data come from the shared catalogue.
+    World withStellarData(World w){
         var host=stars.keys.get(w.hostKey());
         var bodies=new ArrayList<Body>();
+        var excludes=new LinkedHashSet<>(w.backgroundExclusions());
         for(var b:w.bodies()){
-            if(b.star() && b.absV()==null){
-                Stars.Star source=null;
-                if(b.key().equals("primary"))source=host;
-                else if(b.key().equals("secondary") && host!=null){
-                    var pair=binary(host);
-                    if(pair!=null)source=stars.keys.get(host.key.equals(pair.aKey)?pair.bKey:pair.aKey);
-                }else{
-                    for(var row:companions.getOrDefault(w.hostKey(),List.of()))
-                        if(b.name().equals(row.get("companion_name")))source=stars.keys.get(row.get("companion_key"));
+            if(b.star()){
+                String key=b.starKey();
+                var pair=stars.motion.measured.get(host.key);
+                if(b.key().equals("primary"))key=host.key;
+                else if(b.key().equals("secondary")&&pair!=null)key=host==pair.a()?pair.b().key:pair.a().key;
+                else if(key==null)for(var row:companions.getOrDefault(host.key,List.of())){
+                    if(b.name().equals(row.get("companion_name"))){key=StellarMotion.key(row);break;}
                 }
-                if(source!=null && Double.isFinite(source.johnsonV)){
-                    if(source.sun)b=b.withV(Bands.SUN_V);
-                    else {
-                        Stars.Star anchor=Double.isFinite(source.d)?source:host;
-                        if(anchor!=null && anchor.d>0 && Double.isFinite(anchor.d)){
-                            double a0=Double.isFinite(source.a0)?source.a0:stars.dust.column(Vec.ZERO,anchor.p);
-                            b=b.withV(source.johnsonV-5*log10(anchor.d/10)-Bands.vExtinction(source.spectrum,a0));
-                        }
-                    }
+                var src=stars.keys.get(key);
+                if(src!=null){
+                    excludes.add(key);
+                    b=catalogueBody(b.key(),src);
                 }
             }
             bodies.add(b);
         }
-        return new World(w.salt(),w.hostKey(),w.title(),w.stationKey(),w.solar(),w.backgroundExclusions(),List.copyOf(bodies));
+        return new World(w.salt(),w.hostKey(),w.title(),w.stationKey(),w.solar(),List.copyOf(excludes),List.copyOf(bodies));
     }
-    static Body star(String key,String name,Stars.Star s,double mass,double radius,double lum,double t,Orbit orbit){
-        double[] model=Bands.spectrum(t);
-        double g=s==null?4.67+Bands.mag(radius*radius*model[0]):s.sun?4.67:s.g-5*log10(s.d/10)-Stars.or(s.ag,0);
-        double bp=s!=null&&Double.isFinite(s.bp)?(s.sun?s.bp:s.bp-5*log10(s.d/10)-Stars.or(s.abp,0)):5.03+Bands.mag(radius*radius*model[1]);
-        double rp=s!=null&&Double.isFinite(s.rp)?(s.sun?s.rp:s.rp-5*log10(s.d/10)-Stars.or(s.arp,0)):4.21+Bands.mag(radius*radius*model[2]);
-        return new Body(key,name,"star","bary","catalogue","恒星光度与半径模型",mass*SOLAR_MASS,radius*RS,t,g,bp,rp,lum,0,0,0,"#ffe8bb",orbit,new Spin(24,0,0,0,0,null,null));
+    private Body catalogueBody(String key,Stars.Star src){
+        String label=targets.star(src.key).name();
+        String note="目录恒星";
+        if(src.track!=null){
+            note=src.track.centre().fittedOrbit()?
+                    "采用发表的多星系统轨道。":"根据实测投影间距和位置角建立共距、正面圆轨道近似。";
+            if(src.combined)
+                note+="子系统按一个联合光源处理。";
+        }
+        if(!src.optical)note+="缺少独立光学测量。";
+        double modulus=src.sun?0:5*log10(src.d/10);
+        double g=src.g-modulus-Stars.or(src.ag,0);
+        // Use a temperature estimate for incident BP/RP light when the illuminating star lacks that band.
+        // Direct stellar observations always preserve the catalogue's missing measurements.
+        double bp=Stars.or(src.bp-modulus-Stars.or(src.abp,0),5.03+Bands.mag(src.radius*src.radius*src.spectrum[1]));
+        double rp=Stars.or(src.rp-modulus-Stars.or(src.arp,0),4.21+Bands.mag(src.radius*src.radius*src.spectrum[2]));
+        Double v=null;
+        if(Double.isFinite(src.johnsonV)){
+            double a0=Double.isFinite(src.a0)?src.a0:stars.dust.column(ZERO,src.p);
+            v=src.johnsonV-modulus-Bands.vExtinction(src.spectrum,a0);
+        }
+        Orbit orbit=src.track==null?null:src.track.componentOrbit().elements();
+        return new Body(key,label,"star","bary","catalogue",note,src.mass*SOLAR_MASS,src.radius*RS,src.temp,
+                g,bp,rp,src.lum,0,0,0,"#ffe8bb",orbit,new Spin(24,0,0,0,0,null,null),v,null,src.key);
     }
     String canonical(String key){return aliases.getOrDefault(key,key);}
     boolean canonicalHost(String key){return !aliases.containsKey(key);}
@@ -183,27 +193,13 @@ final class WorldFactory {
             String key=r.getOrDefault("companion_key",""),rep=r.get("representation"),alias=r.get("suppress_alias_key");
             if(alias!=null&&!alias.isBlank())exclude.add(alias);
             if(rep.equals("barycentre_no_light")||rep.equals("individual_photometry_missing"))continue;
-            double separation=num(r,"projected_au",0);if(separation<=0)continue;
-            Stars.Star s=stars.keys.get(key);
-            double mass=num(r,"mass_msun",s!=null?s.mass:.1),rad=num(r,"radius_rsun",s!=null?s.radius:.15);
-            double lum=num(r,"luminosity_lsun",s!=null?s.lum:0),T=s!=null?s.temp:lum>0?5772*pow(lum/(rad*rad),.25):2300;
+            String sourceKey=StellarMotion.key(r);
+            var source=stars.keys.get(sourceKey);
+            if(source==null)continue;
             String bodyKey="companion"+(partners.size()+bodies.stream().filter(Body::star).count());
-            double a=num(r,"semimajor_au",separation),P=num(r,"period_yr",period(a*AU_KM,(h.mass+mass)*SOLAR_MASS)/365.25);
-            double pa=num(r,"position_angle_deg",0),M=-360*(num(r,"astrometry_epoch_jy",2016)-2000)/P;
-            String parent="primary",note="目录确认的伴星。宽轨道以实测投影间距、位置角和共距近似定位，未测倾角采用正面圆轨道。";
-            Orbit orbital=new Orbit(a*AU_KM,0,0,pa,0,M,P*365.25,"sky");
-            if(h.key.equals("5853498713190525696")&&key.equals("5877748442128924544")&&partners.containsKey("CNS5:3627")){
-                parent=partners.get("CNS5:3627").key();
-                orbital=new Orbit(23.298837*AU_KM,.51947,79.243,205.073,231.519,360*(2000-1955.564)/79.762,79.762*365.25,"sky");
-                note="南门二 AB 实测相对轨道；与比邻星的外层轨道采用投影近似。";
-            }
-            Body b=star(bodyKey,r.get("companion_name"),s,mass,rad,lum,T,orbital);
-            double mod=5*log10(h.d/10),mg=s==null?num(r,"g_mag",99+mod)-mod:b.absG();
-            double mb=s==null?num(r,"bp_mag",99+mod)-mod:b.absBP(),mr=s==null?num(r,"rp_mag",99+mod)-mod:b.absRP();
-            if(rep.contains("subsystem")||rep.startsWith("combined"))note+="未分解子系统按联合光源处理。";
-            if(rep.equals("infrared_subsystem_position"))note+="缺少独立光学测量，忽略其光学照明。";
-            b=new Body(b.key(),b.name(),"star",parent,"catalogue",note,b.massEarth(),b.radiusKm(),T,mg,mb,mr,lum,0,0,0,b.colour(),orbital,b.spin());
-            bodies.add(b);if(!key.isBlank()){partners.put(key,b);exclude.add(key);}
+            Body b=catalogueBody(bodyKey,source);
+            bodies.add(b);exclude.add(sourceKey);
+            if(!key.isBlank())partners.put(key,b);
         }
         return partners;
     }
@@ -251,33 +247,22 @@ final class WorldFactory {
             bodies.add(solid("p"+bodies.size(),p.get("pl_name"),"planet",cb?"bary":primary.key(),"catalogue",note+p.getOrDefault("element_note",""),mass,radius*RE,.3,.3,o,new Spin(a<.1*AU_KM?P:1,10,0,0,0,null,null)));
         }
     }
-    record Binary(String name,String aKey,String bKey,double mA,double mB,double rA,double rB,double lA,double lB,double a,double P,double e,double i,double node,double w,double tp){}
-    private static Binary binary(Stars.Star s){
-        if(s.hip==71683||s.hip==71681)return new Binary("南门二 AB","CNS5:3627","5877748442128924544",1.0788,.9092,1.2175,.8591,1.5059,.4981,23.298837,79.762,.51947,79.243,205.073,231.519,1955.564);
-        if(s.hip==32349||s.key.equals("2947050466531873024"))return new Binary("天狼星 AB","CNS5:1676","2947050466531873024",2.063,1.018,1.7144,.008098,24.74,.02448,19.782792,50.1284,.59142,136.336,45.400,149.161,1994.5715);
-        if(s.hip==104214||s.hip==104217)return new Binary("天鹅座 61 AB","1872046609345556480","1872046574983497216",.69,.605,.665,.595,.153,.085,86.76,707.1,.4424,52.99,355.73,330.61,2396.854209445585);
-        return null;
+    private Body addBinary(StellarMotion.Pair pair,Stars.Star host,List<Body> out,List<String> excludes){
+        var other=host==pair.a()?pair.b():pair.a();
+        out.clear();out.add(catalogueBody("primary",host));out.add(catalogueBody("secondary",other));
+        excludes.add(other.key);return out.get(0);
     }
-    private Body addBinary(Binary bin,Stars.Star host,List<Body> out,List<String> excludes){
-        boolean swap=host.key.equals(bin.bKey);double sum=bin.mA+bin.mB,M=360*(2000-bin.tp)/bin.P;out.clear();
-        for(int j=0;j<2;j++){
-            boolean a=(j==0)!=swap;double m=a?bin.mA:bin.mB,rr=a?bin.rA:bin.rB,ll=a?bin.lA:bin.lB;String sk=a?bin.aKey:bin.bKey;
-            Stars.Star src=stars.keys.get(sk);if(!excludes.contains(sk))excludes.add(sk);
-            Orbit orb=new Orbit(bin.a*AU_KM*(sum-m)/sum,bin.e,bin.i,bin.node,bin.w+(a?180:0),M,bin.P*365.25,"sky");
-            out.add(star(j==0?"primary":"secondary",bin.name+(a?" · A":" · B"),src,m,rr,ll,5772*pow(ll/(rr*rr),.25),orb));
-        }return out.get(0);
-    }
-    private void generate(List<Body> bodies,Random r,int planets,int moons,Binary bin,Population.Rules cfg){
+    private void generate(List<Body> bodies,Random r,int planets,int moons,StellarMotion.Pair bin,Population.Rules cfg){
         Body primary=bodies.get(0);double mass=primary.massEarth();
-        double outer=bin==null?Double.POSITIVE_INFINITY:bin.a*AU_KM*(1-bin.e)*.12;
+        double outer=bin==null?Double.POSITIVE_INFINITY:bin.relative().aKm()*(1-bin.relative().e())*.12;
         double start=min(AU_KM*sqrt(primary.luminosity())*.42,outer/(pow(cfg.spacing(),planets-1)*1.1));
         start=max(start,primary.radiusKm()*6);
         for(int j=0;j<planets;j++){
             double a=start*pow(cfg.spacing(),j),e=r.nextDouble()*cfg.eMax(),m=(r.nextDouble()<cfg.giantFraction())?65+r.nextDouble()*160:.25+4*r.nextDouble();
             if(a*(1+e)>outer)break;
             double radius=(m>30?8+r.nextDouble()*3:pow(m,.28))*RE;
-            boolean binary=bin!=null;double incl=binary?bin.i:r.nextDouble()*4,node=binary?bin.node:r.nextDouble()*360;
-            Orbit o=new Orbit(a,e,incl,node,r.nextDouble()*360,r.nextDouble()*360,period(a,mass+m),binary?"sky":"ecliptic");
+            boolean binary=bin!=null;double incl=binary?bin.relative().inc():r.nextDouble()*4,node=binary?bin.relative().node():r.nextDouble()*360;
+            Orbit o=new Orbit(a,e,incl,node,r.nextDouble()*360,r.nextDouble()*360,period(a,mass+m),binary?"visual":"ecliptic");
             String key="p"+(j+1);double al=cfg.albedoMin()+(cfg.albedoMax()-cfg.albedoMin())*r.nextDouble();
             bodies.add(solid(key,"行星 "+(j+1),"planet","primary","generated","生成的开普勒轨道",m,radius,al,min(.9,al*(.7+.5*r.nextDouble())),o,new Spin(cfg.spinMinDays()+(cfg.spinMaxDays()-cfg.spinMinDays())*r.nextDouble(),r.nextDouble()*cfg.tiltMax(),r.nextDouble()*360,r.nextDouble()*360,600+5000*r.nextDouble(),null,null)));
             double hill=a*(1-e)*cbrt(m/(3*mass)),limit=hill*.28;

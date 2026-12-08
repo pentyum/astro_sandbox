@@ -253,7 +253,7 @@ class WorldStore {
         StationRule rule=saved==null?new StationRule(Movement.coordinates,0,0,false,true,true):json.treeToValue(saved,StationRule.class);
         String gameVersion=node.path("gameVersion").asString(null);
         node.remove("gameVersion");node.remove("stationRule");
-        return new Game(factory.withJohnsonV(json.treeToValue(node,World.class)),rule,gameVersion);
+        return new Game(factory.withStellarData(json.treeToValue(node,World.class)),rule,gameVersion);
     }
     private static ResponseStatusException denied(){return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"需要该局对应的访问密钥");}
 }

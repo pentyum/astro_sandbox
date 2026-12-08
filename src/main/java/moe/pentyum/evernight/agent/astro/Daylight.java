@@ -8,7 +8,7 @@ import static moe.pentyum.evernight.agent.astro.SystemModel.Body;
 final class Daylight {
     static boolean at(Vec observer,Vec up,Vec velocity,Body station,List<ObjectAt> bodies){
         for(var source:bodies)
-            if(source.body().star() && source.body()!=station && starVisible(observer,up,velocity,station,bodies,source))return true;
+            if(source.body().star() && source.body().luminosity()>0 && source.body()!=station && starVisible(observer,up,velocity,station,bodies,source))return true;
         return false;
     }
     static boolean starVisible(Vec observer,Vec up,Vec velocity,Body station,List<ObjectAt> bodies,ObjectAt source){

@@ -1,6 +1,10 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.sql.*;
+import java.io.IOException;
+import java.nio.file.*;
+import org.springframework.core.env.Environment;
+import static moe.pentyum.evernight.agent.astro.SystemModel.State;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
@@ -15,15 +19,20 @@ final class Stars {
     final Map<String,Star> keys=new HashMap<>();
     final Map<Integer,Star> byHip=new HashMap<>();
     final Dust dust;
+    final StellarMotion motion;
     static final class Star {
-        String key,spec;int hip,index;boolean host,sun,properKnown;double radial=Double.NaN;
+        String key,spec,catalogName="",catalogueAliases="";
+        StellarMotion.Track track;
+        Map<String,Star> members=Map.of();
+        int hip,index;boolean host,sun,properKnown,combined,optical=true;double radial=Double.NaN;
         Vec u,p,v,proper;
         double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum,oldColumn=Double.NaN;
         double[] spectrum;
         double johnsonV=Double.NaN;
-        Double radialVelocity(Eye observer,Vec sightline){
-            if(!Double.isFinite(radial))return null;
-            if(Double.isFinite(d))return v.sub(observer.v).dot(sightline);
+        Double radialVelocity(Eye observer,Vec sightline,Vec sourceVelocity){
+            boolean sameSystem=observer.host==this||(track!=null && observer.host!=null && members.containsKey(observer.host.key));
+            if(!sameSystem && !(track==null?Double.isFinite(radial):track.centre().knownRV()))return null;
+            if(Double.isFinite(d))return sourceVelocity.sub(observer.v).dot(sightline);
             return radial-observer.v.dot(sightline);
         }
     }
@@ -31,7 +40,7 @@ final class Stars {
         double v=r.getDouble(col);return r.wasNull()?Double.NaN:v;
     }
     static double or(double x,double fallback){return Double.isFinite(x)?x:fallback;}
-    Stars(JdbcTemplate jdbc,Dust dust){
+    Stars(JdbcTemplate jdbc,Dust dust,Environment env)throws IOException{
         this.dust=dust;
         jdbc.query("SELECT s.*,j.v_mag FROM observer_star s LEFT JOIN observer_johnson_v j USING(star_key) ORDER BY s.star_key",(RowCallbackHandler)r->{
             Star s=new Star();s.key=r.getString("star_key");s.hip=r.getInt("hip_id");s.spec=r.getString("spec");
@@ -58,29 +67,82 @@ final class Stars {
         Star sol=new Star();sol.sun=true;sol.key="SUN";sol.spec="G2V";sol.p=ZERO;sol.u=X;sol.v=ZERO;sol.proper=ZERO;
         sol.d=0;sol.epoch=2016;sol.g=4.67;sol.bp=5.03;sol.rp=4.21;sol.johnsonV=Bands.SUN_V;sol.colour=.82;sol.radius=sol.mass=sol.lum=1;
         sol.temp=5772;sol.a0=sol.ag=sol.abp=sol.arp=0;sol.properKnown=true;sol.radial=0;sol.spectrum=Bands.spectrum(5772);add(sol);
+        Path dir=Path.of(env.getProperty("ASTRO_REFERENCE","/mnt/data/yaoyao/astro-catalog-import/observer-reference"));
+        for(var row:WorldFactory.tsv(Files.newBufferedReader(dir.resolve("confirmed_planets.tsv")))){
+            var star=keys.get(row.get("star_key"));
+            if(star!=null)star.catalogName=row.get("hostname");
+        }
+        motion=new StellarMotion(this,WorldFactory.tsv(Files.newBufferedReader(dir.resolve("confirmed_companions.tsv"))));
+        motion.aliases.forEach((alias,key)->{
+            var source=keys.get(key);
+            source.catalogueAliases+="|"+alias+"|Gaia DR3 "+alias;
+            var duplicate=keys.remove(alias);
+            if(duplicate!=null){
+                all.remove(duplicate);hosts.remove(duplicate);
+                if(duplicate.hip>0){byHip.put(duplicate.hip,source);source.catalogueAliases+="|HIP "+duplicate.hip;}
+            }
+        });
+        for(int i=0;i<all.size();i++)all.get(i).index=i;
+        var groups=new IdentityHashMap<StellarMotion.Centre,Map<String,Star>>();
+        for(var star:all)if(star.track!=null){
+            star.members=groups.computeIfAbsent(star.track.centre(),k->new HashMap<>());
+            star.members.put(star.key,star);
+        }
         if(all.size()<180000||hosts.isEmpty())throw new IllegalStateException("Observer catalogue unavailable");
     }
+    Star supplement(String key,Map<String,String> row,Star host){
+        Star s=new Star();s.key=key;s.epoch=host.epoch;s.u=host.u;s.d=host.d;s.p=host.p;s.v=host.v;s.proper=host.proper;
+        s.optical=!row.get("g_mag").isBlank();s.g=WorldFactory.num(row,"g_mag",99);s.bp=WorldFactory.num(row,"bp_mag",Double.NaN);s.rp=WorldFactory.num(row,"rp_mag",Double.NaN);
+        s.ag=s.abp=s.arp=s.a0=Double.NaN;s.colour=or(s.bp-s.rp,.82);s.temp=Bands.estimatedT(s.colour);s.spectrum=Bands.spectrum(s.temp);
+        double absolute=s.g-5*log10(s.d/10);s.radius=sqrt(Bands.flux(absolute-4.67)/s.spectrum[0]);
+        s.lum=s.radius*s.radius*pow(s.temp/5772,4);s.mass=pow(s.lum,1/3.8);s.properKnown=host.properKnown;
+        if(!s.optical){s.mass=.07;s.radius=.1;s.lum=0;s.temp=1000;s.spectrum=Bands.spectrum(s.temp);}
+        add(s);return s;
+    }
     private void add(Star s){s.index=all.size();all.add(s);keys.put(s.key,s);if(s.hip>0)byHip.put(s.hip,s);if(s.host)hosts.add(s);}
-    record Eye(Vec p,Vec v,Vec dustOrigin){}
+    record Eye(Vec p,Vec v,Vec dustOrigin,Star host){
+        Eye(Vec p,Vec v,Vec dustOrigin){this(p,v,dustOrigin,null);}
+    }
     record Light(Star source,Vec dir,double g,Double bp,Double rp,Double johnsonV,double diameter,Double radialVelocity,double rangeKm){}
-    static Vec propagated(Star s,double time){return s.p.add(s.v.mul((time+(2016-s.epoch)*YEAR)/PC_KM));}
-    private static Vec emittedOffset(Star s,Eye eye,double t){
-        Vec geometric=propagated(s,t).sub(eye.p);
-        return geometric.add(s.v.mul((s.d-geometric.len())/C));
+    // Orbit phases and catalogue positions refer to light received at the reference observer.
+    // A simultaneous position is evaluated one reference light travel time later on that clock.
+    static State physical(Star s,double t){
+        if(s.track!=null)return s.track.at(t+s.track.centre().lightSeconds());
+        return new State(s.p.mul(PC_KM).add(s.v.mul(t+(2000-s.epoch)*YEAR+s.d*PC_KM/C)),s.v);
+    }
+    record Emission(Vec offsetPc,Vec velocity){}
+    static Emission emission(Star s,Eye eye,double t){
+        if(s.track==null){
+            Vec simultaneous=s.p.sub(eye.p).add(s.v.mul((t+(2000-s.epoch)*YEAR)/PC_KM+s.d/C));
+            // Positive root of |r - v dt| = c dt, expressed in pc/c.
+            Vec beta=s.v.mul(1/C);double dot=simultaneous.dot(beta);
+            double delay=simultaneous.dot(simultaneous)/(max(1e-300,sqrt(dot*dot+(1-beta.dot(beta))*simultaneous.dot(simultaneous))+dot));
+            return new Emission(simultaneous.sub(beta.mul(delay)),s.v);
+        }
+        double phase=t;
+        State state=s.track.at(phase);
+        for(int i=0;i<6;i++){
+            Vec offset=state.p().mul(1/PC_KM).sub(eye.p);
+            double next=t+s.track.centre().lightSeconds()-offset.len()*PC_KM/C;
+            if(abs(next-phase)<1e-5)return new Emission(offset,state.v());
+            phase=next;state=s.track.at(phase);
+        }
+        return new Emission(state.p().mul(1/PC_KM).sub(eye.p),state.v());
     }
     TargetAstrometry astrometry(Star s,Eye eye,double t){
         if(!Double.isFinite(s.d)){
-            Vec ray=s.u.add(s.proper.mul(t+(2016-s.epoch)*YEAR)),u=ray.unit();
-            return TargetAstrometry.project(u,null,s.radialVelocity(eye,u),
-                    s.properKnown?s.proper.mul(1/ray.len()):null,null,"M");
+            Vec ray=s.u.add(s.proper.mul(t+(2000-s.epoch)*YEAR)),u=ray.unit();
+            return TargetAstrometry.project(u,null,s.radialVelocity(eye,u,s.v),
+                    s.properKnown?s.proper.mul(1/ray.len()):null,null,"M").withCatalogueVelocity(s);
         }
-        Vec ray=emittedOffset(s,eye,t),u=ray.unit(),relative=s.v.sub(eye.v);
+        var emitted=emission(s,eye,t);
+        Vec ray=emitted.offsetPc,u=ray.unit(),relative=emitted.velocity.sub(eye.v);
         double dist=ray.len();
         double ag=Double.isFinite(s.ag)?s.ag:Bands.extinction(0,s.colour,
                 Double.isFinite(s.a0)?s.a0:dust.column(ZERO,s.p));
         double absolute=(s.sun?s.g:s.g-5*log10(s.d/10)-ag)+TargetAstrometry.G_AB_OFFSET;
-        return TargetAstrometry.project(u,dist,dist>0?s.radialVelocity(eye,u):null,
-                dist>0&&s.properKnown?relative.mul(1/(dist*PC_KM)):null,absolute,"M");
+        return TargetAstrometry.project(u,dist,dist>0?s.radialVelocity(eye,u,emitted.velocity):null,
+                dist>0&&(s.properKnown||s.track!=null)?relative.mul(1/(dist*PC_KM)):null,absolute,"M").withCatalogueVelocity(s);
     }
     final Map<Vec,double[]> caches=Collections.synchronizedMap(new LinkedHashMap<>(12,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<Vec,double[]> entry){return size()>8;}
@@ -103,11 +165,11 @@ final class Stars {
     List<Light> observe(Iterable<Star> candidates,Eye eye,double t,double limit,Filter field,Set<String> exclude,Occultation.Horizon horizon){
         List<Light> found=new ArrayList<>();double[] cached=cache(eye.dustOrigin);
         for(Star s:candidates){
-            if(exclude.contains(s.key))continue;
-            double dt=t+(2016-s.epoch)*YEAR;
-            Vec ray;double dist,distMag;
+            if(!s.optical||exclude.contains(s.key))continue;
+            double dt=t+(2000-s.epoch)*YEAR;
+            Vec ray,velocity=s.v;double dist,distMag;
             if(Double.isFinite(s.d)){
-                ray=emittedOffset(s,eye,t);
+                var emitted=emission(s,eye,t);ray=emitted.offsetPc;velocity=emitted.velocity;
                 dist=ray.len();if(dist<=s.radius*RS/PC_KM)continue;
                 distMag=5*log10(dist/(s.sun?10:s.d));ray=ray.mul(1/dist);
             }else{ray=s.u.add(s.proper.mul(dt)).unit();dist=Double.POSITIVE_INFINITY;distMag=0;}
@@ -118,7 +180,7 @@ final class Stars {
             if(Double.isFinite(s.ag)&&s.g+distMag-s.ag>limit+.05)continue;
             double diff=extinctionDelta(s,eye.dustOrigin,cached);
             double old=Double.isFinite(s.a0)?s.a0:or(s.oldColumn,0),now=max(0,old+diff);
-            double ds=s.v.dot(ray.sub(s.u)),dv=eye.v.dot(ray);
+            double ds=velocity.dot(ray)-s.v.dot(s.u),dv=eye.v.dot(ray);
             double g=s.g+distMag+correction(s,0,old,now,ds,dv);
             if(g>limit)continue;
             Double bp=Double.isFinite(s.bp)?s.bp+distMag+correction(s,1,old,now,ds,dv):null;
@@ -132,7 +194,7 @@ final class Stars {
                 RS/(10*PC_KM)*sqrt(Bands.flux(g-Bands.extinction(0,s.colour,now)-4.67)/s.spectrum[0]);
             if(below && !Double.isFinite(dist) && horizon.height(ray)<=-asin(clamp(angularRadius,0,1)))continue;
             found.add(new Light(s,apparent,g,bp,rp,vMag,2*toDegrees(asin(clamp(angularRadius,0,1)))*3600,
-                    s.radialVelocity(eye,ray),dist*PC_KM));
+                    s.radialVelocity(eye,ray,velocity),dist*PC_KM));
         }return found;
     }
     private static double correction(Star s,int band,double old,double now,double ds,double dv){

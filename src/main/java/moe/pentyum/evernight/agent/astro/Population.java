@@ -204,6 +204,6 @@ final class Population {
         var id=selected.id;
         var w=json.readValue(db.queryForObject("SELECT model FROM observatory_system WHERE generation=? AND host_key=?",
                 String.class,version,id.hostKey),World.class);
-        return factory.withJohnsonV(new World(random.nextLong(),w.hostKey(),w.title(),id.bodyKey,w.solar(),w.backgroundExclusions(),w.bodies()));
+        return factory.withStellarData(new World(random.nextLong(),w.hostKey(),w.title(),id.bodyKey,w.solar(),w.backgroundExclusions(),w.bodies()));
     }
 }

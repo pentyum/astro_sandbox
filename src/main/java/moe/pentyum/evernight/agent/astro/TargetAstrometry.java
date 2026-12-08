@@ -5,7 +5,11 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 /** Private observer-relative measurements, in the inertial Galactic tangent plane. */
 record TargetAstrometry(Double distance_pc, Double radial_velocity_kms, Double pm_l_cosb_masyr,
-                        Double pm_b_masyr, Double absolute_g_ab, String absolute_kind) {
+                        Double pm_b_masyr, Double absolute_g_ab, String absolute_kind, Double catalogue_radial_velocity_kms) {
+    TargetAstrometry withCatalogueVelocity(Stars.Star s){
+        return new TargetAstrometry(distance_pc,radial_velocity_kms,pm_l_cosb_masyr,pm_b_masyr,absolute_g_ab,absolute_kind,
+                Double.isFinite(s.radial)?s.radial:null);
+    }
     // ESA GDR3 photometric calibration, Gaia G zero points in AB and VEGAMAG.
     static final double G_AB_OFFSET=25.8010446445-25.6873668671;
 
@@ -18,7 +22,7 @@ record TargetAstrometry(Double distance_pc, Double radial_velocity_kms, Double p
             longitude=angularVelocity.dot(east)*YEAR/MAS;
             latitude=angularVelocity.dot(unit.cross(east))*YEAR/MAS;
         }
-        return new TargetAstrometry(pc,radial,longitude,latitude,absolute,kind);
+        return new TargetAstrometry(pc,radial,longitude,latitude,absolute,kind,null);
     }
     static TargetAstrometry local(SystemModel.Body body,Vec offsetKm,Vec relativeVelocity,double solarAbsG){
         double km=offsetKm.len();Vec unit=offsetKm.unit();

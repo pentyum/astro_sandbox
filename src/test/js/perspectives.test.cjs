@@ -81,7 +81,8 @@ test('leaving the galactic survey cancels its pending catalogue and restores the
   const frames=[];
   const viewer={az:123,alt:45,fov:34,set(mode,rows){frames.push(rows);},pointAt(az,alt){Object.assign(this,{az,alt});}};
   const entering=sky.enter(viewer,null);
-  const loading=sky.switchMode('galaxy');
+  await sky.switchMode('galaxy');
+  const loading=sky.setGalaxyObserver('free');
   sky.switchMode('sky');
   assert.equal(surveySignal.aborted,true);
   assert.deepEqual([viewer.az,viewer.alt,viewer.fov],[123,45,34]);
@@ -89,5 +90,44 @@ test('leaving the galactic survey cancels its pending catalogue and restores the
   await loading;
   assert.equal(sky.galaxyCount,0);
   assert(!frames.some(rows=>rows.length));
+  sky.pause();listReply({ok:true,json:async()=>[]});await entering;
+});
+
+test('station survey rotates the captured frame and reuses its selected source, timestamp and measurements',async()=>{
+  const scripts=path.resolve(__dirname,'../../main/resources/static');
+  let listReply;
+  const requests=[];
+  const context=vm.createContext({
+    fetch:url=>{
+      requests.push(url);
+      if(url==='/api/watch/games')return new Promise(resolve=>{listReply=resolve;});
+      assert.match(url,/^\/api\/watch\/target\?/);
+      return Promise.resolve({ok:true,json:async()=>({distance_pc:.06})});
+    },
+    sessionStorage:{getItem(){return null;}},AbortController,URLSearchParams,describeStation:()=>({}),
+    clearTimeout(){},clearInterval(){},setTimeout:()=>1,matchRuleForm:()=>({}),matchInvitation:()=>({clearInvitation(){}})
+  });
+  for(const file of ['sky-clock.js','watch.js'])vm.runInContext(fs.readFileSync(path.join(scripts,file),'utf8'),context);
+  const sky=vm.runInContext('spectatorSky()',context);
+  const viewer={az:0,alt:0,fov:34,draw(){},set(mode,rows){this.rows=rows;},
+    pointAt(az,alt){Object.assign(this,{az,alt});},galacticReadings:()=>[],observationReadings:()=>[],astrometryReadings:()=>[]};
+  const entering=sky.enter(viewer,null);
+  const frame={world:{bodies:[{key:'p1',name:'测试站'}],stationKey:'p1',skyKeys:{}},scene:{discs:{}},
+    stars:[{ref:'body:companion1',az:0,alt:30,mag:-6.2,name:'南门二A',number:'3.4',
+      details:{radial_velocity_kms:-4.5,spectral_type:'G2V'}}],
+    t:271,lat:-11,lon:32,axes:{north:{x:0,y:1,z:0},east:{x:1,y:0,z:0},up:{x:0,y:0,z:1}}};
+  sky.receive(frame);
+  await sky.pick('body:companion1',false);
+  await sky.switchMode('galaxy');
+  assert.equal(sky.galaxyObserver,'station');
+  const [row]=viewer.rows;
+  assert.equal(row.l_deg,90);assert(Math.abs(row.b_deg-30)<1e-10);
+  assert.equal(row.az_deg,undefined);
+  assert.equal(row.mag_g,-6.2);assert.equal(row.radial_velocity_kms,-4.5);
+  assert.equal(row.spectral_type,'G2V');assert.equal(row.number,'3.4');assert.equal(row.display_name,'南门二A');
+  assert.equal(viewer.selectedId,'body:companion1');assert.equal(requests[1],requests[2]);
+  assert.match(requests[2],/body=p1&t=271&lat=-11&lon=32/);
+  sky.receive({...frame,stars:[{...frame.stars[0],az:90}]});
+  assert.equal(viewer.rows[0].l_deg,0);
   sky.pause();listReply({ok:true,json:async()=>[]});await entering;
 });

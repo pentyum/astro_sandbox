@@ -13,11 +13,13 @@ final class TargetIndex {
     private record Entry(Target target,String terms,double magnitude){}
     private record Hit(Target target,int rank,double magnitude){}
     private static final Pattern IGNORE=Pattern.compile("[\\p{M}\\s·._:-]+");
+    private final Map<String,String> aliases;
     private final Map<String,Entry> byKey=new HashMap<>();
     private final Map<String,String> solarAliases=new HashMap<>();
     private final Map<Integer,Map<String,String>> proper=new HashMap<>();
 
     TargetIndex(Stars stars) throws IOException {
+        aliases=stars.motion.aliases;
         for(var r:resource("named-stars.tsv"))proper.put(Integer.parseInt(r.get("hip")),r);
         for(var r:resource("solar-bodies.tsv"))solarAliases.put(r.get("key"),r.get("name"));
         for(var s:stars.all){
@@ -25,10 +27,10 @@ final class TargetIndex {
             String hip=s.hip>0?"HIP "+s.hip:"";
             String catalogue=s.key.matches("[0-9]+")?"Gaia DR3 "+s.key:s.key;
             String en=names.getOrDefault("name",""),cn=names.getOrDefault("zh","");
-            String label=s.sun?"太阳":!cn.isBlank()?cn:!en.isBlank()?en:!hip.isBlank()?hip:catalogue;
+            String label=s.sun?"太阳":!cn.isBlank()?cn:!en.isBlank()?en:!s.catalogName.isBlank()?s.catalogName:!hip.isBlank()?hip:catalogue;
             String designation=s.sun?"Sun":!en.isBlank()&&!en.equals(label)?en:!hip.isBlank()&&!hip.equals(label)?hip:catalogue;
             Target target=new Target("star:"+s.key,label,designation,"恒星");
-            byKey.put(s.key,entry(target,s.g,hip,catalogue,s.key,en,names.getOrDefault("aliases","")));
+            byKey.put(s.key,entry(target,s.g,hip,catalogue,s.key,en,s.catalogName,s.catalogueAliases,names.getOrDefault("aliases","")));
         }
     }
     private static List<Map<String,String>> resource(String name)throws IOException{
@@ -41,9 +43,9 @@ final class TargetIndex {
     private Entry body(World w,Body b){
         String alias=w.solar()&&b.key().equals("primary")?"Sun":solarAliases.getOrDefault(b.key(),"");
         String kind=b.star()?"恒星":b.kind().equals("moon")?"卫星":"行星";
-        Entry host=b.key().equals("primary")?byKey.get(w.hostKey()):null;
-        String label=host!=null&&(b.name().startsWith("Gaia DR3")||b.name().startsWith("HIP "))?host.target.name:b.name();
-        String designation=!alias.isEmpty()?alias:label.equals(b.name())?"":b.name();
+        Entry host=byKey.get(b.starKey());
+        String label=host!=null?host.target.name:b.name();
+        String designation=host!=null?host.target.designation:!alias.isEmpty()?alias:label.equals(b.name())?"":b.name();
         Target t=new Target("body:"+b.key(),label,designation,b.real()?kind:b.origin().equals("generated")?"模拟"+kind:"自定义"+kind);
         return entry(t,-40,alias,b.key(),b.name(),host==null?"":host.terms,b.key().equals("moon")&&w.solar()?"月亮|Moon|Luna":"");
     }
@@ -51,6 +53,20 @@ final class TargetIndex {
         return apparentG<=2.5 ? name : null;
     }
     Target star(String key){return byKey.get(key).target;}
+    String searchTerms(String catalogueKey){
+        var entry=byKey.get(aliases.getOrDefault(catalogueKey,catalogueKey));
+        return entry==null?"":entry.terms;
+    }
+    String archiveName(World w,String ref,String saved){
+        if(ref.startsWith("star:")){
+            String key=ref.substring(5);
+            var source=byKey.get(aliases.getOrDefault(key,key));
+            if(source!=null)return source.target.name;
+        }else if(ref.startsWith("body:")){
+            for(var body:w.bodies())if(body.star()&&ref.equals("body:"+body.key()))return body.name();
+        }
+        return saved;
+    }
     Target get(World w,String ref){
         if(ref.startsWith("star:")){
             Entry e=byKey.get(ref.substring(5));

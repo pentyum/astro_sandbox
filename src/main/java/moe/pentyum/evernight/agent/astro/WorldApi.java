@@ -35,7 +35,13 @@ final class WorldApi {
         World w=game.world();Stars.Star h=sky.stars.keys.get(w.hostKey());
         Map<String,List<Vec>> tracks=new LinkedHashMap<>();
         for(Body b:w.bodies())if(b.orbit()!=null){
-            List<Vec> path=new ArrayList<>();for(int i=0;i<=180;i++)path.add(orbit(b.orbit(),b.orbit().periodDays()*DAY*i/180,frame(b.orbit(),h)).p());tracks.put(b.key(),path);
+            var star=sky.stars.keys.get(b.starKey());
+            List<Vec> path=new ArrayList<>();
+            for(int i=0;i<=180;i++){
+                double phase=b.orbit().periodDays()*DAY*i/180;
+                path.add(star!=null&&star.track!=null?star.track.componentOrbit().at(phase).p():orbit(b.orbit(),phase,frame(b.orbit(),h)).p());
+            }
+            tracks.put(b.key(),path);
         }
         Map<String,String> skyKeys=new HashMap<>();for(Body b:w.bodies())skyKeys.put(WorldStore.opaque(w.salt(),"local/"+b.key()),b.key());
         int port=env.getProperty("local.server.port",Integer.class,env.getRequiredProperty("server.port",Integer.class));
@@ -49,6 +55,14 @@ final class WorldApi {
         GalaxyApi.finite(t,"时刻");var coords=game.rule().resolve(lat,lon);World w=game.world();var objects=Photometry.scene(w,sky.stars.keys.get(w.hostKey()),t);
         Map<String,Vec> positions=new LinkedHashMap<>();positions.put("bary",ZERO);double sunlight=0;
         for(var o:objects){positions.put(o.body().key(),o.p());if(o.body().key().equals(w.stationKey()))sunlight=Photometry.incomingBolometric(o,objects);}
+        Map<String,Vec> stellarTrackOrigins=new HashMap<>();
+        for(var o:objects){
+            var star=sky.stars.keys.get(o.body().starKey());
+            if(star!=null&&star.track!=null){
+                var offset=star.track.componentOrbit().at(t+star.track.centre().lightSeconds()).p();
+                stellarTrackOrigins.put(o.body().key(),o.p().sub(offset));
+            }
+        }
         Map<String,Axes> surfaceAxes=new HashMap<>();
         for(var o:objects)if(o.axes()!=null)surfaceAxes.put(o.body().key(),o.axes());
         Body s=w.station();double eq=temp(sunlight,s.bond(),0);
@@ -94,8 +108,8 @@ final class WorldApi {
             }
             discs.put(obj.body().key(),disc);
         }
-        if(s.star())return Map.of("discs",discs,"surfaceAxes",surfaceAxes,"positionsKm",positions);
-        return Map.of("stationFacts",StationFacts.at(w,sky.stars.keys.get(w.hostKey()),t),"discs",discs,"surfaceAxes",surfaceAxes,"positionsKm",positions,"equilibriumK",eq,"surfaceEstimateK",eq+s.greenhouse(),"incidentEarthFlux",sunlight);
+        if(s.star())return Map.of("discs",discs,"surfaceAxes",surfaceAxes,"positionsKm",positions,"stellarTrackOriginsKm",stellarTrackOrigins);
+        return Map.of("stationFacts",StationFacts.at(w,sky.stars.keys.get(w.hostKey()),t),"discs",discs,"surfaceAxes",surfaceAxes,"positionsKm",positions,"stellarTrackOriginsKm",stellarTrackOrigins,"equilibriumK",eq,"surfaceEstimateK",eq+s.greenhouse(),"incidentEarthFlux",sunlight);
     }
     @GetMapping("/world/sky") Object ownerSky(@RequestHeader("X-Owner-Key") String token,
             @RequestParam(defaultValue="0") double t,@RequestParam(required=false) Double lat,@RequestParam(required=false) Double lon){
@@ -118,8 +132,9 @@ final class WorldApi {
         else{
             if(x==null||y==null||z==null)throw WorldFactory.bad("银道观测位置需要三个坐标");
             var origin=new Vec(x,y,z);GalaxyApi.range(origin.len(),0,Stars.RANGE+8*Math.ulp(Stars.RANGE),"日心距离 (pc)");
-            if(ref.startsWith("star:"))result.put("astrometry",sky.stars.astrometry(sky.stars.keys.get(ref.substring(5)),
-                    new Stars.Eye(origin,Vec.ZERO,origin),t));
+            String key=ref.startsWith("star:")?ref.substring(5):game.world().body(ref.substring(5)).starKey();
+            var star=sky.stars.keys.get(key);
+            if(star!=null)result.put("astrometry",sky.stars.astrometry(star,new Stars.Eye(origin,Vec.ZERO,origin),t));
         }
         return result;
     }

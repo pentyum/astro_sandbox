@@ -104,6 +104,7 @@ export class Viewer {
   const kind=a.absolute_kind==='H'?'满相':'10 pc';
   const rows=[['距离',distance],['银经方向自行',pm(a.pm_l_cosb_masyr)],['银纬方向自行',pm(a.pm_b_masyr)],
    ['绝对星等',fmt(a.absolute_g_ab,'')+'（G · AB，'+kind+'）']];
+  if(a.absolute_kind==='M' && 'catalogue_radial_velocity_kms' in a)rows.push(['目录视向速度（日心）',velocityText(a.catalogue_radial_velocity_kms)]);
   if(velocityLabel)rows.push([velocityLabel,velocityText(a.radial_velocity_kms)]);
   return rows;
  }
@@ -151,7 +152,7 @@ export class Viewer {
     m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(axes.x),v3(axes.y),v3(axes.z)));
    }else m.scale.setScalar(radius);
    m.visible=v.length()<50;
-   const line=this.glPaths.get(b.key);if(line){line.position.copy(v3(pos[b.parent]||pos.bary).sub(centre).multiplyScalar(1/range));line.visible=b.orbit.aKm/range>.002&&b.orbit.aKm/range<30;}
+   const line=this.glPaths.get(b.key);if(line){line.position.copy(v3(this.sceneData.stellarTrackOriginsKm?.[b.key]||pos[b.parent]||pos.bary).sub(centre).multiplyScalar(1/range));line.visible=b.orbit.aKm/range>.002&&b.orbit.aKm/range<30;}
    if(m.visible)orbitPositions.push([b,v.clone(),radius]);
   }
   this.renderer.render(this.glScene,this.camera);c.font='12px sans-serif';const texts=[];
@@ -161,7 +162,7 @@ export class Viewer {
  flatOrbit(){const [c,w,h]=this.fit(this.canvas),{pos,centre,range}=this.setupOrbit();c.fillStyle='#0b1420';c.fillRect(0,0,w,h);this.points=[];
   const u=this.az*rad,v=this.alt*rad,k=Math.min(w,h)*.4*this.focusOrbZoom/range;
   const pr=o=>[w/2+k*(o.x*Math.cos(u)-o.y*Math.sin(u)),h/2-k*((o.x*Math.sin(u)+o.y*Math.cos(u))*Math.sin(v)+o.z*Math.cos(v))];
-  for(const b of this.world.bodies){const line=this.world.tracksKm[b.key],parent=v3(pos[b.parent]||pos.bary).sub(centre);
+  for(const b of this.world.bodies){const line=this.world.tracksKm[b.key],parent=v3(this.sceneData.stellarTrackOriginsKm?.[b.key]||pos[b.parent]||pos.bary).sub(centre);
    if(line&&b.orbit.aKm/range>.002&&b.orbit.aKm/range<30){c.strokeStyle='#486569';c.lineWidth=1;c.beginPath();line.forEach((pt,i)=>{const [x,y]=pr(v3(pt).add(parent));if(i)c.lineTo(x,y);else c.moveTo(x,y);});c.stroke();}
    const [x,y]=pr(v3(pos[b.key]).sub(centre)),s=Math.max(b.kind==='star'?6:3,b.radiusKm*k);if(x< -s||x>w+s||y< -s||y>h+s)continue;
    c.fillStyle=b.colour;c.beginPath();

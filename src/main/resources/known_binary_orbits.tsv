@@ -1,0 +1,5 @@
+system	primary_key	secondary_key	parallax_mas	a_au	period_jy	eccentricity	inclination_deg	node_PA_east_of_north_deg	omega_secondary_deg	periastron_jyear	source	notes	display_name
+alpha_cen	CNS5:3627	5877748442128924544	750.81	23.298837255763775	79.762	0.51947	79.243	205.073	231.519	1955.564	Akeson2021	2019.5 solution	南门二 AB
+sirius	CNS5:1676	2947050466531873024	378.9	19.78279229348113	50.1284	0.59142	136.336	45.4	149.161	1994.5715	Bond2017	Tables 4-6	天狼星 AB
+61_cyg	1872046609345556480	1872046574983497216	286.006	86.76	707.1	0.4424	52.99	355.73	330.61	2396.854209445585	Giovinazzi2025	Table 6 lists A relative to B; omega +180 for B relative to A, validated against 2016 Gaia positions	天鹅座 61 AB
+gj_896	2824770686019003904	2824770686019004032	159.88	31.635	229.06127310061603	0.108047	130.065	75.0919	127.1416	1864.0556878850098	Curiel2022	Table 3 full fit, node and omega rotated 180 degrees to make B recede in 2016 in the away-positive frame.	GJ 896 AB

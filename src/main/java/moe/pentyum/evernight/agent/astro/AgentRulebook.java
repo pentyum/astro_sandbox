@@ -73,7 +73,7 @@ final class AgentRulebook {
         if(r.management()==null)lines.add("省略 --t 时沿用上次观测时刻，首次为 0。例如 python astro.py observe --az 180 --alt 35 --radius 20 --band V --exposure-seconds 60。");
         else lines.add("便携仪器限 G 波段，曝光上限 "+r.management().surveyMaxSeconds()+" 秒；默认取其上限与 60 秒中的较小值。正式观测加 --site 台址编号，视场受设备限制。省略时刻自动选取运行时钟和设备空闲时刻中的较晚者。");
         lines.add("每帧一个波段，--band 支持 G、BP、RP、V（Johnson V，Vega 星等），省略为 G。只有对应的 mag_g、mag_bp、mag_rp 或 mag_v 有读数。缺少该波段数据的源会省略；V 波段缺测也会导致非检出。");
-        lines.add("方向为 az_deg、alt_deg。radial_velocity_kms 以远离为正，angular_diameter_arcsec 是角直径，非球形天体取视线方向等投影面积的圆直径，illuminated_fraction 是可见亮面比例，spectral_type 是光谱型。可选字段为 null 表示缺测。自行用多时刻坐标推断。");
+        lines.add("方向为 az_deg、alt_deg。radial_velocity_kms 是相对本站的运动学视向速度，包含已建模的轨道速度，以远离为正，angular_diameter_arcsec 是角直径，非球形天体取视线方向等投影面积的圆直径，illuminated_fraction 是可见亮面比例，spectral_type 是光谱型。可选字段为 null 表示缺测。自行用多时刻坐标推断。");
         if(r.management()!=null)lines.add("便携勘测的天体行仅给方向和 G 星等。正式望远镜才返回可用的角直径、亮面比例、光谱型和视向速度。");
         lines.add("number 为字符串 X.Y，X 是成功观测轮次，Y 是这次星表的行号，每轮重新打乱。在正文用 #2.10 等完整编号引用，多个时刻的目标须自行配对。");
         return lines;
@@ -81,7 +81,7 @@ final class AgentRulebook {
 
     private static List<String> physics(AgentRule r){
         var lines=new ArrayList<String>();
-        lines.add("经纬度按参考面的外法线定义，方位角从北向东，高度角相对当地切平面。目录位置和光度作为真值。地平方向计入光行差及有距离信息天体的周年、周日视差，省略大气折射。背景星按新旧视线的银河系尘埃柱差修正各波段亮度；模型省略当地大气消光及仪器入射角衰减。");
+        lines.add("经纬度按参考面的外法线定义，方位角从北向东，高度角相对当地切平面。恒星采用目录测光及空间运动，多星成员按已知轨道或共距近似传播。地平方向计入光行差及有距离信息天体的周年、周日视差，省略大气折射。恒星按新旧视线的银河系尘埃柱差修正各波段亮度；模型省略当地大气消光及仪器入射角衰减。");
         lines.add("整段曝光跟踪开快门时选定的天区并积分通量，掩食按观测站所见的参考椭球轮廓计算，叠加多个前景天体和地平线的遮挡。地平线上方只要还有母恒星的亮面可见，就仍为白天。视场裁切也影响可见光。系内反射光取决于反照率、距离和相位，计入多恒星照明与二次反照。方向取光量加权平均，角直径、亮面比例和视向速度取最接近曝光中点的可见采样。积分采样间隔最多为背景星 15 秒、系内天体和昼光检查 2 秒。");
         lines.add(r.management()==null?"有效曝光秒数等于实际曝光秒数，参考口径为 100 mm。":"有效曝光秒数 = 实际秒数 × (口径毫米 / 100)²，便携镜与台址镜均适用。本局便携镜口径为 "+r.management().surveyApertureMm()+" mm，通量与定位标准差额外乘 "+r.management().surveyNoiseFactor()+"。");
         lines.add(r.seeing()==null?"本局展宽倍数 W = 1。":"台址展宽倍数 W = √(1 + (本站视宁度 / 设备衍射半高全宽)²)。两者以角秒计，按 500 nm 参考波长和设备口径计算衍射宽度。");

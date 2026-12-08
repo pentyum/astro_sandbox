@@ -88,8 +88,13 @@
 <label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label><label>选择理由<textarea rows="2" required maxlength="5000" x-model="reason" placeholder="例如 #2.10 代表第 2 轮观测的第 10 个目标"></textarea></label>
 <button class="wide" :disabled="!runId || busy || finished">提交这步观测</button></form></section></div></template></div></div>
 <template x-if="god && watch.mode==='galaxy'"><section class="sidecard watch-dossier" x-sky-controls="watch">
-<h2>银道观测位置</h2><p class="note">日心银道直角坐标，距太阳最远 10 pc。</p>
-<form @submit.prevent="applyGalaxyPosition()"><div class="xyz"><template x-for="axis in ['x','y','z']" :key="axis"><label>
+<h2>银道观测位置</h2>
+<label>视点<select :value="galaxyObserver" @change="setGalaxyObserver($event.target.value)">
+<option value="station">跟随当前观测站</option><option value="free">自由巡览</option></select></label>
+<p class="note" x-show="galaxyObserver==='station'">显示本站此刻所见的天区，坐标转换为银经和银纬。</p>
+<p class="note" x-show="galaxyObserver==='station' && stationPosition" x-text="['x','y','z'].map(k=>k.toUpperCase()+' '+Number(stationPosition?.[k]).toFixed(6)).join(' · ')+' pc'"></p>
+<p class="note" x-show="galaxyObserver==='free'">日心银道直角坐标，半径 10 pc，观测者相对太阳系静止。</p>
+<form x-show="galaxyObserver==='free'" @submit.prevent="applyGalaxyPosition()"><div class="xyz"><template x-for="axis in ['x','y','z']" :key="axis"><label>
 <span x-text="axis.toUpperCase()+' / pc'"></span><input type="number" min="-10" max="10" step="any" required x-model.number="galaxyDraft[axis]"></label></template></div>
 <button class="wide" type="submit">应用观测位置</button></form>
 <p class="dialog-error" role="alert" x-text="galaxyError"></p></section></template>

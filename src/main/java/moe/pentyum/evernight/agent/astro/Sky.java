@@ -17,8 +17,8 @@ final class Sky {
         Snapshot withRule(boolean movable){return new Snapshot(frame,t_seconds,station_lat_deg,station_lon_deg,count,sources,movable);}
     }
     static Vec enu(Vec ray,Site site){return new Vec(ray.dot(site.north()),ray.dot(site.east()),ray.dot(site.up()));}
-    record Observation(World world,Body station,Site site,Vec obs,Stars.Eye eye,double skyTime,
-                       List<ObjectAt> foreground,Map<String,List<ObjectAt>> scattering){}
+    record Observation(World world,Body station,Site site,Vec obs,Stars.Eye eye,double time,
+                       List<ObjectAt> foreground,Map<String,List<ObjectAt>> scattering,Map<String,Stars.Light> stellarLight){}
     record Direction(String id,Double az_deg,Double alt_deg,Double l_deg,Double b_deg,String visibility,
                      Double mag_g,Double mag_bp,Double mag_rp,Double mag_v,String spectral_type){}
     Observation context(World w,double t,double lat,double lon){
@@ -26,20 +26,26 @@ final class Sky {
         Body station=w.station();Stars.Star host=stars.keys.get(w.hostKey());List<ObjectAt> now=scene(w,host,t);
         ObjectAt place=now.stream().filter(o->o.body().key().equals(station.key())).findFirst().orElseThrow();
         Site site=site(station,new State(place.p(),place.v()),t,lat,lon,host);Vec obs=site.state().p();
-        double skyTime=t-16*YEAR;
-        Vec anchor=Stars.propagated(host,skyTime),bulk=host.v;
-        if(!host.sun){
-            // The measured source is the primary component. Anchor the system barycentre to its catalogue position and tangent at the reference epoch.
-            double ref=(host.epoch-2000)*YEAR;State primaryRef=states(w,host,ref).get("primary");
-            anchor=anchor.sub(primaryRef.p().add(primaryRef.v().mul(t-ref)).mul(1/PC_KM));
-            bulk=bulk.sub(primaryRef.v());
-        }
-        Stars.Eye eye=new Stars.Eye(anchor.add(obs.mul(1/PC_KM)),bulk.add(site.state().v()),host.sun?ZERO:host.p);
+        State absolute=Stars.physical(host,t);
+        ObjectAt primary=now.stream().filter(o->o.body().key().equals("primary")).findFirst().orElseThrow();
+        Vec bulk=absolute.v().sub(primary.v());
+        Stars.Eye eye=new Stars.Eye(absolute.p().add(obs.sub(primary.p())).mul(1/PC_KM),
+                bulk.add(site.state().v()),host.sun?ZERO:host.p,host);
+        var lights=new HashMap<String,Stars.Light>();
         GalaxyApi.range(eye.p().len(),0,Stars.RANGE,"该时刻地面站的日心距离 (pc)");
         List<ObjectAt> foreground=new ArrayList<>();Map<String,List<ObjectAt>> scattering=new HashMap<>();
         for(int i=0;i<now.size();i++){
             ObjectAt target=now.get(i);List<ObjectAt> simultaneous=now;
-            if(target.body()!=station){
+            var source=stars.keys.get(target.body().starKey());
+            if(source!=null && target.body()!=station){
+                var observed=stars.observe(List.of(source),eye,t,Double.POSITIVE_INFINITY,v->true,Set.of());
+                if(!observed.isEmpty()){
+                    var light=observed.getFirst();lights.put(target.body().key(),light);
+                    // Express the same apparent ray in the local system frame for limb and horizon tests.
+                    Vec localRay=aberrate(light.dir(),site.state().v().mul(-1));
+                    target=new ObjectAt(target.body(),obs.add(localRay.mul(light.rangeKm())),target.v(),target.axes(),t,host);
+                }
+            }else if(target.body()!=station){
                 for(int j=0;j<3;j++){
                     double emit=t-target.p().sub(obs).len()/C;
                     simultaneous=scene(w,host,emit);target=simultaneous.get(i);
@@ -47,7 +53,7 @@ final class Sky {
             }
             foreground.add(target);scattering.put(target.body().key(),simultaneous);
         }
-        return new Observation(w,station,site,obs,eye,skyTime,foreground,scattering);
+        return new Observation(w,station,site,obs,eye,t,foreground,scattering,lights);
     }
     Snapshot at(World w,double t,double lat,double lon,double az,double alt,double radius,double mag){
         return at(w,t,lat,lon,az,alt,radius,mag,null);
@@ -79,9 +85,9 @@ final class Sky {
     }
     void background(Observation c,Iterable<Stars.Star> candidates,Vec aim,double edge,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
         Set<String> excluded=new HashSet<>(c.world.backgroundExclusions());
-        var horizon=Occultation.Horizon.at(c.site.up(),c.eye.v());
-        for(Stars.Light light:stars.observe(candidates,c.eye,c.skyTime,mag,
-                ray->ray.dot(aim)>=edge-1e-14,excluded,horizon)){
+        var horizon=Occultation.Horizon.at(c.site.up(),c.site.state().v());
+        for(Stars.Light light:stars.observe(candidates,c.eye,c.time,mag,
+                ray->ray.dot(aim)>=edge-1e-14,excluded,Occultation.Horizon.at(c.site.up(),c.eye.v()))){
             Row row=backgroundRow(c,light,mag,horizon);
             if(row!=null){accept.accept(row);if(refs!=null)refs.put(row.id,"star:"+light.source().key);}
         }
@@ -96,44 +102,51 @@ final class Sky {
         }
     }
     private Row backgroundRow(Observation c,Stars.Light light,double mag,Occultation.Horizon horizon){
-        Vec h=enu(light.dir(),c.site),geo=aberrate(light.dir(),c.eye.v().mul(-1));
+        Vec h=enu(light.dir(),c.site),geo=aberrate(light.dir(),c.site.state().v().mul(-1));
         double open=backgroundVisible(c.obs,geo,light.diameter(),light.rangeKm(),c.foreground,c.station,horizon);
         if(open<=0)return null;
         double dm=Bands.mag(open);if(light.g()+dm>mag)return null;
-        return new Row(WorldStore.opaque(c.world.salt(),light.source().key),h.lon(),h.lat(),light.g()+dm,
+        return stellarRow(WorldStore.opaque(c.world.salt(),light.source().key),light,h,dm);
+    }
+    private static Row stellarRow(String id,Stars.Light light,Vec h,double dm){
+        return new Row(id,h.lon(),h.lat(),light.g()+dm,
                 light.bp()==null?null:light.bp()+dm,light.rp()==null?null:light.rp()+dm,light.johnsonV()==null?null:light.johnsonV()+dm,light.diameter(),null,light.source().spec,light.radialVelocity());
     }
     private Vec localDirection(Observation c,ObjectAt target){
-        return aberrate(target.p().sub(c.obs).unit(),c.site.state().v());
+        var light=c.stellarLight.get(target.body().key());
+        return light!=null?light.dir():aberrate(target.p().sub(c.obs).unit(),c.site.state().v());
     }
     private Row localRow(Observation c,ObjectAt target,Vec h,double mag){
         Body b=target.body();Vec ray=target.p().sub(c.obs);double distance=ray.len();
         double diskRadius=target.diskRadius(ray);
         if(distance<=target.boundRadius() && LimbProjection.Figure.of(c.obs,target).scaled(ray).len()<=1)return null;
-        double diam=2*asin(clamp(diskRadius/distance,0,1))/RAD*3600;double[] f;Double phase=null;String sp=null;
+        double diam=2*asin(clamp(diskRadius/distance,0,1))/RAD*3600;double[] f;Double phase=null;
         if(b.star()){
+            var light=c.stellarLight.get(b.key());
+            if(light==null)return null;
             double open=Daylight.fraction(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground,target);
-            if(open==0)return null;
-            f=shifted(direct(b,distance),Bands.spectrum(b.tempK()),ray.mul(1/distance),target.v(),c.site.state().v());
-            for(int k=0;k<Bands.COUNT;k++)f[k]*=open;
-            if(b.key().equals("primary"))sp=stars.keys.get(c.world.hostKey()).spec;
-        }else{
-            Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
-            f=lit.flux();if(diam>=PHASE_LIMIT)phase=lit.phase();
+            if(open<=0)return null;
+            double dm=Bands.mag(open);
+            if(light.g()+dm>mag)return null;
+            return stellarRow(WorldStore.opaque(c.world.salt(),"local/"+b.key()),light,h,dm);
         }
+        Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
+        f=lit.flux();if(diam>=PHASE_LIMIT)phase=lit.phase();
         if(f[0]<=0)return null;
         double g=Bands.mag(f[0]);if(g>mag)return null;
         double rv=target.v().sub(c.site.state().v()).dot(ray.unit());
-        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,sp,rv);
+        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,null,rv);
     }
     TargetAstrometry astrometry(Observation c,String ref){
         if(ref.startsWith("star:")){
             var s=stars.keys.get(ref.substring(5));
             if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
-            return stars.astrometry(s,c.eye,c.skyTime);
+            return stars.astrometry(s,c.eye,c.time);
         }
         var target=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst()
                 .orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
+        var source=stars.keys.get(target.body().starKey());
+        if(source!=null)return stars.astrometry(source,c.eye,c.time);
         return TargetAstrometry.local(target.body(),target.p().sub(c.obs),
                 target.v().sub(c.site.state().v()),stars.keys.get("SUN").g);
     }
@@ -142,10 +155,10 @@ final class Sky {
         if(ref.startsWith("star:")){
             Stars.Star s=stars.keys.get(ref.substring(5));
             if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
-            var matches=stars.observe(List.of(s),c.eye,c.skyTime,Double.POSITIVE_INFINITY,v->true,Set.of());
+            var matches=stars.observe(List.of(s),c.eye,c.time,Double.POSITIVE_INFINITY,v->true,Set.of());
             spectrum=s.spec;
             if(matches.isEmpty())return new Direction(null,null,null,null,null,"视方向未定义",null,null,null,null,spectrum);
-            var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY,Occultation.Horizon.at(c.site.up(),c.eye.v()));
+            var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
             id=WorldStore.opaque(c.world.salt(),s.key);
         }else{
             ObjectAt b=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst().orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
@@ -154,7 +167,7 @@ final class Sky {
                 dir=c.site.up().mul(-1);
                 return new Direction(id,null,-90d,dir.lon(),dir.lat(),"当前落点 · 体心在天底",null,null,null,null,null);
             }
-            if("primary".equals(b.body().key()))spectrum=stars.keys.get(c.world.hostKey()).spec;
+            var star=stars.keys.get(b.body().starKey());if(star!=null)spectrum=star.spec;
             dir=localDirection(c,b);row=localRow(c,b,enu(dir,c.site),Double.POSITIVE_INFINITY);
         }
         Vec h=enu(dir,c.site);
