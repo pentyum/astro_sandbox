@@ -96,9 +96,18 @@ final class AgentRulebook {
     }
 
     private static List<String> seeing(Seeing.Config s){
-        return List.of("每次成功曝光（含零检出）从 observation.seeingArcsec 读取站点天顶在 500 nm 的大气星像半高全宽，单位角秒。越小越利于定位与暗源测光，零表示无大气展宽。",
-                "按逃逸速度 ≥ "+s.escapeThresholdKms()+" km/s 判定有大气。本站点所属地图在同局所有 Agent 间共享，在天体表面固定；同一地点的值不随时刻变化。",
-                "分布中位数 "+s.medianArcsec()+"″，自然对数标准差 "+s.logScatter()+"，两站地表圆心角相隔 "+s.correlationDeg()+"° 时对数场相关性约降至 1/e。定位标准差乘 W、测光读出方差乘 W²，公式见 rules physics。");
+        var lines=new ArrayList<String>();
+        lines.add("每次成功曝光（含零检出）从 observation.seeingArcsec 读取站点天顶在 500 nm 的大气星像半高全宽，单位角秒。越小越利于定位与暗源测光，零表示无大气展宽。");
+        if(s.thermal()==null)lines.add("本局按逃逸速度 ≥ "+s.escapeThresholdKms()+" km/s 判定有大气。");
+        else{
+            var model=s.thermal();
+            lines.add("以开局历元 J2000 各母恒星的无遮挡辐照之和 F（以地球处的太阳辐照度为单位）计算参考表温 T₀ = 278.3299 K × [F(1−Bond 反照率)]^(1/4) + 设定的温室增温。外逸层温度 T = "+model.temperatureFactor()+" × T₀，全局固定。");
+            var gases=Seeing.GASES.stream().map(g->g.name()+" "+g.symbol()+" "+g.massU()+" u").toList();
+            lines.add("候选气体为"+String.join("、",gases)+"。按等体积半径 R 取逃逸速度 v = √(2GM/R)，逐种用粒子质量 m 计算 λ = m v²/(2 k_B T)，各量用 SI 单位。");
+            lines.add("积分麦克斯韦分布的向外通量，能逃逸的比例 f = (1+λ) exp(−λ)。当 f × 10⁶ ≤ "+model.maxEscapeFluxPpm()+" ppm 时记为可保留。至少一种达标即模拟大气展宽。此规则仅评估热逃逸，不估算气压或气体丰度。");
+        }
+        lines.add("地图在同局所有 Agent 间共享，固定在天体表面。分布中位数 "+s.medianArcsec()+"″，自然对数标准差 "+s.logScatter()+"，两站地表圆心角相隔 "+s.correlationDeg()+"° 时对数场相关性约降至 1/e。定位标准差乘 W、测光读出方差乘 W²，公式见 rules physics。");
+        return lines;
     }
 
     private static List<String> operations(ObservatoryBusiness.Config c){

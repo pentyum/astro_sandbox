@@ -63,6 +63,21 @@ final class PvpStore {
         Room r=new Room();r.id=id;r.creator=creator;
         db.update("INSERT INTO observatory_pvp(game_id,stage,state,due_at) VALUES(?,?,?,0)",id,r.stage,json.writeValueAsString(r));
     }
+    record Seat(String run,long userId,int playerNumber){
+        String siteLabel(int siteId){
+            if(siteId<1)throw new IllegalArgumentException("台址编号须从 1 开始");
+            var letters=new StringBuilder();
+            for(int n=siteId;n>0;n=(n-1)/26)letters.append((char)('a'+(n-1)%26));
+            return playerNumber+":观测站"+letters.reverse();
+        }
+    }
+    List<Seat> seats(String game){
+        // Include every registered run before applying account visibility or finished-state filters.
+        return db.query("""
+                SELECT r.id,a.user_id FROM observatory_game g JOIN observatory_run r USING(owner_hash)
+                JOIN observatory_run_account a ON a.run_id=r.id WHERE g.id=? ORDER BY r.created_at,r.id""",
+                (rs,index)->new Seat(rs.getString(1),rs.getLong(2),index+1),game);
+    }
     String gameOf(String run){
         return db.queryForList("""
             SELECT p.game_id FROM observatory_run r JOIN observatory_game g USING(owner_hash)
@@ -116,6 +131,19 @@ final class PvpStore {
     void event(Room r,String type,String from,String to,String id,Object data){
         db.update("INSERT INTO observatory_pvp_log(game_id,sender,recipient,event) VALUES(?,?,?,?)",r.id,from,to,
                 json.writeValueAsString(new Log(r.now,r.phase,type,from,to,id,data)));
+    }
+    List<Log> accountEvents(String id,long account,int after,int limit){
+        if(after<0)throw bad("消息游标无效");
+        return db.query("""
+                SELECT event FROM observatory_pvp_log WHERE game_id=? AND ((recipient IS NULL AND (sender IS NULL OR event->>'$.type'='broadcast'))
+                OR sender IN (SELECT run_id FROM observatory_run_account WHERE user_id=?)
+                OR recipient IN (SELECT run_id FROM observatory_run_account WHERE user_id=?)) ORDER BY id LIMIT ? OFFSET ?""",
+                (rs,n)->json.readValue(rs.getString(1),Log.class),id,account,account,limit,after);
+    }
+    boolean ongoingRun(String run){
+        return Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM observatory_pvp p JOIN observatory_game g ON g.id=p.game_id
+             JOIN observatory_run r USING(owner_hash) WHERE r.id=? AND p.stage<>'closed')""",Boolean.class,run));
     }
     List<Log> events(String id,String actor,int after,int limit){
         if(after<0)throw bad("消息游标无效");

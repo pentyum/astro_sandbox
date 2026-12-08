@@ -115,6 +115,9 @@ class RunJournalTest {
         assertTrue(opening.get("sources").values().stream().anyMatch(row ->
                 row.get(0).asString().startsWith("star:") && row.size()==8 && !row.get(7).asString().isBlank()));
         assertTrue(opening.get("sources").values().stream().allMatch(row -> row.size()==7 || row.get(3).asDouble()<=2.5));
+        var route=a.at("/siteFilm/journeys/1");
+        assertEquals(a.at("/steps/0/journey/angle").asDouble(),route.get("travelAngle").asDouble());
+        assertEquals(0,b.at("/siteFilm/journeys").size());
         var first=a.at("/steps/0");var samples=first.at("/journey/samples");
         assertTrue(samples.size()>2);
         assertEquals(opening,samples.get(0).get("sky"));
@@ -290,7 +293,7 @@ class RunJournalTest {
     @Test void classicRulesAndObservationsUseTheSeeingSavedAtOpening(){
         var mars=population.search("solar","planet",true,"mars").items().getFirst().id();
         var input=json.createObjectNode().put("gameMode","classic").put("allowDaylightObservation",true)
-                .put("revealLandingScope",false);
+                .put("revealLandingScope",false).put("seeingTemperatureFactor",2.5).put("seeingMaxEscapeFluxPpm",3.75);
         input.set("landing",json.valueToTree(mars));
         var opts=json.treeToValue(input,WorldFactory.Options.class);
         var w=population.draw(opts);
@@ -302,6 +305,13 @@ class RunJournalTest {
         String id=(String)joined.get("runId");
         var book=(AgentRulebook.Page)joined.get("rulebook");
         assertTrue(book.topics().containsKey("seeing"));assertFalse(book.topics().containsKey("operations"));
+        var saved=journal.gameForRun(id);
+        var result=Seeing.atmosphere(saved);
+        assertTrue(result.referenceK()>150 && result.referenceK()<300);
+        assertEquals(2.5*result.referenceK(),result.exobaseK());
+        var seeingRules=AgentRulebook.read(saved.rule().forAgent(),"seeing").lines().toString();
+        assertTrue(seeingRules.contains("3.75 ppm") && seeingRules.contains("2.5 ×") && seeingRules.contains("CO₂"));
+        assertFalse(seeingRules.contains(result.referenceK().toString()));
         assertFalse(book.toString().contains("mars"));assertFalse(book.toString().contains("太阳系"));
         var obs=observation("对照",0d,null);
         var first=journal.submit(id,STEP_IP,"known",obs);
@@ -433,6 +443,13 @@ class RunJournalTest {
         var deep=journal.submit(id,STEP_IP,null,action.apply(obs+"1"));
         assertEquals(3,deep.observation().radius());assertEquals(72,deep.observation().t_seconds());
         var film=(SiteFilm)archives.archive(id).get("siteFilm");
+        assertEquals(1,film.players().size());
+        assertEquals(java.util.Set.of(candidate.step(),candidate.step()+1),film.journeys().keySet());
+        var track=film.players().getFirst();
+        assertNull(track.playerNumber());
+        assertEquals(List.of(0,candidate.step(),candidate.step()+1),track.positions().stream().map(SiteFilm.Position::step).toList());
+        assertEquals(film.moments().get(candidate.step()+1).lat(),track.positions().getLast().lat());
+        assertNotEquals(film.moments().get(measured.step()).lat(),track.positions().getLast().lat());
         assertEquals(2,film.sites().size());assertEquals(1,film.sites().get(1).lat(),1e-9);assertEquals(0,film.moments().getFirst().step());
         assertEquals("通用望远镜",film.sites().getFirst().history().getFirst().telescope());
         assertEquals("深场望远镜",film.sites().getFirst().history().getLast().telescope());

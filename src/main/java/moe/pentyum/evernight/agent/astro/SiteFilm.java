@@ -5,11 +5,14 @@ import java.util.*;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 /** God-view film data at accepted shutter/operation times. Surface axes are 0°E, 90°E, north. */
-record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellipsoid shape) {
-    record Station(int id,double lat,double lon,int builtAt,List<Installation> history){}
+record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellipsoid shape,boolean classic,List<PlayerTrack> players,Map<Integer,ReplayJourney> journeys) {
+    record Position(int step,double lat,double lon){}
+    record PlayerTrack(Integer playerNumber,List<Position> positions){}
+    record Station(int id,double lat,double lon,int builtAt,List<Installation> history,String label){}
     record Installation(int step,String telescope,double availableAt){}
     record Moment(int step,double t,String activity,Integer siteId,String instrument,BigDecimal cost,
-                  BigDecimal spent,BigDecimal balance,Double seeing,Double lat,Double lon,List<Vec> lights){}
+                  BigDecimal spent,BigDecimal balance,Double seeing,Double lat,Double lon,
+                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String pointLabel,List<Vec> lights){}
     static List<Vec> illumination(World world,Stars.Star host,double t){
         var states=SystemModel.states(world,host,t);
         var body=world.station();
@@ -26,8 +29,12 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
         java.util.function.Function<Double,List<Vec>> at=t->lights.computeIfAbsent(t,k->illumination(game.world(),host,k));
         var sites=new LinkedHashMap<Integer,Station>();
         var moments=new ArrayList<Moment>();
+        var positions=new ArrayList<Position>();
+        positions.add(new Position(0,game.rule().lat(),game.rule().lon()));
+        var journeys=new LinkedHashMap<Integer,ReplayJourney>();
+        var lastPosition=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
         BigDecimal spent=BigDecimal.ZERO;
-        moments.add(new Moment(0,0,"opening",null,null,null,spent,cfg.remaining(spent),null,null,null,at.apply(0d)));
+        moments.add(new Moment(0,0,"opening",null,null,null,spent,cfg==null?null:cfg.remaining(spent),null,game.rule().lat(),game.rule().lon(),null,at.apply(0d)));
         var surveys=new HashMap<Integer,Double>();
         var siteSeeing=new HashMap<Integer,Double>();
         Double latestSurvey=null;
@@ -45,7 +52,7 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
                 }else{
                     instrument=cfg.instrument(c.telescope()).name();
                     if(activity.equals("build_site")){
-                        sites.put(c.siteId(),new Station(c.siteId(),e.lat(),e.lon(),e.step(),new ArrayList<>()));
+                        sites.put(c.siteId(),new Station(c.siteId(),e.lat(),e.lon(),e.step(),new ArrayList<>(),null));
                         seeing=c.surveyStep()==null?latestSurvey:surveys.get(c.surveyStep());
                     }
                     if(seeing!=null)siteSeeing.put(c.siteId(),seeing);
@@ -54,9 +61,19 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
                     sites.get(c.siteId()).history().add(new Installation(e.step(),instrument,free));
                 }
             }
+            if("observation".equals(e.type()) && (cfg==null || "survey".equals(activity))){
+                var end=new WorldStore.Coordinates(e.lat(),e.lon());
+                var journey=ReplayJourney.between(lastPosition,end,e.move(),game.world().station().surface());
+                if(journey!=null){
+                    journeys.put(e.step(),journey);
+                    if(cfg!=null)positions.add(new Position(e.step(),e.lat(),e.lon()));
+                }
+                lastPosition=end;
+            }
             moments.add(new Moment(e.step(),e.t(),activity,c==null?null:c.siteId(),instrument,c==null?null:c.cost(),
-                    spent,c==null?moments.getLast().balance():c.balance(),seeing,c==null?null:e.lat(),c==null?null:e.lon(),at.apply(e.t())));
+                    spent,c==null?moments.getLast().balance():c.balance(),seeing,cfg==null||c!=null?e.lat():null,cfg==null||c!=null?e.lon():null,null,at.apply(e.t())));
         }
-        return new SiteFilm(game.rule().lon(),List.copyOf(sites.values()),moments,game.world().station().shape());
+        var players=cfg==null?List.<PlayerTrack>of():List.of(new PlayerTrack(null,List.copyOf(positions)));
+        return new SiteFilm(game.rule().lon(),List.copyOf(sites.values()),moments,game.world().station().shape(),cfg==null,players,journeys);
     }
 }

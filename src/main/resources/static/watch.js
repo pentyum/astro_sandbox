@@ -9,14 +9,6 @@ function spectatorSky(){
  const {now,calendar}=skyClock;
  let galaxyFrame=null,galaxyRequest=null,horizonCamera=null;
  let browseGame='',pinned=false,browseRequest=null;
- const icons=new Set(['claude','openai','gemini','gemma','deepseek','qwen','kimi','doubao','mistral','grok','meta','zai','minimax','stepfun','mimo','hunyuan']);
- function modelBadge(model,family){
-  const icon=family==='glm'?'zai':family;
-  if(icons.has(icon))return {icon};
-  const name=(model||'').split('/').filter(Boolean).at(-1)||'';
-  const letters=name.match(/[\p{L}\p{N}]/gu)||[];
-  return {initials:letters.slice(0,2).join('').toUpperCase()||'?'};
- }
  function galactic(az,alt,axes){
   const a=az*Math.PI/180,h=alt*Math.PI/180;
   const [x,y,z]=['x','y','z'].map(k=>axes.north[k]*Math.cos(h)*Math.cos(a)+axes.east[k]*Math.cos(h)*Math.sin(a)+axes.up[k]*Math.sin(h));
@@ -74,13 +66,15 @@ function spectatorSky(){
   async refreshRoster(id){
    const v=++rosterVersion,r=await get('/api/watch/games/'+id+'/runs');
    if(!active||v!==rosterVersion||id!==this.gameId)return;
-   this.remembered=r.remembered;this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model,agent.modelFamily)}));
+   this.remembered=r.remembered;
    if(this.games.find(game=>game.id===id)?.pvpStage){
     const m=await get('/api/watch/games/'+id+'/pvp?after='+this.matchCursor);
     if(!active||v!==rosterVersion||id!==this.gameId)return;
     this.matchRoom=m.stage?m:null;this.matchCursor=m.cursor??0;
     this.matchEvents=[...this.matchEvents,...(m.events||[])].slice(-40);
    }
+   const numbers=new Map(this.matchRoom?.players.map(p=>[p.id,p.playerNumber]));
+   this.runs=r.runs.map(agent=>({...agent,badge:modelBadge(agent.model,agent.modelFamily),playerNumber:numbers.get(agent.id)}));
    const current=this.runs.find(agent=>agent.id===this.run);
    if(this.moving||pinned)return;
    if(!this.runs.length){if(this.run||!snapshot)await this.select('');}
@@ -344,7 +338,10 @@ function spectatorSky(){
    return [
     ['模式',r.management?.pvp?'天文台经营 · PvP':r.management?'天文台经营模式':'经典模式'],
     ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['便携镜口径',r.management.surveyApertureMm+' mm'],['勘测上限',r.management.surveyMaxSeconds+' 秒']]:[]),
-    ['大气视宁度',r.seeing?'中位数 '+r.seeing.medianArcsec+'″ · 相关长度 '+r.seeing.correlationDeg+'° · 对数标准差 '+r.seeing.logScatter+' · 逃逸速度阈值 '+r.seeing.escapeThresholdKms+' km/s':'关闭'],
+    ['大气视宁度',r.seeing?'中位数 '+r.seeing.medianArcsec+'″ · 相关长度 '+r.seeing.correlationDeg+'° · 对数标准差 '+r.seeing.logScatter:'关闭'],
+    ...(r.seeing?[['大气保留判定',r.seeing.thermal
+      ? '五种气体热逃逸 · 外逸层温度为参考表温的 '+r.seeing.thermal.temperatureFactor+' 倍 · 通量占比上限 '+r.seeing.thermal.maxEscapeFluxPpm+' ppm'
+      : '逃逸速度阈值 '+r.seeing.escapeThresholdKms+' km/s']]:[]),
     ['定位误差',r.astrometricNoise?r.astrometrySigmaArcsec+' 角秒（参考每轴）':'关闭'],
     ['开局限定范围',formatLandingScope(r.landingScope)||'未记录'],
     ['向 Agent 告知范围',r.revealLandingScope?'是':'否'],

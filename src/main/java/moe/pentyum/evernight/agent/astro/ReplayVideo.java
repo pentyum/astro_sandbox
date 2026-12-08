@@ -65,7 +65,9 @@ final class ReplayVideo {
             return new PublicJob(status,bytes,error,publicSettings,queuedAt,pending?taskId:null,progress);
         }
     }
-    private record Task(String runId,String id,long requester){}
+    private record Task(String runId,String id,long requester,boolean match){
+        String table(){return match?"observatory_match_video":"observatory_video";}
+    }
     private final RunArchives archives;
     private final TransactionTemplate tx;
     private final ReplaySpeech speech;
@@ -88,7 +90,7 @@ final class ReplayVideo {
 
     }
     Job status(String id){
-        var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at,task_id,billing_user FROM observatory_video WHERE run_id=?",(r,n)->{
+        var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at,task_id,billing_user FROM observatory_video_queue WHERE run_id=?",(r,n)->{
             String settings=r.getString("render_settings");
             return new Job(r.getString("state"),files.publishedBytes(id,r.getLong("bytes")),r.getString("error_text"),
                     json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString(),r.getString("task_id"),r.getLong("billing_user"),
@@ -99,21 +101,27 @@ final class ReplayVideo {
     Job queue(String id,boolean regenerate,Settings settings){return queue(id,regenerate,settings,journal.ownerOf(id));}
     Job queue(String id,boolean regenerate,Settings settings,long billingUser){
         if(settings!=null)settings.validate();
-        var done=db.queryForList("SELECT finished FROM observatory_run WHERE id=?",Boolean.class,id);
+        boolean match=archives.isMatch(id);
+        if(!match && archives.matchOf(id)!=null)throw WorldFactory.bad("请在整局 PvP 存档中生成合片");
+        String table=match?"observatory_match_video":"observatory_video";
+        var done=match?List.of(archives.closed(id)):db.queryForList("SELECT finished FROM observatory_run WHERE id=?",Boolean.class,id);
         if(done.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"存档不存在");
-        if(!done.get(0))throw WorldFactory.bad("本次运行结束后可生成完整视频");
+        if(!done.get(0))throw WorldFactory.bad(match?"整局 PvP 结束后可生成合片":"本次运行结束后可生成完整视频");
+        if(match && !Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM observatory_game g JOIN observatory_run r USING(owner_hash) WHERE g.id=?)""",Boolean.class,id)))
+            throw WorldFactory.bad("本局没有可生成视频的参赛记录");
         Job previous=status(id);
         if(PENDING.contains(previous.status())||previous.status().equals("ready")&&!regenerate)return previous;
         String values;
         try{values=json.writeValueAsString(speech.forUser(billingUser).bind(settings==null?previous.settings():settings));}
         catch(IOException e){throw new UncheckedIOException(e);}
         String taskId=UUID.randomUUID().toString();
-        int inserted=db.update("INSERT IGNORE INTO observatory_video(run_id,state,billing_user,render_settings,task_id) VALUES(?,'queued',?,?,?)",id,billingUser,values,taskId);
+        int inserted=db.update("INSERT IGNORE INTO "+table+"(run_id,state,billing_user,render_settings,task_id) VALUES(?,'queued',?,?,?)",id,billingUser,values,taskId);
         if(inserted==0)db.update("""
-                UPDATE observatory_video SET state='queued',error_text='',queued_at=CURRENT_TIMESTAMP(6),
+                UPDATE %s SET state='queued',error_text='',queued_at=CURRENT_TIMESTAMP(6),
                 billing_user=?,render_settings=?,task_id=? WHERE run_id=? AND task_id <=> ? AND state=?
                 AND (state IN ('failed','cancelled') OR (state='ready' AND ?))
-                """,billingUser,values,taskId,id,previous.taskId(),previous.status(),regenerate);
+                """.formatted(table),billingUser,values,taskId,id,previous.taskId(),previous.status(),regenerate);
         return status(id);
     }
     private Path workDir(String run,String task){
@@ -127,9 +135,9 @@ final class ReplayVideo {
     }
     List<Map<String,Object>> queueFor(Accounts.User user){
         return db.query("""
-            SELECT v.run_id,v.task_id,v.billing_user,v.state,v.queued_at,a.username,r.agent_name
-            FROM observatory_video v JOIN observatory_account a ON a.id=v.billing_user
-            JOIN observatory_run r ON r.id=v.run_id
+            SELECT v.run_id,v.task_id,v.billing_user,v.state,v.queued_at,a.username,COALESCE(r.agent_name,'天文台经营 PvP') AS agent_name
+            FROM observatory_video_queue v JOIN observatory_account a ON a.id=v.billing_user
+            LEFT JOIN observatory_run r ON r.id=v.run_id
             WHERE v.state IN ('queued','rendering','cancelling')
             ORDER BY (v.state='queued'),v.queued_at,v.run_id
             """,(r,n)->{
@@ -143,12 +151,15 @@ final class ReplayVideo {
             });
     }
     void cancel(UUID taskId,Accounts.User user){
+        var targets=db.queryForList("SELECT match_video FROM observatory_video_queue WHERE task_id=? AND (billing_user=? OR ?)",Integer.class,taskId.toString(),user.id(),user.admin());
+        if(targets.isEmpty())throw Accounts.missing();
+        String table=targets.getFirst()==1?"observatory_match_video":"observatory_video";
         int updated=db.update("""
-            UPDATE observatory_video SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancelling' END
+            UPDATE %s SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancelling' END
             WHERE task_id=? AND (billing_user=? OR ?) AND state IN ('queued','rendering')
-            """,taskId.toString(),user.id(),user.admin());
+            """.formatted(table),taskId.toString(),user.id(),user.admin());
         if(updated==0){
-            var states=db.queryForList("SELECT state FROM observatory_video WHERE task_id=? AND (billing_user=? OR ?)",
+            var states=db.queryForList("SELECT state FROM "+table+" WHERE task_id=? AND (billing_user=? OR ?)",
                     String.class,taskId.toString(),user.id(),user.admin());
             if(states.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"任务不存在");
             if(!Set.of("cancelling","cancelled").contains(states.getFirst()))
@@ -166,15 +177,15 @@ final class ReplayVideo {
         try(var ch=FileChannel.open(root.resolve("worker.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=ch.tryLock()){
             if(lock==null)return;
             var tasks=db.query("""
-                SELECT run_id,task_id,billing_user FROM observatory_video WHERE state IN ('queued','rendering','cancelling')
+                SELECT run_id,task_id,billing_user,match_video FROM observatory_video_queue WHERE state IN ('queued','rendering','cancelling')
                 ORDER BY (state='queued'),queued_at,run_id LIMIT 1
-                """,(r,n)->new Task(r.getString(1),r.getString(2),r.getLong(3)));
+                """,(r,n)->new Task(r.getString(1),r.getString(2),r.getLong(3),r.getBoolean(4)));
             if(tasks.isEmpty())return;
             var task=tasks.getFirst();
             if(task.id()==null)return;
             Path dir=workDir(task.runId(),task.id());
             try{
-                db.update("UPDATE observatory_video SET state='rendering' WHERE task_id=? AND state='queued'",task.id());
+                db.update("UPDATE "+task.table()+" SET state='rendering' WHERE task_id=? AND state='queued'",task.id());
                 if(!rendering(task))return;
                 clean(dir);Files.createDirectories(dir);
                 render(task,dir);
@@ -182,9 +193,9 @@ final class ReplayVideo {
                 Thread.currentThread().interrupt(); // Keep rendering jobs eligible for recovery.
             }catch(Exception error){
                 String msg=Objects.toString(error.getMessage(),"视频生成失败");
-                db.update("UPDATE observatory_video SET state='failed',error_text=? WHERE task_id=? AND state='rendering'",msg.substring(0,Math.min(280,msg.length())),task.id());
+                db.update("UPDATE "+task.table()+" SET state='failed',error_text=? WHERE task_id=? AND state='rendering'",msg.substring(0,Math.min(280,msg.length())),task.id());
             }finally{
-                try{clean(dir);}finally{db.update("UPDATE observatory_video SET state='cancelled' WHERE task_id=? AND state='cancelling'",task.id());}
+                try{clean(dir);}finally{db.update("UPDATE "+task.table()+" SET state='cancelled' WHERE task_id=? AND state='cancelling'",task.id());}
             }
         }
     }
@@ -193,7 +204,7 @@ final class ReplayVideo {
         try(var files=Files.walk(dir)){for(Path path:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}
     }
     private boolean rendering(Task task){
-        return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM observatory_video WHERE task_id=? AND state='rendering')",Boolean.class,task.id()));
+        return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM "+task.table()+" WHERE task_id=? AND state='rendering')",Boolean.class,task.id()));
     }
     private void render(Task task,Path dir)throws IOException,InterruptedException{
         Path manifest=dir.resolve("replay.json"),partial=dir.resolve("render.mp4");
@@ -228,11 +239,11 @@ final class ReplayVideo {
             if(process.exitValue()!=0||!Files.isRegularFile(partial)||Files.size(partial)<1024)throw new IOException("视频编码失败，详见任务日志");
             long size=Files.size(partial);
             tx.executeWithoutResult(txStatus->{
-                var states=db.queryForList("SELECT state FROM observatory_video WHERE task_id=? FOR UPDATE",String.class,task.id());
+                var states=db.queryForList("SELECT state FROM "+task.table()+" WHERE task_id=? FOR UPDATE",String.class,task.id());
                 if(states.isEmpty()||!states.getFirst().equals("rendering"))return;
                 try{moe.pentyum.evernight.agent.media.ReplayEncoder.publish(partial,files.movie(task.runId()));}
                 catch(IOException e){throw new UncheckedIOException(e);}
-                db.update("UPDATE observatory_video SET state='ready',bytes=?,error_text='' WHERE task_id=?",size,task.id());
+                db.update("UPDATE "+task.table()+" SET state='ready',bytes=?,error_text='' WHERE task_id=?",size,task.id());
             });
         }finally{if(process.isAlive())stopRender(process,processGroup);}
     }
@@ -277,9 +288,13 @@ final class ReplayVideo {
 
     void writeManifest(String id,Path file)throws IOException{writeManifest(id,file,speech,null);}
     private void writeManifest(String id,Path file,ReplaySpeech profile,Task task)throws IOException{
-        var archive=archives.godView(id);
-        var game=journal.gameForRun(id);
-        var site=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
+        boolean match=archives.isMatch(id);
+        var archive=match?archives.match(id,null):archives.archive(id);
+        @SuppressWarnings("unchecked")
+        Map<String,Map<String,Object>> participants=match?(Map<String,Map<String,Object>>)archive.get("participants"):Map.of();
+        var game=journal.gameForRun(match?participants.keySet().iterator().next():id);
+        var start=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
+        var film=(SiteFilm)archive.get("siteFilm");
         try(var out=json.createGenerator(file,tools.jackson.core.JsonEncoding.UTF8)){
             out.writeStartObject();
             out.writeStringProperty("renderVersion",version);
@@ -290,46 +305,55 @@ final class ReplayVideo {
             out.writePOJOProperty("speechCacheIdentities",Map.of("observer",profile.cacheIdentity(s.observer(),s.durationFactor()),
                     "narrator",profile.cacheIdentity(n,s.durationFactor())));
             for(String k:List.of("gameVersion","agentName","harness","model","modelFamily","stationRule","worldTitle","stationName"))
-                out.writePOJOProperty(k,archive.state().get(k));
-            if(archive.state().containsKey("siteFilm")){
-                out.writePOJOProperty("siteFilm",archive.state().get("siteFilm"));
-                var seeingMap=Seeing.surfaceMap(game);
+                out.writePOJOProperty(k,archive.get(k));
+            if(archive.containsKey("siteFilm")){
+                out.writePOJOProperty("siteFilm",archive.get("siteFilm"));
+                var atmosphere=Seeing.atmosphere(game);
+                if(atmosphere!=null)out.writePOJOProperty("atmosphere",atmosphere);
+                var seeingMap=atmosphere!=null && atmosphere.present()?Seeing.surfaceMap(game):null;
                 if(seeingMap!=null)out.writePOJOProperty("seeingMap",seeingMap);
             }
-            var opening=stationFrame(game,0,site);
+            var opening=stationFrame(game,0,start);
             out.writePOJOProperty("openingSky",opening);
-            var model=observerPortraitModel(s.visualGroup(),(String)archive.state().get("modelFamily"),(String)archive.state().get("model"));
-            if(model!=null){
-                String ref=portraits.resolve(s.visualGroup(),model);
-                var portrait=portraits.image(ref);
-                if(portrait.exists()){
-                    out.writeStringProperty("observerPortraitRef",ref);
-                    out.writePOJOProperty("observerPortrait",portrait.getContentAsByteArray());
+            if(match){
+                out.writeObjectPropertyStart("participants");
+                for(var entry:participants.entrySet()){
+                    out.writeObjectPropertyStart(entry.getKey());
+                    var actor=entry.getValue();
+                    for(String key:List.of("agentName","model","modelFamily","harness","playerNumber"))out.writePOJOProperty(key,actor.get(key));
+                    writePortrait(out,s.visualGroup(),actor);out.writeEndObject();
                 }
-            }
+                out.writeEndObject();
+            }else writePortrait(out,s.visualGroup(),archive);
             out.writeArrayPropertyStart("steps");
             long lastCheck=System.nanoTime();
-            for(var step:archive.events()){
+            for(var row:(List<?>)archive.get("steps")){
                 if(task!=null&&System.nanoTime()-lastCheck>=TimeUnit.MILLISECONDS.toNanos(500)){
                     if(!rendering(task))throw new java.util.concurrent.CancellationException();
                     lastCheck=System.nanoTime();
                 }
                 out.writeStartObject();
-                ObjectNode node=json.valueToTree(step);
+                ObjectNode node=row instanceof ObjectNode object?object:json.valueToTree(row);
                 node.remove("sourceIp");
                 for(var property:node.properties())out.writePOJOProperty(property.getKey(),property.getValue());
-                if(step.type().equals("observation")){
-                    if(step.charge()==null||step.charge().activity().equals("survey")){
-                        var end=new WorldStore.Coordinates(step.lat(),step.lon());
-                        var journey=ReplayJourney.between(site,end,step.move(),game.world().station().surface());
-                        site=end;
-                        if(journey!=null)writeJourney(out,game,step.t(),journey,opening,task);
-                    }
-                    out.writePOJOProperty("stars",archives.frame(id,step.step(),game.world()));
+                if("observation".equals(node.path("type").asString())){
+                    String run=match?node.path("runId").asString():id;
+                    int local=node.path(match?"runStep":"step").asInt();
+                    var journey=film.journeys().get(node.path("step").asInt());
+                    if(journey!=null)writeJourney(out,game,node.path("t").asDouble(),journey,opening,task);
+                    out.writePOJOProperty("stars",archives.frame(run,local,game.world()));
                 }
                 out.writeEndObject();
             }
             out.writeEndArray();out.writeEndObject();
+        }
+    }
+    private void writePortrait(tools.jackson.core.JsonGenerator out,String group,Map<String,Object> actor)throws IOException{
+        var model=observerPortraitModel(group,(String)actor.get("modelFamily"),(String)actor.get("model"));
+        if(model==null)return;
+        String ref=portraits.resolve(group,model);var portrait=portraits.image(ref);
+        if(portrait.exists()){
+            out.writeStringProperty("observerPortraitRef",ref);out.writePOJOProperty("observerPortrait",portrait.getContentAsByteArray());
         }
     }
     private void writeJourney(tools.jackson.core.JsonGenerator out,WorldStore.Game game,double t,ReplayJourney journey,

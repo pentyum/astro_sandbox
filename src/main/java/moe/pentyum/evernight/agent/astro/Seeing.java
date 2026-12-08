@@ -1,11 +1,24 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.util.Random;
+import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import static java.lang.Math.*;
 
 /** Site climatology at zenith and 500 nm. Coordinates are fixed to the surface, not the sky. */
 final class Seeing {
-    record Config(double correlationDeg,double medianArcsec,double logScatter,double escapeThresholdKms){}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Config(double correlationDeg,double medianArcsec,double logScatter,Double escapeThresholdKms,Thermal thermal){
+        Config {
+            if((thermal==null)==(escapeThresholdKms==null))throw new IllegalArgumentException("需要唯一的大气判定模型");
+        }
+    }
+    record Thermal(double temperatureFactor,double maxEscapeFluxPpm){}
+    private static final double ATOMIC_MASS_KG=1.66053906892e-27, BOLTZMANN=1.380649e-23;
+    record Gas(String symbol,String name,double massU){}
+    static final List<Gas> GASES=List.of(new Gas("H₂","氢气",2.01588),new Gas("He","氦气",4.002602),
+            new Gas("N₂","氮气",28.0134),new Gas("O₂","氧气",31.9988),new Gas("CO₂","二氧化碳",44.0095));
+    record GasResult(Gas gas,Double lambda,double escapeFluxPpm,boolean retained){}
     private static final int MODES=96;
     private static final double REFERENCE_FWHM_ARCSEC=toDegrees(1.028*500e-9/.1)*3600; // 100 mm
 
@@ -24,13 +37,43 @@ final class Seeing {
         }
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Atmosphere(double gmKm3s2,double radiusKm,double escapeKms,Double thresholdKms,
+                      Double referenceK,Double exobaseK,List<GasResult> gases,boolean present){}
+
+    // Jeans flux divided by the total outward Maxwellian number flux at the same temperature.
+    static GasResult retention(Gas gas,double escapeKms,double temperatureK,double maxFluxPpm){
+        double speed=escapeKms*1000;
+        double lambda=speed==0?0:gas.massU()*ATOMIC_MASS_KG*speed*speed/(2*BOLTZMANN*temperatureK);
+        double ppm=Double.isInfinite(lambda)?0:1e6*exp(log1p(lambda)-lambda);
+        return new GasResult(gas,Double.isInfinite(lambda)?null:lambda,ppm,ppm<=maxFluxPpm);
+    }
+
+    static Atmosphere atmosphere(WorldStore.Game game){
+        var body=game.world().station();
+        var config=game.rule().seeing();
+        if(config==null||game.world().isEarth(body.key())||body.star())return null;
+        double speed=body.escapeKms();
+        double gm=SystemModel.GM_EARTH*body.massEarth(),radius=body.surface().volumeRadius();
+        if(config.thermal()==null){
+            double cutoff=config.escapeThresholdKms();
+            return new Atmosphere(gm,radius,speed,cutoff,null,null,null,speed>=cutoff);
+        }
+        var thermal=config.thermal();
+        double reference=game.referenceTemperaturesK().get(body.key());
+        double temperature=reference*thermal.temperatureFactor();
+        var gases=GASES.stream().map(gas->retention(gas,speed,temperature,thermal.maxEscapeFluxPpm())).toList();
+        return new Atmosphere(gm,radius,speed,null,reference,temperature,gases,gases.stream().anyMatch(GasResult::retained));
+    }
+
     private static Field field(WorldStore.Game game){
         Config config=game.rule().seeing();
         if(config==null)return null;
         var world=game.world();
-        if(world.isEarth(world.stationKey()))return null; // Earth is available for free browsing only.
         var body=world.station();
-        if(body.star()||body.escapeKms()<config.escapeThresholdKms)return new Field(0,0,0,new Mode[0],body.surface());
+        var assessment=atmosphere(game);
+        if(assessment==null)return null;
+        if(!assessment.present())return new Field(0,0,0,new Mode[0],body.surface());
         if(config.logScatter==0)return new Field(config.medianArcsec,0,0,new Mode[0],body.surface());
 
         // Random Fourier features for an isotropic Gaussian covariance on the unit sphere.

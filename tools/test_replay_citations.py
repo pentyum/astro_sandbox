@@ -12,6 +12,16 @@ def observation(step, lat, lon, stars, **kw):
 
 
 class ReplayCitationsTest(unittest.TestCase):
+    def test_pvp_movement_announces_the_actual_seat_in_action_order(self):
+        roster={run:dict(agentName="巡天",harness="H",model="M",playerNumber=seat)
+                for run,seat in (("first",1),("second",2))}
+        def move(run,bearing,km):
+            return observation(1,4,8,[],runId=run,move=dict(bearingDeg=bearing,distanceKm=km))
+        steps=[move("second",45,12.5),move("first",-12.5,3),move("second",180,0)]
+        pages,_=storyboard(dict(participants=roster,steps=steps,stationRule=dict(lat=4,lon=8)))
+        spoken=[(p.actor,p.speech) for p in pages if p.heading=="观测站移动"]
+        self.assertEqual([("second","2号向东北方向移动了12.5千米。"),("first","1号向北偏西12.5度方向移动了3千米。")],spoken)
+
     def test_spoken_order_pages_and_sky_identity(self):
         a = dict(ref="A", name="甲", az=0, alt=51, number="1.7")
         b = dict(ref="B", name="乙", az=179, alt=50, number="1.8")

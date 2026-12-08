@@ -161,6 +161,7 @@ final class RunJournal {
         var registered=new LinkedHashMap<String,Object>(Map.of("runId",id,"name",name,"harness",harness,"model",model,"stationRule",publicRule,
                 "rulebook",AgentRulebook.read(publicRule,"overview")));
         if(rule.management()!=null)registered.put("operations",ObservatoryBusiness.State.initial(rule).view(rule.management(),BigDecimal.ZERO));
+        if(rule.management()!=null && rule.management().competitive())registered.put("archiveId",pvp.gameOf(id));
         new Cost(BigDecimal.ZERO,rule.timeForwardOnly()?0d:null,rule.management()==null?null:BigDecimal.ZERO).putInto(registered);
         return registered;
     }
@@ -187,6 +188,7 @@ final class RunJournal {
         return tx.execute(ignored->{
             Entry e=entry(runId,false);var cost=cost(e.id);var rule=store.runWorld(e.world).rule();
             var status=new LinkedHashMap<String,Object>(Map.of("runId",e.id,"name",e.name,"harness",e.harness,"model",e.model,"steps",e.steps,"status",e.finished?"finished":"active","stationRule",rule.forAgent()));
+            if(rule.management()!=null&&rule.management().competitive())status.put("archiveId",pvp.gameOf(runId));
             putOperations(status,runId,rule,cost);
             cost.putInto(status);return status;
         });
@@ -205,6 +207,13 @@ final class RunJournal {
         result.put("operations",summary);
     }
     WorldStore.Game gameForRun(String run){return store.runWorld(entry(run,false).world());}
+    boolean privateLiveRun(String run){return pvp.ongoingRun(run);}
+    boolean matchParticipant(String id,long uid){
+        return Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM observatory_pvp p JOIN observatory_game g ON g.id=p.game_id
+             JOIN observatory_run r USING(owner_hash) JOIN observatory_run_account a ON a.run_id=r.id
+             WHERE p.game_id=? AND a.user_id=?)""",Boolean.class,id,uid));
+    }
     long ownerOf(String id){
         return db.queryForList("SELECT user_id FROM observatory_run_account WHERE run_id=?",Long.class,id).stream().findFirst().orElseThrow(Accounts::missing);
     }

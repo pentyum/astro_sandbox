@@ -41,7 +41,7 @@
 .roster-entry[aria-pressed=true]{border-color:var(--aqua);box-shadow:inset 3px 0 0 var(--aqua);background:#1e3037}
 .roster-identity{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:9px}
 .roster-name{display:grid;gap:2px;line-height:1.3}.roster-entry small{font-size:.75rem;color:var(--muted)}.roster-entry .roster-step{color:var(--aqua)}
-.model-icon{width:32px;height:32px;display:grid;place-items:center;border-radius:7px;background:#111b26;color:#bfdbde;font:bold .79rem monospace}
+.model-icon{position:relative;width:32px;height:32px;display:grid;place-items:center;border-radius:7px;background:#111b26;color:#bfdbde;font:bold .79rem monospace}
 .model-icon img{width:26px;height:26px;object-fit:contain}
 .roster-fields{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:4px 10px;font-size:.83rem;line-height:1.4}
 .roster-fields small{white-space:nowrap}.roster-address,.roster-metrics b,.roster-id{font-variant-numeric:tabular-nums}
@@ -178,3 +178,6 @@
 .pvp-feed{list-style:none;margin:.5rem 0;padding:0;max-height:19rem;overflow:auto}
 .pvp-feed li{padding:.45rem 0;border-bottom:1px solid #ffffff20;overflow-wrap:anywhere}
 .pvp-panel p,.pvp-panel summary{overflow-wrap:anywhere}
+
+.model-icon .player-number{position:absolute;right:-3px;bottom:-3px;min-width:16px;padding:0 2px;box-sizing:border-box;border:1px solid #112228;border-radius:4px;background:#9de9e0;color:#10191c;font:bold 12px/15px monospace;text-align:center}
+.model-icon.archive-model{display:inline-grid;vertical-align:middle;margin:.25rem .3rem .25rem 0}

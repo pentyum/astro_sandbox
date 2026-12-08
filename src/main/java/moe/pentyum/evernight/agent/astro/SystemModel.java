@@ -122,4 +122,23 @@ final class SystemModel {
     static double temp(double fluxInEarthUnits,double bond,double greenhouse){
         return 278.3299*pow(max(0,fluxInEarthUnits*(1-bond)),.25)+greenhouse;
     }
+
+    // Freeze a solid body's reference temperature at epoch zero. Short shadows do not cool its exobase.
+    static Map<String,Double> referenceTemperatures(World world,Stars.Star host){
+        var positions=states(world,host,0);
+        var stars=world.bodies.stream().filter(Body::star).toList();
+        var temperatures=new LinkedHashMap<String,Double>();
+        for(var body:world.bodies){
+            if(body.star())continue;
+            double flux=0;
+            for(var star:stars){
+                double distance=positions.get(star.key).p.sub(positions.get(body.key).p).len();
+                flux+=star.luminosity*pow(AU_KM/distance,2);
+            }
+            double temperature=temp(flux,body.bond,body.greenhouse);
+            if(!Double.isFinite(temperature))throw WorldFactory.bad("开局星体间距无法计算参考表温");
+            temperatures.put(body.key,temperature);
+        }
+        return Map.copyOf(temperatures);
+    }
 }

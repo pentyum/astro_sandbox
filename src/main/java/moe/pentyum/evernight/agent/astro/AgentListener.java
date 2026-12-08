@@ -66,14 +66,21 @@ class AgentListener {
                     if(!same.equals(origin)&&!origin.equals(publicOrigin)&&!sameOriginBrowser){res.setStatus(403);return;}
                 }
                 if(read&&(path.equals("/")||path.equals("/index.html"))){redirect(res,user==null?"/observe":"/watch");return;}
+                if(user!=null && read && LIVE.matcher(path).matches()){
+                    String target=path.substring("/api/watch/runs/".length()).split("/",2)[0];
+                    if(journal.privateLiveRun(target)&&journal.ownerOf(target)!=user.id()){res.sendError(403);return;}
+                }
                 boolean memberRoute=(read&&(SPECTATOR_READ.contains(path)||PVP_VIEW.matcher(path).matches()||GAME_RUNS.matcher(path).matches()||LIVE.matcher(path).matches()||MODEL_ICON.matcher(path).matches()
                     ||Set.of("/account","/account.js","/api/account/keys","/archives","/archives.js","/site-globe.js","/search-picker.js","/api/archives","/api/video-queue","/api/account/tts","/api/account/visual-groups").contains(path)))
                     ||(post&&(GAME_ACTION.matcher(path).matches()||Set.of("/api/watch/games","/api/account/keys","/api/account/tts/server","/api/account/tts/cloud-key").contains(path)))
                     ||("DELETE".equals(method)&&CANCEL_VIDEO.matcher(path).matches())||KEY_ACTION.matcher(path).matches();
                 Matcher archive=ARCHIVE.matcher(path);
+                if(user!=null && read && archive.matches() && journal.privateLiveRun(archive.group(1))
+                        && journal.ownerOf(archive.group(1))!=user.id()){res.sendError(403);return;}
                 boolean archiveAccess=false;
                 if(user!=null&&!admin&&archive.matches()&&(read||post&&"/video".equals(archive.group(2)))){
-                    try{archiveAccess=journal.ownerOf(archive.group(1))==user.id();}
+                    archiveAccess=journal.matchParticipant(archive.group(1),user.id());
+                    if(!archiveAccess)try{archiveAccess=journal.ownerOf(archive.group(1))==user.id();}
                     catch(org.springframework.web.server.ResponseStatusException missing){archiveAccess=false;}
                 }
                 if(agentRoute||admin||login||sessionExit||read&&PUBLIC_READ.contains(path)||user!=null&&(memberRoute||archiveAccess)){

@@ -1,6 +1,6 @@
 import unittest
 from replay_style import font
-from render_replay import exposure_caption, model_icon, observation_time, opening_pages, rule_narration, storyboard
+from render_replay import exposure_caption, model_icon, observation_time, schedule_time, opening_pages, rule_narration, storyboard
 
 
 class ReplayTitleTest(unittest.TestCase):
@@ -21,6 +21,18 @@ class ReplayTitleTest(unittest.TestCase):
                                 (59.9997,"1 分钟"),(-7200,"−2 小时"),(90061.25,"1 天 1 小时 1 分钟 1.25 秒"),
                                 (None,"—")):
             self.assertEqual(observation_time(value), expected)
+
+    def test_scheduling_clock_shows_completed_seconds_and_accumulates_hours(self):
+        for t,label in ((None,"—"),(0,"00:00:00"),(60003.999,"16:40:03"),(86400,"24:00:00"),(360001,"100:00:01")):
+            self.assertEqual(schedule_time(t),label)
+
+    def test_player_badge_changes_only_the_lower_right_of_the_icon(self):
+        base=model_icon("openai","GPT")
+        one=model_icon("openai","GPT",1)
+        two=model_icon("openai","GPT",2)
+        self.assertEqual(base.crop((0,0,48,28)).tobytes(),one.crop((0,0,48,28)).tobytes())
+        self.assertNotEqual(one.crop((24,28,48,48)).tobytes(),two.crop((24,28,48,48)).tobytes())
+        self.assertEqual(base.tobytes(),model_icon("openai","GPT").tobytes())
 
     def test_elapsed_exposure_is_per_observation_even_with_several_pages_or_an_older_sky(self):
         obs = {"type":"observation","stars":[]}

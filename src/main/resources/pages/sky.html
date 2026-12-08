@@ -30,7 +30,8 @@
 <span class="roster-identity"><span class="model-icon" aria-hidden="true">
 <template x-if="r.badge.icon"><img alt="" width="26" height="26" :src="'/vendor/model-icons/'+r.badge.icon+'.png'"></template>
 <template x-if="!r.badge.icon"><span x-text="r.badge.initials"></span></template>
-</span><span class="roster-name"><strong x-text="r.agentName"></strong><small class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></small></span></span>
+<template x-if="r.playerNumber"><span class="player-number" x-text="r.playerNumber"></span></template>
+</span><span class="roster-name"><strong :aria-label="r.playerNumber?r.playerNumber+'号玩家 '+r.agentName:null" x-text="r.agentName"></strong><small class="roster-step" x-text="r.steps?'第 '+r.steps+' 步 · '+kind(r.lastType):'等待首步'"></small></span></span>
 <span class="roster-fields"><small>模型</small><span x-text="r.model||'未记录'"></span>
 <small>Harness</small><span x-text="r.harness||'未记录'"></span>
 <small title="最近一次提交的来源 IP，首次提交前显示登记 IP">来源 IP</small><span class="roster-address" x-text="r.sourceIp||'未记录'"></span></span>
@@ -43,12 +44,12 @@
 </button></li></template></ul>
 <p class="note" x-show="!runs.length">当前没有 Agent 正在观测。</p></section>
 <template x-if="matchRoom"><section class="sidecard pvp-panel"><h3>经营对抗赛</h3>
-<p x-text="matchStage(matchRoom.stage)+' · T+'+formatDuration(matchRoom.time)+' · '+matchRoom.players.length+' 位参赛者'"></p>
+<p x-text="matchStage(matchRoom.stage)+' · T+'+formatScheduleTime(matchRoom.time)+' · '+matchRoom.players.length+' 位参赛者'"></p>
 <p x-show="matchRoom.stage==='lobby'" class="note">至少两人登记后，创建者或管理员可以开始比赛。</p>
 <button class="primary" x-show="matchRoom.canStart" :disabled="busy" @click="startCompetition()">开始比赛</button>
 <template x-if="matchRoom.stage!=='lobby'"><p x-text="'阶段 '+matchRoom.phase+' · '+matchRoom.players.filter(p=>p.active).length+' 人持有行动权'"></p></template>
 <details><summary x-text="'台址与订单 · '+matchRoom.sites.length+' 个台址'"></summary>
-<template x-for="s in matchRoom.sites" :key="s.site"><p x-text="(matchRoom.players.find(p=>p.id===s.owner)?.name||s.owner)+' · '+s.telescope.name+' · '+s.reserved.length+' 笔预约'"></p></template>
+<template x-for="s in matchRoom.sites" :key="s.site"><p x-text="s.label+' · '+s.telescope.name+' · '+s.reserved.length+' 笔预约'"></p></template>
 <template x-for="o in matchRoom.orders" :key="o.id"><p x-text="(o.state==='quoted'?'报价':'申请')+' · '+matchLeaseText(o)"></p></template></details>
 <details open><summary>赛况与通信</summary><ul class="pvp-feed"><template x-for="(e,i) in matchEvents.slice().reverse()" :key="i"><li x-text="matchEventText(e,matchRoom.players)"></li></template></ul></details></section></template>
 <section class="sidecard game-rules" x-show="gameId" x-cloak aria-labelledby="game-rules-heading">
@@ -57,13 +58,13 @@
 <p class="note" x-show="!gameRule" x-text="error?'暂未取得本局规则':'正在读取规则…'"></p></section>
 <section class="sidecard" x-show="run || event" x-cloak><h3 x-text="event?'第 '+event.step+' 步 · '+kind(event.type):'等待首次提交'"></h3><template x-for="line in lines()" :key="line[0]"><div><b x-text="line[0]"></b><p class="live-step" x-text="line[1]"></p></div></template><p class="note" x-show="run" x-text="'站点 '+lat+'°, '+lon+'° · 观测时刻 '+formatObservationTime(t)"></p></section></div></template>
 <template x-if="!god"><div class="role-controls" x-sky-controls="observer"><template x-if="runId && matchState"><section class="sidecard pvp-panel"><h3>我的对抗回合</h3>
-<p x-text="matchStage(matchState.stage)+' · T+'+formatDuration(matchState.time)+(matchState.phase?' · 阶段 '+matchState.phase:'')"></p>
+<p x-text="matchStage(matchState.stage)+' · T+'+formatScheduleTime(matchState.time)+(matchState.phase?' · 阶段 '+matchState.phase:'')"></p>
 <p x-text="'可用经费 '+(matchState.funds.available??'不限')+' · 预约占用 '+matchState.funds.reserved+' · 租金收入 '+matchState.funds.rentIncome"></p>
 <details open><summary>收件箱</summary><ul class="pvp-feed"><template x-for="(e,i) in matchFeed.slice().reverse()" :key="i"><li x-text="matchEventText(e,matchState.players)"></li></template></ul></details>
-<details><summary>台址与预约</summary><template x-for="s in matchState.sites" :key="s.site"><p x-text="(matchState.players.find(p=>p.id===s.owner)?.name||s.owner)+' · '+s.telescope.name+' · '+(s.reserved.map(b=>b.start+'–'+b.end+' s').join('、')||'空闲')"></p></template></details>
+<details><summary>台址与预约</summary><template x-for="s in matchState.sites" :key="s.site"><p x-text="s.label+' · '+s.telescope.name+' · '+(s.reserved.map(b=>b.start+'–'+b.end+' s').join('、')||'空闲')"></p></template></details>
 <details><summary>通信与租务</summary><form @submit.prevent="placeMatchOrder()"><label>操作<select x-model="matchOrder" @change="matchLease=''"><option value="broadcast">广播</option><option value="private">私信</option><option value="request">申请租用</option><option value="quote">报价</option><option value="reject">拒绝</option><option value="accept">接受报价</option><option value="cancel">撤销自用预约</option></select></label>
 <label x-show="matchOrder==='private'">收件人<select x-model="matchTarget"><option value="">请选择</option><template x-for="p in matchState.players.filter(p=>p.id!==runId && !p.finished)" :key="p.id"><option :value="p.id" x-text="p.name"></option></template></select></label>
-<label x-show="matchOrder==='request'">台址<select x-model="matchSite"><option value="">请选择</option><template x-for="s in matchState.sites.filter(s=>s.owner!==runId)" :key="s.site"><option :value="s.site" x-text="s.telescope.name+' · '+s.site"></option></template></select></label>
+<label x-show="matchOrder==='request'">台址<select x-model="matchSite"><option value="">请选择</option><template x-for="s in matchState.sites.filter(s=>s.owner!==runId)" :key="s.site"><option :value="s.site" x-text="s.label+' · '+s.telescope.name"></option></template></select></label>
 <label x-show="['quote','reject','accept'].includes(matchOrder)">申请或报价<select x-model="matchLease"><option value="">请选择</option><template x-for="o in matchState.orders.filter(o=>matchOrder==='accept'?o.tenant===runId && o.state==='quoted':o.owner===runId)" :key="o.id"><option :value="o.id" x-text="o.id.slice(0,8)+' · '+(o.terms?.start??'待约定')+' s / '+(o.terms?.seconds??'待议')+' s · 租金 '+(o.price??o.bid??'待议')+' · 仪器费 '+(o.instrumentCost??'待议')"></option></template></select></label>
 <p class="note" x-show="['quote','reject','accept'].includes(matchOrder)" x-text="matchLeaseText(matchState.orders.find(o=>o.id===matchLease))"></p>
 <label x-show="matchOrder==='cancel'">预约<select x-model="matchBooking"><option value="">请选择</option><template x-for="b in matchState.bookings" :key="b.id"><option :value="b.id" x-text="b.id.slice(0,8)+' · '+b.start+'–'+b.end+' s'"></option></template></select></label>

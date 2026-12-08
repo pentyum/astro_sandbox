@@ -25,9 +25,19 @@ final class JournalApi {
     }
     @GetMapping(value="/archives",produces="text/html") ClassPathResource page(){return new ClassPathResource("pages/archives.html");}
     @GetMapping("/api/archives") Object archives(@RequestParam(defaultValue="all") String filter,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,@RequestParam(required=false) Long userId,HttpServletRequest req){
-        var user=Accounts.require(req);return archives.list(filter,q,page,user.admin()?userId:Long.valueOf(user.id()));
+        var user=Accounts.require(req);return archives.list(filter,q,page,user.admin()?userId:Long.valueOf(user.id()),user.id());
     }
-    @GetMapping("/api/archives/{id}") Object archive(@PathVariable UUID id){
+    @GetMapping("/api/archives/{id}") Object archive(@PathVariable UUID id,HttpServletRequest req){
+        if(archives.isMatch(id.toString())){
+            var user=Accounts.require(req);var group=archives.match(id.toString(),user);
+            @SuppressWarnings("unchecked")
+            var members=(Map<String,Map<String,Object>>)group.get("participants");
+            for(var member:members.entrySet())if(user.admin()||journal.ownerOf(member.getKey())==user.id())
+                member.getValue().put("hasCodeAudit",auditFiles.available(member.getKey()));
+            return group;
+        }
+        String match=archives.matchOf(id.toString());
+        if(match!=null)return Map.of("matchId",match);
         var archive=archives.archive(id.toString());
         archive.put("hasCodeAudit", auditFiles.available(id.toString()));
         return archive;
@@ -45,12 +55,15 @@ final class JournalApi {
         }
     }
     @GetMapping("/api/archives/{id}/frames/{step}") Object frame(@PathVariable UUID id,@PathVariable int step,
-            @RequestParam(required=false) String ref){
-        return ref==null?archives.frame(id.toString(),step):archives.frameTarget(id.toString(),step,ref);
+            @RequestParam(required=false) String ref,@RequestParam(required=false) String participant,HttpServletRequest req){
+        String run=archives.frameRun(id.toString(),participant,Accounts.require(req));
+        return ref==null?archives.frame(run,step):archives.frameTarget(run,step,ref);
     }
-    @GetMapping("/api/archives/{id}/steps/{step}/response") Object reply(@PathVariable UUID id,@PathVariable int step){return journal.savedReply(id.toString(),step);}
+    @GetMapping("/api/archives/{id}/steps/{step}/response") Object reply(@PathVariable UUID id,@PathVariable int step,@RequestParam(required=false) String participant,HttpServletRequest req){
+        return journal.savedReply(archives.frameRun(id.toString(),participant,Accounts.require(req)),step);
+    }
     record Filing(boolean archived){}
-    @PatchMapping("/api/archives/{id}") Filing file(@PathVariable UUID id,@RequestBody Filing value){journal.file(id.toString(),value.archived);return value;}
+    @PatchMapping("/api/archives/{id}") Filing file(@PathVariable UUID id,@RequestBody Filing value){if(archives.isMatch(id.toString()))archives.fileMatch(id.toString(),value.archived);else journal.file(id.toString(),value.archived);return value;}
     @PatchMapping("/api/archives/{id}/identity")
     RunJournal.RunIdentity editIdentity(@PathVariable UUID id,@RequestBody RunJournal.RunIdentity changes){
         return journal.editIdentity(id.toString(),changes);

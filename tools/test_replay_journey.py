@@ -1,10 +1,12 @@
 import math
 import unittest
+import io
+import wave
 from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from render_replay import MAP, StationJourney, storyboard
+from render_replay import HZ, MAP, Page, StationJourney, append_audio, audio_timeline, storyboard
 from replay_canvas import Camera, web_canvas
 
 
@@ -35,6 +37,41 @@ class StationJourneyTest(unittest.TestCase):
         self.assertEqual((observation.sky.step,observation.sky.radius),(2,5))
         legacy,_=storyboard({"steps":[row]})
         self.assertTrue(all(p.sky is None for p in legacy if p.speaker=="narrator"))
+
+    def test_page_turns_and_route_use_the_actual_voice_sample_clock(self):
+        route=StationJourney(record(frame(0,0),frame(0,30),math.pi/6),count(-1,-1))
+        pages=[Page(0,0,"opening","开场",["开场"],"开场",None),
+               Page(1,1,"observation","移动",["第一句"],"第一句",None,journey=route),
+               Page(1,1,"observation","移动",["第二句"],"第二句",None,journey=route),
+               Page(1,1,"observation","观测",["观测"],"观测",None)]
+        with TemporaryDirectory() as d:
+            voices=[]
+            lengths=(1000,HZ+10,2*HZ-27,1000)
+            for i,n in enumerate(lengths):
+                path=Path(d)/f"{i}.wav"
+                with wave.open(str(path),"wb") as w:
+                    w.setparams((1,2,HZ,0,"NONE","not compressed"));w.writeframes(b"\x01\x00"*n)
+                voices.append(path)
+            for fps in (15,20,30):
+                slots=audio_timeline(pages,voices,fps,.85)
+                clock=slots[1].movement;spf=HZ//fps
+                self.assertIs(clock,slots[2].movement)
+                self.assertIsNone(slots[0].movement);self.assertIsNone(slots[-1].movement)
+                self.assertEqual(clock.first,slots[1].first)
+                self.assertEqual(clock.depart*spf,slots[1].first*spf+slots[1].lead_samples)
+                self.assertEqual(slots[2].lead_samples,0)
+                self.assertGreater(clock.progress(slots[2].first),0)
+                self.assertLess(clock.progress(slots[2].first),1)
+                self.assertTrue(0<=clock.arrive*spf-(slots[2].first*spf+lengths[2])<spf)
+                self.assertEqual(clock.last+1,slots[3].first)
+                self.assertEqual(clock.first+1,slots[3].first-slots[3].spin_offset)
+                track=io.BytesIO()
+                for slot,voice in zip(slots,voices):
+                    append_audio(voice,track,slot,fps)
+                pcm=track.getvalue()
+                self.assertFalse(any(pcm[clock.first*spf*2:clock.depart*spf*2]))
+                self.assertEqual(pcm[clock.depart*spf*2],1)
+                self.assertFalse(any(pcm[clock.arrive*spf*2:slots[3].first*spf*2]))
 
     def test_directed_route_crossing_north_pole_and_multi_lap(self):
         length=math.radians(155.951724)

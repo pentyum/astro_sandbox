@@ -94,9 +94,13 @@ class WorldStore {
         }
         boolean allowStationMove(){return movementMode!=Movement.fixed;}
         StationRule forNewMatch(){
-            if(management==null)return this;
-            return new StationRule(Movement.surface,lat,lon,true,false,false,photometricNoise,fluxNoisePercent,
-                    allowWebSearch,revealLandingScope,landingScope,astrometricNoise,astrometrySigmaArcsec,management,seeing);
+            var model=seeing;
+            if(model!=null && model.thermal()==null)
+                model=new Seeing.Config(model.correlationDeg(),model.medianArcsec(),model.logScatter(),null,ObservationRules.thermal(null));
+            if(management==null && model==seeing)return this;
+            return new StationRule(management==null?movementMode:Movement.surface,lat,lon,management!=null||timeForwardOnly,
+                    management==null&&revealStartCoordinates,management==null&&allowDaylightObservation,photometricNoise,fluxNoisePercent,
+                    allowWebSearch,revealLandingScope,landingScope,astrometricNoise,astrometrySigmaArcsec,management,model);
         }
         AgentRule forAgent(){
             return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,
@@ -138,8 +142,8 @@ class WorldStore {
             return new Coordinates(latitude, longitude);
         }
     }
-    record Game(World world, StationRule rule,String gameVersion) {
-        Game(World world,StationRule rule){this(world,rule,null);}
+    record Game(World world, StationRule rule,String gameVersion,Map<String,Double> referenceTemperaturesK) {
+        Game(World world,StationRule rule){this(world,rule,null,Map.of());}
     }
     StationRule newRule(WorldFactory.Options opts) {
         double lat = Math.toDegrees(Math.asin(2*rng.nextDouble()-1));
@@ -178,6 +182,7 @@ class WorldStore {
         // A new room cloned from a historical archive gets today's mode constraints.
         rule=rule.forNewMatch();
         ObjectNode snapshot=json.valueToTree(w);
+        if(rule.seeing()!=null)snapshot.set("referenceTemperaturesK",json.valueToTree(factory.referenceTemperatures(w)));
         snapshot.put("gameVersion",version);
         snapshot.set("stationRule",json.valueToTree(rule));
         String owner=token(),password=listed?token():owner;
@@ -228,7 +233,9 @@ class WorldStore {
         Objects.requireNonNull(rule.movementMode(),"对局缺少移动规则");
         String gameVersion=node.path("gameVersion").asString(null);
         node.remove("gameVersion");node.remove("stationRule");
-        return new Game(factory.withStellarData(json.treeToValue(node,World.class)),rule,gameVersion);
+        var stored=node.remove("referenceTemperaturesK");
+        Map<String,Double> temperatures=stored==null?Map.of():json.treeToValue(stored,new tools.jackson.core.type.TypeReference<Map<String,Double>>(){});
+        return new Game(factory.withStellarData(json.treeToValue(node,World.class)),rule,gameVersion,Map.copyOf(temperatures));
     }
     private static ResponseStatusException denied(){return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"需要该局对应的访问密钥");}
 }

@@ -68,9 +68,11 @@ class Canvas:
             "arguments": [{"value": film}, {"value": size}]
         }))
 
-    def globe_frames(self, step, start, frames, fps, moving=False):
+    def globe_frames(self, step, start, frames, fps, moving=False, position=None, clock=None, spin_offset=0):
         for offset in range(0, frames, 12):
-            images = self.call("globes", step, start+offset, min(12, frames-offset), fps, moving)
+            count=min(12,frames-offset)
+            sites=[position(offset+i) for i in range(count)] if position else None
+            images = self.call("globes", step, start+offset, count, fps, moving, sites, clock, spin_offset)
             for data in images:
                 with Image.open(BytesIO(base64.b64decode(data))) as image:
                     yield image.convert("RGBA")

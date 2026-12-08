@@ -15,9 +15,9 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 final class WorldFactory {
     record Options(String area,String target,Boolean realOnly,String host,Boolean timeForwardOnly,
                    WorldStore.Movement movementMode,Boolean revealStartCoordinates,Boolean allowDaylightObservation,
-                   Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing,Boolean allowWebSearch,Boolean revealLandingScope, String gameMode,Boolean astrometricNoise,Double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Boolean seeingEnabled,Double seeingCorrelationDeg,Double seeingMedianArcsec,Double seeingLogScatter,Double seeingEscapeKms){
+                   Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing,Boolean allowWebSearch,Boolean revealLandingScope, String gameMode,Boolean astrometricNoise,Double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Boolean seeingEnabled,Double seeingCorrelationDeg,Double seeingMedianArcsec,Double seeingLogScatter,Double seeingTemperatureFactor,Double seeingMaxEscapeFluxPpm){
         Options(String area,String target,Boolean realOnly,String host,WorldStore.Movement movement,Boolean forward){
-            this(area,target,realOnly,host,forward,movement,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
+            this(area,target,realOnly,host,forward,movement,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
         }
     }
     private final Stars stars;
@@ -121,6 +121,9 @@ final class WorldFactory {
         if(s.sun)return "太阳系";
         if(confirmed.containsKey(s.key))return confirmed.get(s.key).get(0).get("hostname");
         return s.hip>0?"HIP "+s.hip:"Gaia DR3 "+s.key;
+    }
+    Map<String,Double> referenceTemperatures(World w){
+        return SystemModel.referenceTemperatures(w,stars.keys.get(w.hostKey()));
     }
     // Worlds store the planet population and stable local keys. Stellar data come from the shared catalogue.
     World withStellarData(World w){

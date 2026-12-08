@@ -128,6 +128,43 @@ class OperationsTest(unittest.TestCase):
         classic = opening_pages({"stationRule":{"seeing":seeing}},None)
         self.assertIn("12.5度","".join(p.speech for p in classic))
 
+    def test_airless_scene_uses_only_requested_line_and_formula(self):
+        atmosphere=dict(present=False,gmKm3s2=4902.8,radiusKm=1737.4,escapeKms=2.3757,thresholdKms=5)
+        job={"stationRule":{"seeing":{"correlationDeg":10,"logScatter":.3,"medianArcsec":1.5,"escapeThresholdKms":5}},"atmosphere":atmosphere}
+        cards=[p for p in opening_pages(job,None) if p.seeing_map]
+        self.assertEqual([p.speech for p in cards],["经过计算，本星球没有大气，因此不考虑视宁度"])
+        with patch("replay_seeing.write", wraps=write) as labels:
+            overlay(cards[0],job,1,0,1,None)
+        text=" ".join(call.args[3] for call in labels.call_args_list)
+        self.assertIn("√(2GM / R)",text)
+        self.assertIn("2.3757 km/s < 大气阈值 5 km/s",text)
+        self.assertNotIn("投影",text)
+
+    def test_jeans_scene_uses_recorded_results_and_only_maps_retained_atmospheres(self):
+        rule=dict(correlationDeg=10,logScatter=.3,medianArcsec=1.5,thermal=dict(temperatureFactor=4,maxEscapeFluxPpm=1))
+        names=[("氢气","H₂"),("氦气","He"),("氮气","N₂"),("氧气","O₂"),("二氧化碳","CO₂")]
+        gases=[dict(gas=dict(name=n,symbol=s,massU=i+2),retained=False,escapeFluxPpm=5.25,**{"lambda":0.9}) for i,(n,s) in enumerate(names)]
+        atmosphere=dict(gmKm3s2=4902.8,radiusKm=1737.4,escapeKms=2.3757,referenceK=240,exobaseK=960,gases=gases)
+        for present in (False,True):
+            atmosphere["present"]=gases[-1]["retained"]=present
+            gases[-1]["escapeFluxPpm"]=0 if present else 2.75
+            job=dict(stationRule=dict(seeing=rule),atmosphere=atmosphere)
+            if present:
+                job["seeingMap"]=dict(width=1,height=1,levels="AA==",minimum=1.5,maximum=1.5)
+            cards=[p for p in opening_pages(job,None) if p.seeing_map]
+            self.assertEqual("大气判定",cards[0].heading)
+            if present:
+                self.assertIn("可以保留二氧化碳",cards[0].speech)
+                self.assertEqual("视宁度分布",cards[1].heading)
+            else:
+                self.assertEqual([p.speech for p in cards],["经过计算，本星球没有大气，因此不考虑视宁度"])
+            with patch("replay_seeing.write",wraps=write) as labels:
+                overlay(cards[0],job,1,0,1,None)
+            visible=" ".join(c.args[3] for c in labels.call_args_list)
+            for item in ("960 K","λ","5.25","1 ppm",*(n for n,_ in names)):
+                self.assertIn(item,visible)
+            self.assertNotIn("投影",visible)
+
     def test_mollweide_grid_and_equatorial_scale_match_surface_angles(self):
         self.assertAlmostEqual(mollweide(0,90)[0],.5)
         self.assertEqual(mollweide(90,120),(0.,1.))

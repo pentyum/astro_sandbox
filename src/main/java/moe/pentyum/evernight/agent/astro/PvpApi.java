@@ -19,9 +19,7 @@ final class PvpApi {
         return match.watch(id.toString(),Accounts.require(req),after);
     }
     @GetMapping("/api/archives/{id}/pvp") Object history(@PathVariable UUID id,@RequestParam(defaultValue="0") int after,HttpServletRequest req){
-        var user=Accounts.require(req);String run=id.toString();
-        if(!user.admin() && journal.ownerOf(run)!=user.id())throw Accounts.forbidden();
-        return match.history(run,after,user.admin());
+        return match.archiveHistory(id.toString(),after,Accounts.require(req));
     }
     @PostMapping(value="/api/agent/pvp",consumes="application/json") Object submit(@RequestHeader("Authorization") String auth,
             @RequestHeader("X-Astro-Run") String run,@RequestHeader("Idempotency-Key") String key,HttpServletRequest req)throws IOException{

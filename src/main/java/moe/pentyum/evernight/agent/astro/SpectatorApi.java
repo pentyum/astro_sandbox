@@ -161,7 +161,7 @@ class SpectatorApi {
         var rule=base.rule();
         var browseRule=new WorldStore.StationRule(WorldStore.Movement.coordinates,rule.lat(),rule.lon(),false,
                 rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope(),rule.astrometricNoise(),rule.astrometrySigmaArcsec(),rule.management(),rule.seeing());
-        return new WorldStore.Game(siteWorld,browseRule,base.gameVersion());
+        return new WorldStore.Game(siteWorld,browseRule,base.gameVersion(),base.referenceTemperaturesK());
     }
     private Map<String,Object> snapshot(WorldStore.Game game,double t,double lat,double lon,RunJournal.Truth[] stars){
         var result=new LinkedHashMap<String,Object>();

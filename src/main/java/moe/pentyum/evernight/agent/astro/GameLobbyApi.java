@@ -111,7 +111,12 @@ final class GameLobbyApi {
     Object roster(@PathVariable UUID id,HttpServletRequest req){
         var room=store.room(id.toString(),false);
         room.requireOpen(WorldStore::closed);
-        return Map.of("runs",active(room.owner()),"remembered",room.accepts(cookie(req,id.toString())));
+        var agents=active(room.owner());
+        if(!agents.isEmpty() && journal.privateLiveRun((String)agents.getFirst().get("id"))){
+            var user=Accounts.require(req);
+            agents=agents.stream().filter(a->journal.ownerOf((String)a.get("id"))==user.id()).toList();
+        }
+        return Map.of("runs",agents,"remembered",room.accepts(cookie(req,id.toString())));
     }
     record KeyChoice(UUID keyId){}
     @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id,@RequestBody KeyChoice choice,HttpServletRequest req){

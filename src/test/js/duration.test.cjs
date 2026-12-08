@@ -17,3 +17,9 @@ test('benchmark times preserve milliseconds and roll over to minutes, hours and 
     assert.equal(clock.formatDuration(seconds),label,String(seconds));
   }
 });
+
+test('the scheduling clock keeps total hours and truncates fractional seconds',()=>{
+ for(const [seconds,display] of [[null,'—'],[0,'00:00:00'],[60003.999,'16:40:03'],[86400,'24:00:00'],[360001,'100:00:01']]){
+  assert.equal(clock.formatScheduleTime(seconds),display);
+ }
+});

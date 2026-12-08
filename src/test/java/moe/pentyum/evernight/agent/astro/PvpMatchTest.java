@@ -20,11 +20,12 @@ class PvpMatchTest {
     @Autowired PvpMatch match;
     @Autowired RunJournal journal;
     @Autowired RunArchives archives;
+    @Autowired ReplayVideo videos;
     @Autowired Sky sky;
     @Autowired Population population;
     @Autowired Accounts accounts;
     @Autowired JsonMapper json;
-    private String game;
+    private String game,password;
     private final Accounts.User creator=new Accounts.User(1,"创建者",false);
 
     private void room(){
@@ -37,11 +38,13 @@ class PvpMatchTest {
         var mars=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"mars",true,solar.backgroundExclusions(),solar.bodies());
         double night=0;
         for(int lon=0;lon<360;lon+=30)if(sky.locate(sky.context(mars,0,0,lon),"body:primary").alt_deg() < -45){night=lon;break;}
-        game=worlds.open(mars,ObservationRules.startingAt(options,0,night),creator.id()).gameId();
+        var opening=worlds.open(mars,ObservationRules.startingAt(options,0,night),creator.id());
+        game=opening.gameId();password=opening.gamePassword();
     }
-    private String join(String name){
-        var key=accounts.createKey(1,name);
-        var agent=accounts.agent("Bearer "+accounts.secret(1,key.id()));
+    private String join(String name){return join(name,1);}
+    private String join(String name,long uid){
+        var key=accounts.createKey(uid,name);
+        var agent=accounts.agent("Bearer "+accounts.secret(uid,key.id()));
         var r=journal.register(worlds.room(game,false).owner(),agent,"192.0.2.1",new RunJournal.Registration(name,"test","test"));
         return (String)r.get("runId");
     }
@@ -123,13 +126,92 @@ class PvpMatchTest {
         amount("10",((Map<?,?>)match.read(high,0).get("funds")).get("reserved"));
     }
 
+    @Test void oneArchiveAndMovieAcrossAccounts(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
+        room();
+        var second=accounts.signup("filmuser","test-replay-password",accounts.issueInvite(new Accounts.User(1,"admin",true)));
+        String a=join("甲"),b=join("乙",second.id());
+        match.start(game,creator);
+        for(String run:List.of(a,b)){
+            send(run,Map.of("type","action","action",Map.of("type","observation","thought","记录星空","reason","测量","radius",.01,"exposureSeconds",1)));
+            pass(run);
+        }
+        ready(a);ready(b);
+        var privateRoster=json.valueToTree(archives.match(game,second)).path("participants");
+        assertFalse(privateRoster.has(a));
+        assertEquals(2,privateRoster.path(b).path("playerNumber").asInt());
+        assertFalse(json.valueToTree(archives.match(game,creator)).path("participants").has(b));
+        assertThrows(ResponseStatusException.class,()->archives.frameRun(game,b,creator));
+        assertThrows(ResponseStatusException.class,()->videos.queue(game,false,null,creator.id()));
+        send(a,Map.of("type","private","to",b,"text","交换星图"));
+        pass(a);pass(b);match.tick(game);
+        journal.closeGame(game,password,"test");
+        assertThrows(ResponseStatusException.class,()->archives.match(game,new Accounts.User(999999,"未参赛",false)));
+        assertEquals(b,archives.frameRun(game,b,creator));
+        var group=json.valueToTree(archives.match(game,second));
+        assertEquals(2,group.path("participants").size());
+        var list=json.valueToTree(archives.list("all",game,0,second.id())).path("items");
+        assertEquals(1,list.size());assertEquals(game,list.get(0).path("id").asString());
+        assertEquals(2.0,group.path("totalExposureSeconds").asDouble());
+        var manifest=dir.resolve("match.json");videos.writeManifest(game,manifest);
+        var movie=json.readTree(manifest.toFile());
+        assertEquals(2,movie.path("participants").size());
+        assertEquals(1,movie.path("participants").path(a).path("playerNumber").asInt());
+        assertEquals(2,movie.path("participants").path(b).path("playerNumber").asInt());
+        int captures=0,messages=0;double clock=-1;
+        for(var scene:movie.path("steps")){
+            assertTrue(scene.path("clock").asDouble()>=clock);clock=scene.path("clock").asDouble();
+            if("observation".equals(scene.path("type").asString())){
+                assertEquals(1,scene.path("runStep").asInt());assertTrue(scene.has("stars"));captures++;
+            }
+            if("private".equals(scene.path("type").asString())&&scene.path("text").asString().contains("交换星图"))messages++;
+        }
+        assertEquals(2,captures);assertEquals(1,messages);
+        assertThrows(ResponseStatusException.class,()->videos.queue(a,false,null,creator.id()));
+        var queued=videos.queue(game,false,null,creator.id());
+        assertEquals(queued.taskId(),videos.queue(game,false,null,second.id()).taskId());
+        videos.cancel(UUID.fromString(queued.taskId()),creator);
+        assertEquals("cancelled",videos.status(game).status());
+    }
+
+    @Test void stationLettersAreLocalToTheOwner(){
+        var first=new PvpStore.Seat("A",42,1);var second=new PvpStore.Seat("B",42,2);
+        assertEquals("1:观测站a",first.siteLabel(1));assertEquals("2:观测站a",second.siteLabel(1));
+        assertEquals("1:观测站z",first.siteLabel(26));assertEquals("1:观测站aa",first.siteLabel(27));
+    }
+
+    @Test void identicalLocalCatalogueNumbersResolveToTheirOwnParticipants(){
+        room();
+        var g=worlds.runWorld(worlds.room(game,false).owner());
+        var host=sky.stars.keys.get(g.world().hostKey());
+        var capture=new RunJournal.Event(1,"observation","","","",3,0,0,0,45,1,8,1,List.of(),"","",true,null,
+                CatalogDetector.Band.G,BigDecimal.ONE,null,null);
+        var ref=new RunJournal.Reference(1,new CatalogNumber(1,1),"star:key","目标",0,45,3,List.of("#1.1"));
+        var report=new RunJournal.Event(2,"note","","","引用 #1.1",4,0,0,0,45,1,8,0,List.of(ref),"","",true,null,null,null,null,null);
+        var events=List.of(capture,report);var globe=SiteFilm.build(g,host,events);
+        var a=new MatchReplay.Member(new PvpStore.Seat("A",1,1),"同名","工具","模型甲",null,events,globe);
+        var b=new MatchReplay.Member(new PvpStore.Seat("B",2,2),"同名","工具","模型乙",null,events,globe);
+        var logs=List.of(new PvpStore.Log(4,1,"catalog","A","A","1",Map.of("step",1)),
+                new PvpStore.Log(4,1,"catalog","B","B","2",Map.of("step",1)),
+                new PvpStore.Log(4,2,"note","B","B","3",Map.of("step",2)),
+                new PvpStore.Log(4,2,"note","A","A","4",Map.of("step",2)));
+        var scenes=MatchReplay.assemble(json,List.of(a,b),List.of(a.seat(),b.seat()),logs,g,host).steps();
+        assertEquals(2,scenes.get(2).at("/references/0/step").asInt());
+        assertEquals(1,scenes.get(3).at("/references/0/step").asInt());
+        assertEquals(1,scenes.get(2).at("/references/0/runStep").asInt());
+        assertEquals("B",scenes.get(2).get("runId").asString());
+        assertEquals(3d,scenes.getFirst().get("t").asDouble());
+        assertEquals(4d,scenes.getFirst().get("clock").asDouble());
+    }
+
     @Test void simultaneousPlayRentalAndCatalogDelivery(){
-        room();String a=join("台主"),b=join("承租者"),c=join("只读者");
+        room();
+        var tenant=accounts.signup("tenantaccount","test-tenant-password",accounts.issueInvite(new Accounts.User(1,"admin",true)));
+        String a=join("台主"),b=join("承租者",tenant.id()),c=join("只读者");
         assertEquals("lobby",match.read(b,0).get("stage"));
         assertThrows(ResponseStatusException.class,()->match.start(game,new Accounts.User(2,"其他人",false)));
         match.start(game,creator);
         assertThrows(ResponseStatusException.class,()->join("迟到者"));
-        var exposure=Map.of("type","action","action",Map.of("type","observation","thought","勘测","reason","选址","exposureSeconds",1,"radius",.01));
+        var exposure=Map.of("type","action","action",Map.of("type","observation","thought","勘测","reason","选址","exposureSeconds",1,"radius",.01,"move",Map.of("bearingDeg",0,"distanceKm",10)));
         var cmd=command(a,exposure);var receipt=match.submit(a,"192.0.2.1","one",cmd);
         assertEquals(receipt,match.submit(a,"192.0.2.1","one",cmd));
         send(a,Map.of("type","private","to",b,"text","已开始勘测"));
@@ -144,7 +226,11 @@ class PvpMatchTest {
         assertEquals(1,journal.latest(a).round());
         send(a,Map.of("type","action","action",Map.of("type","build_site","thought","建站","reason","视宁度","telescope","wide","surveyStep",1)));
         pass(a);ready(b);
-        var site=a+"/1";assertTrue(match.read(b,0).get("sites").toString().contains(site));
+        var site=a+"/1";
+        var market=json.valueToTree(match.read(b,0)).path("sites").get(0);
+        assertEquals(site,market.path("site").asString());
+        assertEquals("1:观测站a",market.path("label").asString());
+        assertEquals(2,json.valueToTree(match.watch(game,creator,0)).at("/players/1/playerNumber").asInt());
         var request=send(b,Map.of("type","request","site",site));pass(b);ready(a);
         var terms=Map.of("start",1000,"seconds",30,"alt",50,"az",0,"radius",.01,"band","V");
         var quote=send(a,Map.of("type","quote","lease",request,"price",12,"priority",5,"terms",terms));
@@ -165,6 +251,31 @@ class PvpMatchTest {
         assertEquals("rented_exposure",journal.savedReply(b,1).charge().activity());
         assertTrue(archives.archive(b).containsKey("siteFilm"));
         assertFalse(events(a).stream().anyMatch(e->e.type().equals("catalog") && b.equals(e.sender())));
+        var partial=json.valueToTree(archives.match(game,tenant));
+        assertFalse(partial.path("participants").has(a));
+        assertEquals(0,partial.at("/siteFilm/sites").size());
+        assertEquals(1,partial.at("/siteFilm/players").size());
+        assertEquals(2,partial.at("/siteFilm/players/0/playerNumber").asInt());
+        assertEquals(1,partial.at("/siteFilm/players/0/positions").size());
+        assertTrue(java.util.stream.StreamSupport.stream(partial.at("/siteFilm/moments").spliterator(),false)
+                .anyMatch(m->"1:观测站a".equals(m.path("pointLabel").asString())));
+        journal.closeGame(game,password,"test");
+        var replay=json.valueToTree(archives.match(game,creator));
+        var loan=java.util.stream.StreamSupport.stream(replay.path("steps").spliterator(),false)
+                .filter(row->"rented_exposure".equals(row.at("/charge/activity").asString())).findFirst().orElseThrow();
+        var players=replay.at("/siteFilm/players");
+        assertEquals(3,players.size());
+        assertEquals(2,players.get(0).path("positions").size());
+        int movedAt=players.get(0).at("/positions/1/step").asInt();
+        assertEquals(1,replay.at("/siteFilm/journeys").size());
+        assertTrue(replay.at("/siteFilm/journeys/"+movedAt+"/travelAngle").asDouble()>0);
+        assertEquals(a,replay.path("steps").get(movedAt-1).path("runId").asString());
+        assertEquals("observation",replay.path("steps").get(movedAt-1).path("type").asString());
+        assertEquals(loan.path("lat").asDouble(),players.get(0).at("/positions/1/lat").asDouble());
+        assertEquals(1,players.get(1).path("positions").size());
+        assertNotEquals(loan.path("lat").asDouble(),players.get(1).at("/positions/0/lat").asDouble());
+        assertEquals("1:观测站a",loan.path("siteLabel").asString());assertEquals(b,loan.path("runId").asString());
+        assertEquals("1:观测站a",replay.at("/siteFilm/sites/0/label").asString());
         assertEquals(receipt,match.submit(a,"192.0.2.1","one",cmd));
     }
 }

@@ -371,17 +371,19 @@ final class PvpMatch {
             wake(r,p);store.save(r);
         });
     }
-    private List<Map<String,Object>> sites(Room r,WorldStore.StationRule rule){
-        var sites=new ArrayList<Map<String,Object>>();
-        for(var participant:store.businessStates(r.id).entrySet()){
-            String run=participant.getKey();
-            for(var site:participant.getValue().sites()){
+    private List<Map<String,Object>> sites(Room r,WorldStore.StationRule rule,List<PvpStore.Seat> seats){
+        var result=new ArrayList<Map<String,Object>>();
+        var states=store.businessStates(r.id);
+        for(var seat:seats){
+            String run=seat.run();var state=states.get(run);
+            if(state==null)continue;
+            for(var site:state.sites()){
                 String key=run+"/"+site.id();
                 var busy=r.bookings.stream().filter(b->b.resource().equals(key)).map(b->bookingInfo(b,false)).toList();
-                sites.add(Map.of("site",key,"owner",run,"telescope",rule.management().instrument(site.telescope()),"reserved",busy));
+                result.add(Map.of("site",key,"label",seat.siteLabel(site.id()),"owner",run,"telescope",rule.management().instrument(site.telescope()),"reserved",busy));
             }
         }
-        return sites;
+        return result;
     }
     static Map<String,Object> finances(Room r,String actor,Config cfg){
         var p=r.players.get(actor);BigDecimal reserved=held(r,actor);
@@ -397,15 +399,29 @@ final class PvpMatch {
             view.put("time",p.seenAt);view.put("turn",active?p.turn:null);view.put("phase",active?r.phase:null);
             if(active)view.put("deadline",Instant.ofEpochMilli(r.deadline).toString());
             view.put("wakeAt",p.wakeAt);view.put("wakeMail",p.wakeMail);view.put("wakeRent",p.wakeRent);view.put("wakeBroadcast",p.wakeBroadcast);
-            view.put("players",r.players.entrySet().stream().map(e->Map.of("id",e.getKey(),"name",e.getValue().name,"finished",e.getValue().finished)).toList());
+            var seats=store.seats(r.id);
+            view.put("players",seats.stream().map(seat->Map.of("id",seat.run(),"playerNumber",seat.playerNumber(),
+                    "name",r.players.get(seat.run()).name,"finished",r.players.get(seat.run()).finished)).toList());
             var rule=game(r).rule();
             view.put("funds",finances(r,actor,rule.management()));
-            view.put("sites",sites(r,rule));
+            view.put("sites",sites(r,rule,seats));
             view.put("bookings",r.bookings.stream().filter(b->b.actor().equals(actor)||b.owner().equals(actor)).map(b->bookingInfo(b,true)).toList());
             view.put("orders",r.leases.values().stream().filter(l->l.owner().equals(actor)||l.tenant().equals(actor)).toList());
             var events=store.events(r.id,actor,after,100);view.put("events",events);view.put("cursor",after+events.size());
             return view;
         });
+    }
+    Map<String,Object> archiveHistory(String id,int after,Accounts.User user){
+        var room=store.get(id,false);
+        if(room!=null){
+            if(!user.admin()&&!journal.matchParticipant(id,user.id()))throw Accounts.forbidden();
+            List<Log> events=room.stage.equals("closed")?store.events(id,null,after,100):
+                    journal.matchParticipant(id,user.id())?store.accountEvents(id,user.id(),after,100):List.of();
+            return Map.of("events",events,"cursor",after+events.size(),"more",events.size()==100);
+        }
+        boolean all=user.admin()&&!journal.privateLiveRun(id);
+        if(!all && journal.ownerOf(id)!=user.id())throw Accounts.forbidden();
+        return history(id,after,all);
     }
     Map<String,Object> history(String actor,int after,boolean admin){
         String game=store.gameOf(actor);
@@ -418,9 +434,12 @@ final class PvpMatch {
             var r=store.get(game,false);if(r==null||r.stage.equals("closed"))return Map.of();
             var result=new LinkedHashMap<String,Object>();result.put("stage",r.stage);result.put("phase",r.phase);result.put("time",r.now);
             result.put("canStart",r.stage.equals("lobby")&&(user.admin()||r.creator==user.id())&&r.players.size()>=2);
-            result.put("orders",r.leases.values());result.put("sites",sites(r,game(r).rule()));var events=store.events(game,null,after,100);result.put("events",events);result.put("cursor",after+events.size());
-            result.put("players",r.players.entrySet().stream().map(e->Map.of("id",e.getKey(),"name",e.getValue().name,
-                    "active",e.getValue().active,"finished",e.getValue().finished)).toList());return result;
+            var seats=store.seats(game);
+            var own=seats.stream().filter(seat->seat.userId()==user.id()).map(PvpStore.Seat::run).collect(java.util.stream.Collectors.toSet());
+            result.put("orders",r.leases.values().stream().filter(l->own.contains(l.tenant())||own.contains(l.owner())).toList());
+            result.put("sites",sites(r,game(r).rule(),seats));List<Log> events=own.isEmpty()?List.of():store.accountEvents(game,user.id(),after,100);result.put("events",events);result.put("cursor",after+events.size());
+            result.put("players",seats.stream().map(seat->Map.of("id",seat.run(),"playerNumber",seat.playerNumber(),
+                    "name",r.players.get(seat.run()).name,"active",r.players.get(seat.run()).active,"finished",r.players.get(seat.run()).finished)).toList());return result;
         });
     }
 }

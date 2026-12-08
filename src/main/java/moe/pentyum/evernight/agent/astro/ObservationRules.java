@@ -19,7 +19,8 @@ final class ObservationRules {
     static final NumberParameter SEEING_LENGTH=new NumberParameter("seeingCorrelationDeg","地表相关长度 / 圆心角（度）",10,.1,180);
     static final NumberParameter SEEING_MEDIAN=new NumberParameter("seeingMedianArcsec","视宁度分布中位数 / 角秒",1.5,.05,20);
     static final NumberParameter SEEING_SCATTER=new NumberParameter("seeingLogScatter","视宁度自然对数的标准差",.4,0,1.5);
-    static final NumberParameter SEEING_ESCAPE=new NumberParameter("seeingEscapeKms","大气判定的最低逃逸速度 / km/s",5,.1,100);
+    static final NumberParameter EXOBASE_FACTOR=new NumberParameter("seeingTemperatureFactor","外逸层温度 / 参考表温（倍）",4,1,100);
+    static final NumberParameter ESCAPE_PPM=new NumberParameter("seeingMaxEscapeFluxPpm","可保留气体的逃逸通量占比上限 / ppm",1,.000001,100000);
     record Control(String label, Field<?> field, Map<String,String> choiceLabels, String hint, NumberParameter parameter,
                    List<NumberParameter> extraParameters) {
         Control(String label,Field<?> field,Map<String,String> choices,String hint,NumberParameter parameter){
@@ -45,12 +46,17 @@ final class ObservationRules {
         new Control("加入随机测光误差",Field.flag("photometricNoise",true),Map.of(),
                 "检出要求信噪比达到 5。60 秒曝光、误差设为 1% 时可达 6.00 等，2% 时为 5.20 等。关闭随机抽样后仍使用此灵敏度。",FLUX_SIGMA),
         new Control("加入随机定位误差",Field.flag("astrometricNoise",true),Map.of(),"在天球切平面上分别采样两个方向的误差。",POSITION_SIGMA),
-        new Control("模拟大气视宁度",Field.flag("seeingEnabled",true),Map.of(),"相关长度越大，相似的台址条件覆盖的地表范围越广。每次成功曝光都会返回台址视宁度。",SEEING_LENGTH,List.of(SEEING_MEDIAN,SEEING_SCATTER,SEEING_ESCAPE))
+        new Control("模拟大气视宁度",Field.flag("seeingEnabled",true),Map.of(),"按开局时各母恒星的辐照估算参考表温。对氢、氦、氮、氧和二氧化碳分别计算热逃逸，至少一种可保留时启用视宁度。1 ppm 表示向外通量的百万分之一。",SEEING_LENGTH,List.of(SEEING_MEDIAN,SEEING_SCATTER,EXOBASE_FACTOR,ESCAPE_PPM))
     );
     private static final RuleSchema<Object> SCHEMA = new RuleSchema<Object>(CONTROLS.stream().map(Control::field).toList());
 
     private static Control flag(String key,String label,boolean value,String hint) {
         return new Control(label,Field.flag(key,value),Map.of(),hint,null);
+    }
+
+    static Seeing.Thermal thermal(WorldFactory.Options opts){
+        return new Seeing.Thermal(EXOBASE_FACTOR.resolve(opts==null?null:opts.seeingTemperatureFactor()),
+                ESCAPE_PPM.resolve(opts==null?null:opts.seeingMaxEscapeFluxPpm()));
     }
 
     static WorldStore.StationRule startingAt(WorldFactory.Options opts,double lat,double lon) {
@@ -73,7 +79,7 @@ final class ObservationRules {
         if(operating)config=opts.management()==null?ObservatoryBusiness.DEFAULT:opts.management();
         Seeing.Config seeing=rules.enabled("seeingEnabled")?new Seeing.Config(
                 SEEING_LENGTH.resolve(opts==null?null:opts.seeingCorrelationDeg()),SEEING_MEDIAN.resolve(opts==null?null:opts.seeingMedianArcsec()),
-                SEEING_SCATTER.resolve(opts==null?null:opts.seeingLogScatter()),SEEING_ESCAPE.resolve(opts==null?null:opts.seeingEscapeKms())):null;
+                SEEING_SCATTER.resolve(opts==null?null:opts.seeingLogScatter()),null,thermal(opts)):null;
         return new WorldStore.StationRule(WorldStore.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,
                 rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),rules.enabled("allowDaylightObservation"),
                 rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()),rules.enabled("allowWebSearch"),

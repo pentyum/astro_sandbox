@@ -24,6 +24,19 @@ final class JournalSchema {
                     migrate(db);
                     db.update("INSERT INTO observatory_journal_schema(version) VALUES(2)");
                 }
+                if(db.queryForObject("SELECT COUNT(*) FROM observatory_journal_schema WHERE version=3",Integer.class)==0){
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS observatory_match_video (
+                        run_id CHAR(36) CHARACTER SET ascii PRIMARY KEY, state VARCHAR(16) NOT NULL,
+                        bytes BIGINT NOT NULL DEFAULT 0,error_text VARCHAR(300) NOT NULL DEFAULT '',
+                        queued_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),render_settings JSON,billing_user BIGINT NOT NULL,
+                        task_id CHAR(36) CHARACTER SET ascii UNIQUE,FOREIGN KEY(run_id) REFERENCES observatory_pvp(game_id)) ENGINE=InnoDB""");
+                    db.execute("""
+                        CREATE OR REPLACE VIEW observatory_video_queue AS
+                        SELECT run_id,state,bytes,error_text,queued_at,render_settings,billing_user,task_id,0 AS match_video FROM observatory_video
+                        UNION ALL SELECT run_id,state,bytes,error_text,queued_at,render_settings,billing_user,task_id,1 FROM observatory_match_video""");
+                    db.update("INSERT INTO observatory_journal_schema(version) VALUES(3)");
+                }
             }
             finally { db.queryForObject("SELECT RELEASE_LOCK(?)", Integer.class, lock); }
             return null;

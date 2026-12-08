@@ -1,6 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.util.*;
+import java.math.BigDecimal;
 import moe.pentyum.evernight.agent.interaction.GodView;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,30 +22,115 @@ final class RunArchives {
     private final Sky sky;
     private final TargetIndex names;
     private final ReplayFiles files;
+    private final PvpStore pvp;
 
     RunArchives(JdbcTemplate db,TransactionTemplate tx,JsonMapper json,RunJournal journal,
-                WorldStore store,Sky sky,TargetIndex names,ReplayFiles files){
+                WorldStore store,Sky sky,TargetIndex names,ReplayFiles files,PvpStore pvp){
         this.db=db;this.tx=tx;this.json=json;this.journal=journal;
-        this.store=store;this.sky=sky;this.names=names;this.files=files;
+        this.store=store;this.pvp=pvp;this.sky=sky;this.names=names;this.files=files;
     }
     Map<String,Object> list(String filter,String q,int page,Long userId){
+        return list(filter,q,page,userId,userId);
+    }
+    Map<String,Object> list(String filter,String q,int page,Long userId,Long viewerId){
         if(page<0||page>1000000||q.length()>100)throw WorldFactory.bad("无效的存档分页或查询词");
         String condition=switch(filter){
             case "active"->"NOT archived AND NOT finished";case "finished"->"NOT archived AND finished";
             case "archived"->"archived";case "all"->"TRUE";default->throw WorldFactory.bad("无效的存档状态");
         };
-        condition+=" AND (LOCATE(?,agent_name)>0 OR LOCATE(?,harness)>0 OR LOCATE(?,model)>0 OR LOCATE(?,CONVERT(r.id USING utf8mb4))>0 OR LOCATE(?,CONVERT(LEFT(HEX(owner_hash),12) USING utf8mb4))>0)";
-        var args=new ArrayList<Object>(List.of(q,q,q,q,q));
-        if(userId!=null){condition+=" AND ra.user_id=?";args.add(userId);}
-        args.add(page*30);
-        var items=db.queryForList("SELECT r.id,ac.username,COALESCE(v.bytes,0) AS movieBytes,agent_name AS agentName,harness AS harness,model AS model,step_count AS steps,COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,m.elapsedObservationSeconds,m.totalSpent,finished,archived,r.created_at AS createdAt,r.updated_at AS updatedAt,LEFT(HEX(owner_hash),12) AS gameTag FROM observatory_run r JOIN observatory_run_account ra ON ra.run_id=r.id JOIN observatory_account ac ON ac.id=ra.user_id JOIN observatory_run_identity h ON h.run_id=r.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id LEFT JOIN observatory_video v ON v.run_id=r.id WHERE "+condition+
-                " ORDER BY r.updated_at DESC,r.id LIMIT 31 OFFSET ?",args.toArray());
+        var items=db.queryForList("""
+            WITH members AS (
+             SELECT r.*,a.user_id,u.username,h.harness,h.model,p.game_id,p.stage,COALESCE(p.game_id,r.id) AS archive_id,
+               m.totalExposureSeconds,m.elapsedObservationSeconds,m.totalSpent
+             FROM observatory_run r JOIN observatory_run_account a ON a.run_id=r.id JOIN observatory_account u ON u.id=a.user_id
+             JOIN observatory_run_identity h ON h.run_id=r.id JOIN observatory_game g USING(owner_hash)
+             LEFT JOIN observatory_pvp p ON p.game_id=g.id LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
+            ), summaries AS (
+             SELECT archive_id AS id,MAX(game_id) IS NOT NULL AS matchReplay,
+              IF(MAX(game_id) IS NULL,MAX(agent_name),'天文台经营 PvP') AS agentName,MAX(username) AS username,
+              IF(MAX(game_id) IS NULL,MAX(harness),NULL) AS harness,IF(MAX(game_id) IS NULL,MAX(model),NULL) AS model,COUNT(*) AS participants,SUM(step_count) AS steps,
+              SUM(totalExposureSeconds) AS totalExposureSeconds,MAX(elapsedObservationSeconds) AS elapsedObservationSeconds,
+              SUM(totalSpent) AS totalSpent,IF(MAX(game_id) IS NULL,MIN(finished),MAX(stage)='closed') AS finished,
+              MIN(archived) AS archived,MIN(created_at) AS createdAt,MAX(updated_at) AS updatedAt,
+              MAX(LEFT(HEX(owner_hash),12)) AS gameTag
+             FROM members
+             WHERE (game_id IS NULL OR stage='closed' OR ? IS NULL OR user_id=?)
+             GROUP BY archive_id
+             HAVING MAX(? IS NULL OR user_id=?)>0 AND MAX(LOCATE(?,CONCAT_WS(' ',agent_name,harness,model,id,archive_id,LEFT(HEX(owner_hash),12)))>0
+                OR (game_id IS NOT NULL AND LOCATE(?,'天文台经营 PvP')>0))>0
+            )
+            SELECT s.*,COALESCE(v.bytes,0) AS movieBytes FROM summaries s LEFT JOIN observatory_video_queue v ON v.run_id=s.id
+            WHERE """+" "+condition+
+                " ORDER BY updatedAt DESC,id LIMIT 31 OFFSET ?",viewerId,viewerId,userId,userId,q,q,page*30);
         var visible=items.subList(0,Math.min(30,items.size()));
         for(var item:visible){
             long bytes=((Number)item.remove("movieBytes")).longValue();
             item.put("hasVideo",files.publishedBytes((String)item.get("id"),bytes)>0);
         }
         return Map.of("items",visible,"more",items.size()>30,"page",page);
+    }
+    void fileMatch(String game,boolean archived){
+        db.update("UPDATE observatory_run r JOIN observatory_game g USING(owner_hash) SET r.archived=? WHERE g.id=?",archived,game);
+    }
+    boolean isMatch(String id){
+        return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM observatory_pvp WHERE game_id=?)",Boolean.class,id));
+    }
+    String matchOf(String run){
+        return db.queryForList("SELECT p.game_id FROM observatory_pvp p JOIN observatory_game g ON g.id=p.game_id JOIN observatory_run r USING(owner_hash) WHERE r.id=?",String.class,run).stream().findFirst().orElse(null);
+    }
+    boolean closed(String game){
+        return Boolean.TRUE.equals(db.queryForObject("SELECT stage='closed' FROM observatory_pvp WHERE game_id=?",Boolean.class,game));
+    }
+    Map<String,Object> match(String id,Accounts.User user){
+        return tx.execute(ignored->{
+            boolean finished=closed(id);
+            var game=store.runWorld(store.room(id,false).owner());
+            var members=pvp.seats(id);
+            if(user!=null && !user.admin() && members.stream().noneMatch(m->m.userId()==user.id()))throw Accounts.forbidden();
+            if(!finished && user==null)throw WorldFactory.bad("PvP 对局结束后可生成整局视频");
+            Map<String,Map<String,Object>> roster=new LinkedHashMap<>();
+            List<MatchReplay.Member> tracks=new ArrayList<>();
+            BigDecimal exposure=BigDecimal.ZERO,spent=BigDecimal.ZERO;double elapsed=0;
+            boolean archived=true;
+            for(var member:members){
+                if(!finished && member.userId()!=user.id())continue;
+                String run=member.run();var view=readGodView(run);var state=view.state();
+                var identity=new LinkedHashMap<String,Object>();
+                identity.put("playerNumber",member.playerNumber());
+                for(String key:List.of("id","agentName","model","harness","modelFamily","pvpFunds","totalExposureSeconds","totalSpent"))
+                    if(state.get(key)!=null)identity.put(key,state.get(key));
+                roster.put(run,identity);
+                exposure=exposure.add((BigDecimal)state.get("totalExposureSeconds"));
+                spent=spent.add((BigDecimal)state.get("totalSpent"));elapsed=Math.max(elapsed,((Number)state.get("elapsedObservationSeconds")).doubleValue());
+                archived&=Boolean.TRUE.equals(state.get("archived"));
+                tracks.add(new MatchReplay.Member(member,(String)state.get("agentName"),(String)state.get("harness"),(String)state.get("model"),
+                        (String)state.get("modelFamily"),view.events(),(SiteFilm)state.get("siteFilm")));
+            }
+            List<PvpStore.Log> logs=List.of();
+            if(!tracks.isEmpty()){
+                logs=finished?pvp.events(id,null,0,Integer.MAX_VALUE):pvp.accountEvents(id,user.id(),0,Integer.MAX_VALUE);
+            }
+            var result=new LinkedHashMap<String,Object>();
+            result.put("id",id);result.put("matchReplay",true);result.put("participants",roster);result.put("agentName","天文台经营 PvP");
+            result.put("worldTitle",game.world().title());result.put("stationName",game.world().station().name());result.put("stationRule",game.rule());
+            result.put("gameVersion",game.gameVersion());result.put("finished",finished);result.put("archived",archived&&!tracks.isEmpty());
+            result.put("totalSpent",spent);result.put("totalExposureSeconds",exposure);result.put("elapsedObservationSeconds",elapsed);
+            if(tracks.isEmpty()){result.put("steps",List.of());return result;}
+            var merged=MatchReplay.assemble(json,tracks,members,logs,game,sky.stars.keys.get(game.world().hostKey()));
+            result.put("steps",merged.steps());result.put("siteFilm",merged.film());
+            return result;
+        });
+    }
+    String frameRun(String archive,String member,Accounts.User user){
+        if(member==null){
+            if(isMatch(archive))throw WorldFactory.bad("请选择参赛者的观测步骤");
+            String group=matchOf(archive);
+            if(group!=null && !closed(group) && journal.ownerOf(archive)!=user.id())throw Accounts.forbidden();
+            return archive;
+        }
+        if(!archive.equals(matchOf(member)) || (!user.admin()&&!journal.matchParticipant(archive,user.id()))
+                || (!closed(archive)&&journal.ownerOf(member)!=user.id()))throw Accounts.forbidden();
+        return member;
     }
     Map<String,Object> archive(String id){
         var view=godView(id);
@@ -66,8 +152,8 @@ final class RunArchives {
         var cost=journal.cost(id);
         if(game.rule().management()!=null){
             journal.putOperations(details,id,game.rule(),cost);
-            details.put("siteFilm",SiteFilm.build(game,sky.stars.keys.get(world.hostKey()),events));
         }
+        details.put("siteFilm",SiteFilm.build(game,sky.stars.keys.get(world.hostKey()),events));
         var family=moe.pentyum.evernight.agent.interaction.AgentModels.identify((String)row.get("model"));
         if(family!=null)details.put("modelFamily",family.key());
         details.put("registrationIp",row.get("registration_ip"));

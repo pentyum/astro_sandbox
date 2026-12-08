@@ -75,10 +75,10 @@ final class AgentRunApi {
         var body=read(json,req,RunJournal.Registration.class);
         var result=journal.register(journal.gameOwner(game),agent,source.address(req),body,req.getHeader("Idempotency-Key"));
         result.put("keyId",agent.keyId());result.put("userId",agent.userId());
-        result.put("replayUrl",base+result.get("runId"));return result;
+        result.put("replayUrl",base+result.getOrDefault("archiveId",result.get("runId")));return result;
     }
     @GetMapping("/api/agent/run") Object run(@RequestHeader("Authorization") String auth,HttpServletRequest req){
-        String id=runId(auth,req);var result=journal.status(id);result.put("replayUrl",replayBase(req)+id);return result;
+        String id=runId(auth,req);var result=journal.status(id);result.put("replayUrl",replayBase(req)+result.getOrDefault("archiveId",id));return result;
     }
     record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl,Map<String,Object> codeAudit){}
     @GetMapping("/api/agent/rules") AgentRulebook.Page rules(@RequestHeader("Authorization") String auth,

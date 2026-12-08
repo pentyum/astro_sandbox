@@ -176,6 +176,15 @@ function matchRuleForm(){
  };
 }
 
+const modelIcons=new Set(['claude','openai','gemini','gemma','deepseek','qwen','kimi','doubao','mistral','grok','meta','zai','minimax','stepfun','mimo','hunyuan']);
+function modelBadge(model,family){
+ const icon=family==='glm'?'zai':family;
+ if(modelIcons.has(icon))return {icon};
+ const name=(model||'').split('/').filter(Boolean).at(-1)||'';
+ const letters=name.match(/[\p{L}\p{N}]/gu)||[];
+ return {initials:letters.slice(0,2).join('').toUpperCase()||'?'};
+}
+
 function matchStage(stage){
  return ({lobby:'候场',running:'行动中',settling:'正在结算',active:'可以行动',waiting:'等候唤醒',finished:'已结束',closed:'已结束'})[stage]||'正在连接';
 }
@@ -184,10 +193,10 @@ function matchLeaseText(order){
  const t=order.terms||{};
  return [
   order.site?'台址 '+order.site.slice(0,8)+'/'+order.site.split('/').at(-1):'',
-  t.start!=null?'开拍 T+'+formatDuration(t.start):'',t.seconds!=null?'曝光 '+formatDuration(t.seconds):'',
+  t.start!=null?'开拍 T+'+formatScheduleTime(t.start):'',t.seconds!=null?'曝光 '+formatDuration(t.seconds):'',
   t.az!=null?'方位 '+t.az+'°':'',t.alt!=null?'高度 '+t.alt+'°':'',t.radius!=null?'半径 '+t.radius+'°':'',t.band?t.band+' 波段':'',
   order.bid!=null?'出价 '+order.bid:'',order.price!=null?'租金 '+order.price:'',order.instrumentCost!=null?'仪器费 '+order.instrumentCost:'',
-  order.expires!=null?'有效至 T+'+formatDuration(order.expires):'',order.priority?'优先级 '+order.priority:''
+  order.expires!=null?'有效至 T+'+formatScheduleTime(order.expires):'',order.priority?'优先级 '+order.priority:''
  ].filter(Boolean).join(' · ');
 }
 function matchEventText(event,players=[]){
@@ -198,5 +207,5 @@ function matchEventText(event,players=[]){
  const d=event.data||{}, route=names(event.sender)+(event.recipient&&event.sender!==event.recipient?' → '+names(event.recipient):'');
  const detail=[d.text,d.reason,d.step!=null?'第 '+d.step+' 步':'',d.start!=null?'机时 '+d.start+'–'+d.end+' s':'',
   matchLeaseText(d.order),d.rent!=null?'租金 '+d.rent:''].filter(Boolean).join(' · ');
- return 'T+'+formatDuration(event.t)+' · '+route+' · '+(kinds[event.type]||event.type)+(detail?' · '+detail:'');
+ return 'T+'+formatScheduleTime(event.t)+' · '+route+' · '+(kinds[event.type]||event.type)+(detail?' · '+detail:'');
 }

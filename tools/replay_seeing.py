@@ -147,9 +147,42 @@ def colors(levels):
     return ImageOps.colorize(levels,black="#302b69",mid="#228e8a",white="#f9df6c")
 
 
-def seeing_panel(im, draw, surface, config):
+def thermal_panel(draw, atmosphere, thermal):
+    write(draw,54,147,"大气热逃逸判定",30,WHITE,"bold")
+    write(draw,798,145,"按等体积半径计算",17,MUTED,align="right")
+    write(draw,54,192,"v = √(2GM / R)     λ = m v² / (2 k T)     f = (1 + λ) exp(−λ)",23,WHITE)
+    write(draw,54,230,f"GM = {atmosphere['gmKm3s2']:.6g} km³/s²     R = {atmosphere['radiusKm']:.6g} km     逃逸速度 v = {atmosphere['escapeKms']:.5g} km/s",19,MUTED)
+    write(draw,54,265,f"外逸层温度 T = {atmosphere['referenceK']:.5g} K × {thermal['temperatureFactor']:g} ≈ {atmosphere['exobaseK']:.5g} K",21,WHITE)
+    write(draw,54,302,f"逃逸通量占向外通量的比例 ≤ {thermal['maxEscapeFluxPpm']:g} ppm 即可保留",21,WHITE)
+    columns=(54,262,420,548,724)
+    for x,label in zip(columns,("气体","粒子质量 / u","λ","逃逸占比 / ppm","判定")):
+        write(draw,x,349,label,17,MUTED)
+    for index,row in enumerate(atmosphere["gases"]):
+        y=391+index*43
+        draw.line((54,y-30,798,y-30),fill=RULE)
+        gas=row["gas"]
+        ppm=row["escapeFluxPpm"]
+        values=(f"{gas['name']}  {gas['symbol']}",f"{gas['massU']:g}",
+                "∞" if row["lambda"] is None else f"{row['lambda']:.4g}",
+                "< 1e-99" if ppm<1e-99 else f"{ppm:.4g}","可保留" if row["retained"] else "逸散")
+        for col,(x,value) in enumerate(zip(columns,values)):
+            write(draw,x,y,value,19,SIGNAL if col==4 and row["retained"] else WHITE)
+    status="至少一种气体可保留，计入大气视宁度" if atmosphere["present"] else "五种气体均无法保留，视宁度为零"
+    write(draw,54,619,status,22,WHITE,"bold")
+
+
+def seeing_panel(im, draw, surface, config, atmosphere=None):
     left, top, right, bottom = 32,100,822,641
     draw.rectangle((left,top,right-1,bottom-1),fill=PANEL)
+    if atmosphere and atmosphere.get("gases"):
+        thermal_panel(draw,atmosphere,config["thermal"])
+        return
+    if atmosphere and not atmosphere["present"]:
+        x = (left+right)//2
+        write(draw,x,248,"v = √(2GM / R)",38,WHITE,align="center")
+        write(draw,x,327,f"GM = {atmosphere['gmKm3s2']:.6g} km³/s²    R = {atmosphere['radiusKm']:.6g} km",22,MUTED,align="center")
+        write(draw,x,405,f"逃逸速度 {atmosphere['escapeKms']:.6g} km/s < 大气阈值 {atmosphere['thresholdKms']:.6g} km/s",25,WHITE,align="center")
+        return
     write(draw,left+18,top+44,"全球视宁度",30,WHITE,"bold")
     if not surface:
         status = "此存档未记录分布图" if config else "本局未启用视宁度模拟"

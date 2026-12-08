@@ -24,6 +24,13 @@ function formatDuration(seconds){
  return parts.filter(([amount])=>amount>0).map(([amount,unit])=>amount+' '+unit).join(' ');
 }
 
+function formatScheduleTime(seconds){
+ if(!Number.isFinite(seconds))return '—';
+ const whole=Math.trunc(seconds),t=Math.abs(whole);
+ const parts=[Math.floor(t/3600),Math.floor(t/60)%60,t%60];
+ return (whole<0?'−':'')+parts.map(n=>String(n).padStart(2,'0')).join(':');
+}
+
 function formatObservationTime(seconds){
  if(!Number.isFinite(seconds))return '—';
  return (seconds<0?'−':'')+formatDuration(Math.abs(seconds));
