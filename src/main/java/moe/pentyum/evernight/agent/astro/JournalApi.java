@@ -59,6 +59,11 @@ final class JournalApi {
         String run=archives.frameRun(id.toString(),participant,Accounts.require(req));
         return ref==null?archives.frame(run,step):archives.frameTarget(run,step,ref);
     }
+    @GetMapping("/api/archives/{id}/daylight") Object daylight(@PathVariable UUID id,@RequestParam double t,
+            @RequestParam(required=false) String participant,HttpServletRequest req){
+        String run=archives.frameRun(id.toString(),participant,Accounts.require(req));
+        return archives.daylightMap(journal.gameForRun(run),t);
+    }
     @GetMapping("/api/archives/{id}/steps/{step}/response") Object reply(@PathVariable UUID id,@PathVariable int step,@RequestParam(required=false) String participant,HttpServletRequest req){
         return journal.savedReply(archives.frameRun(id.toString(),participant,Accounts.require(req)),step);
     }

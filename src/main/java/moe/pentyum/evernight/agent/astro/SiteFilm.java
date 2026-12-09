@@ -12,21 +12,25 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
     record Installation(int step,String telescope,double availableAt){}
     record Moment(int step,double t,String activity,Integer siteId,String instrument,BigDecimal cost,
                   BigDecimal spent,BigDecimal balance,Double seeing,Double lat,Double lon,
-                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String pointLabel,List<Vec> lights){}
-    static List<Vec> illumination(World world,Stars.Star host,double t){
+                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String pointLabel,Lighting illumination){}
+    record Lighting(List<Vec> lights,Double brightnessEpoch){}
+    static Lighting illumination(WorldStore.Game game,Stars.Star host,double t){
+        var world=game.world();
+        if(game.rule().daylightThreshold()!=null)
+            return new Lighting(List.of(),t);
         var states=SystemModel.states(world,host,t);
         var body=world.station();
         var centre=states.get(body.key());
         var axes=site(body,centre,t,0,0,host);
-        return world.bodies().stream().filter(Body::star).map(star->{
+        return new Lighting(world.bodies().stream().filter(Body::star).map(star->{
             Vec ray=states.get(star.key()).p().sub(centre.p()).unit();
             return new Vec(ray.dot(axes.up()),ray.dot(axes.east()),ray.dot(axes.north()));
-        }).toList();
+        }).toList(),null);
     }
     static SiteFilm build(WorldStore.Game game,Stars.Star host,List<RunJournal.Event> events){
         var cfg=game.rule().management();
-        var lights=new HashMap<Double,List<Vec>>();
-        java.util.function.Function<Double,List<Vec>> at=t->lights.computeIfAbsent(t,k->illumination(game.world(),host,k));
+        var lights=new HashMap<Double,Lighting>();
+        java.util.function.Function<Double,Lighting> at=t->lights.computeIfAbsent(t,k->illumination(game,host,k));
         var sites=new LinkedHashMap<Integer,Station>();
         var moments=new ArrayList<Moment>();
         var positions=new ArrayList<Position>();

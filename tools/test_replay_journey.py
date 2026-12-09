@@ -1,3 +1,4 @@
+import base64
 import math
 import unittest
 import io
@@ -20,6 +21,30 @@ def record(origin,dest,angle,bearing=90,final=None):
 
 
 class StationJourneyTest(unittest.TestCase):
+    def test_globe_draws_the_brightness_boundary_for_the_selected_epoch(self):
+        width,height=120,61
+        # Eastern longitudes are day at the first epoch; the whole body is night at the second.
+        mask=bytearray((width*height+7)//8)
+        for y in range(height):
+            for x in range(width//2):
+                i=y*width+x
+                mask[i//8]|=1<<(i%8)
+        def grid(bits):
+            # Two meridians cross east edges on every row and diagonals on every nonpolar row.
+            cuts=bytes([128])*(2*height+2*(height-1)) if any(bits) else b""
+            return dict(width=width,height=height,dayBits=base64.b64encode(bits).decode(),edgeCuts=base64.b64encode(cuts).decode())
+        film=dict(initialLon=0,sites=[],players=[],moments=[
+            dict(step=i,illumination=dict(brightnessEpoch=i,lights=[])) for i in (0,1)],
+            daylightMaps={"0.0":grid(mask),"1.0":grid(bytes(len(mask)))})
+        with TemporaryDirectory() as work,web_canvas(Path(work),MAP) as canvas:
+            canvas.load_globe(film,200)
+            lit=next(canvas.globe_frames(0,0,1,30)).convert("RGB")
+            dark=next(canvas.globe_frames(1,0,1,30)).convert("RGB")
+        self.assertEqual((21,33,44),lit.getpixel((62,108)))
+        self.assertEqual((80,84,67),lit.getpixel((138,108)))
+        self.assertEqual((21,33,44),dark.getpixel((138,108)))
+        self.assertIn((242,223,151),[lit.getpixel((x,108)) for x in range(90,108)])
+
     def test_opening_notes_and_motion_precede_first_exposure(self):
         initial=frame(0,-20,source=["body:primary",90,50,-20,0,0,100])
         route=record(frame(0,-20,42),frame(0,20,42),math.radians(40))

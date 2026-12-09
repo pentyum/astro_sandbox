@@ -60,7 +60,7 @@ final class AgentRulebook {
                     +(Boolean.TRUE.equals(scope.earthExcluded())?"地球已排除。":""));
         }else lines.add("开局范围未公开。");
         lines.add((business!=null && business.competitive()?"公共时钟单调前进。可预约当前或未来的自用机时，租用机时须在未来。":r.timeForwardOnly()?"开快门时刻可相同或前进，拒绝倒退。":"每次观测可任意设置时刻。")
-                +(r.allowDaylightObservation()?"允许白天观测。":"曝光全程必须满足所有母恒星的亮面均在当地地平线下或被完全遮住。"));
+                +(r.allowDaylightObservation()?"允许白天观测。":r.daylightThreshold()==null?"曝光全程必须满足所有母恒星的亮面均在当地地平线下或被完全遮住。":"曝光全程当地水平面总照度须低于白昼阈值，详见 rules physics。"));
         lines.add(r.allowWebSearch()?"允许联网搜索，引用外部资料时注明来源和本局观测证据。":"关闭联网搜索，仅使用已有知识、本地计算及本局观测数据。");
         lines.add("随机测光误差"+(r.photometricNoise()?"开启":"关闭")+"，随机定位误差"+(r.astrometricNoise()?"开启":"关闭")+"。"
                 +(r.seeing()==null?"本局未启用视宁度。":"视宁度已启用，每次曝光读 observation.seeingArcsec；较差台址会增大误差，详见 rules seeing 与 rules physics。"));
@@ -86,7 +86,9 @@ final class AgentRulebook {
     private static List<String> physics(AgentRule r){
         var lines=new ArrayList<String>();
         lines.add("经纬度按参考面的外法线定义，方位角从北向东，高度角相对当地切平面。恒星采用目录测光及空间运动，多星成员按已知轨道或共距近似传播。地平方向计入光行差及有距离信息天体的周年、周日视差，省略大气折射。恒星按新旧视线的银河系尘埃柱差修正各波段亮度；模型省略当地大气消光及仪器入射角衰减。");
-        lines.add("整段曝光跟踪开快门时选定的天区并积分通量，掩食按观测站所见的参考椭球轮廓计算，叠加多个前景天体和地平线的遮挡。地平线上方只要还有母恒星的亮面可见，就仍为白天。视场裁切也影响可见光。系内反射光取决于反照率、距离和相位，计入多恒星照明与二次反照。方向取光量加权平均，角直径、亮面比例和视向速度取最接近曝光中点的可见采样。积分采样间隔最多为背景星 15 秒、系内天体和昼光检查 2 秒。");
+        lines.add("整段曝光跟踪开快门时选定的天区并积分通量，掩食按观测站所见的参考椭球轮廓计算，叠加多个前景天体和地平线的遮挡。视场裁切也影响可见光。系内反射光取决于反照率、距离和相位，计入多恒星照明与二次反照。方向取光量加权平均，角直径、亮面比例和视向速度取最接近曝光中点的可见采样。积分采样间隔最多为背景星 15 秒、系内天体和昼光检查 2 秒。");
+        lines.add(r.daylightThreshold()==null?"本局按几何可见性判定昼夜：有母恒星亮面露出即为白天。":
+                "以 1 AU 处正对无遮挡太阳的 Gaia G 波段照度为 1。本站水平面收到的系内恒星直射光、行星与卫星反射光相加，达到 "+r.daylightThreshold()+" 即为白天。模型考虑入射角、有限盘面、反照率、相位、食和一次天体间二次反照。判定独立于观测波段、视场、曝光噪声和当地大气，省略曙暮光散射。");
         lines.add(r.management()==null?"有效曝光秒数等于实际曝光秒数，参考口径为 100 mm。":"有效曝光秒数 = 实际秒数 × (口径毫米 / 100)²，便携镜与台址镜均适用。本局便携镜口径为 "+r.management().surveyApertureMm()+" mm，通量与定位标准差额外乘 "+r.management().surveyNoiseFactor()+"。");
         lines.add(r.seeing()==null?"本局展宽倍数 W = 1。":"台址展宽倍数 W = √(1 + (本站视宁度 / 设备衍射半高全宽)²)。两者以角秒计，按 500 nm 参考波长和设备口径计算衍射宽度。");
         lines.add(r.astrometricNoise()?"定位时在切平面两轴独立加入高斯误差。每轴标准差 = "+r.astrometrySigmaArcsec()+"″ × W × √(60 / 有效秒数)，实际值见 observation.positionSigmaArcsec。":"本局坐标使用模拟光心方向，关闭随机定位偏移。");

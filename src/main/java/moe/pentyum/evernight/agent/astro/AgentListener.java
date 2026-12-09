@@ -14,7 +14,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie|/voices|/code-audit|/pvp)?");
+    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/daylight|/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie|/voices|/code-audit|/pvp)?");
     private static final Pattern CANCEL_VIDEO=Pattern.compile("/api/video-queue/"+UUID_PATH);
     private static final Pattern KEY_ACTION=Pattern.compile("/api/account/keys/"+UUID_PATH+"(?:/secret|/default)?");
     private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");

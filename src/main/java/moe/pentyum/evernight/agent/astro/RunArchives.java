@@ -170,6 +170,11 @@ final class RunArchives {
         double middle=event.t()+(event.exposureSeconds()==null?0:event.exposureSeconds().doubleValue()/2);
         return sky.astrometry(sky.context(w,middle,event.lat(),event.lon()),ref);
     }
+    SurfaceDaylight.Grid daylightMap(WorldStore.Game game,double t){
+        GalaxyApi.finite(t,"照度图时刻");
+        if(game.rule().daylightThreshold()==null)throw WorldFactory.bad("本局使用几何晨昏线");
+        return new SurfaceDaylight(game.world(),sky.stars.keys.get(game.world().hostKey()),t).grid(game.rule().daylightThreshold());
+    }
     Truth[] stationSky(WorldStore.Game game,double t,double lat,double lon){
         var refs=new HashMap<String,String>();var w=game.world();
         return sky.at(w,t,lat,lon,0,0,180,Stars.LIMIT,refs).sources().stream().map(row->{

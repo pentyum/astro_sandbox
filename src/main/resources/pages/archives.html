@@ -206,7 +206,7 @@
       <section id="panel-replay" :role="blind?'region':'tabpanel'" aria-label="网页回放" x-show="tab==='replay'">
         <template x-if="tab==='replay' && data?.siteFilm">
           <div class="replay-globe-wrap">
-            <site-film-board class="site-film-board" data-follow x-ref="replayGlobe" x-effect="$el.configure(data.siteFilm,index+1)">
+            <site-film-board class="site-film-board" data-follow x-ref="replayGlobe" x-effect="$el.configure(data.siteFilm,index+1,data.id,Object.keys(data.participants||{})[0])">
               <canvas width="196" height="196" aria-label="观测站位置与晨昏线"></canvas>
               <div class="site-film-content">
                 <h3 x-text="data.siteFilm.classic?'观测站位置':'台址分布'"></h3>
@@ -283,7 +283,7 @@
       <template x-if="!blind">
         <section id="panel-video" role="tabpanel" aria-labelledby="tab-video" x-cloak x-show="tab==='video'">
           <template x-if="tab==='video' && data?.siteFilm">
-            <site-film-board class="site-film-board" x-effect="$el.configure(data?.siteFilm)">
+            <site-film-board class="site-film-board" x-effect="$el.configure(data?.siteFilm,null,data?.id,Object.keys(data?.participants||{})[0])">
               <canvas width="242" height="242" aria-label="随视角旋转的台址分布及晨昏线"></canvas>
               <div class="site-film-content">
                 <h3 x-text="data?.siteFilm?.classic?'观测站位置':'台址调度'"></h3>
@@ -296,7 +296,7 @@
                   <input type="range" min="0" step="1" aria-label="预览经营步骤">
                   <button type="button" data-next aria-label="下一步经营操作">›</button>
                 </div>
-                <small x-text="data?.siteFilm?.classic?'金线为几何晨昏线，黄点为本步位置，空心表示球体背面。':'金线为几何晨昏线，菱形为玩家当前位置，圆点为台址，空心表示球体背面。'"></small>
+                <small x-text="(data?.stationRule?.daylightThreshold!=null?'金线为总照度的昼夜分界。':'金线为几何晨昏线。')+(data?.siteFilm?.classic?'黄点为本步位置，空心表示球体背面。':'菱形为玩家当前位置，圆点为台址，空心表示球体背面。')"></small>
               </div>
               <dl class="site-film-ledger" x-show="!data?.siteFilm?.classic">
                 <div><dt>本步费用</dt><dd data-cost></dd></div>

@@ -349,7 +349,7 @@ function spectatorSky(){
     ['观测站移动',{fixed:'禁止移动',surface:'按地表距离移动',coordinates:'任意经纬度'}[r.movementMode]],
     ['联网搜索',r.allowWebSearch?'允许':'禁止'],
     ['观测时间',r.timeForwardOnly?'只可持平或前进':'可前进或回退'],
-    ['白天观测',r.allowDaylightObservation?'允许':'仅限母恒星亮面完全被遮住时'],
+    ['白天观测',r.allowDaylightObservation?'允许':r.daylightThreshold==null?'所有母恒星落下或全食时可观测':'当地总照度低于 1 AU 太阳正照的 '+(r.daylightThreshold*100).toLocaleString('zh-CN',{maximumSignificantDigits:5})+'% 时可观测'],
     ['随机测光误差',r.photometricNoise?'开启':'关闭'],
     ['参考通量标准差',r.fluxNoisePercent+'%（2 等源，60 秒）']
    ];

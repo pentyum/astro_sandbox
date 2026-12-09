@@ -4,7 +4,7 @@ import java.util.List;
 import static moe.pentyum.evernight.agent.astro.Photometry.ObjectAt;
 import static moe.pentyum.evernight.agent.astro.SystemModel.Body;
 
-/** Daylight requires a positive area of at least one host photosphere above the local horizon. */
+/** Disk visibility and the geometric daylight rule used in historical matches. */
 final class Daylight {
     static boolean at(Vec observer,Vec up,Vec velocity,Body station,List<ObjectAt> bodies){
         for(var source:bodies)

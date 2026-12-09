@@ -5,7 +5,7 @@ function observerSky(){
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
  return {
   ...skySiteControls(),
-  key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,seeingArcsec:null,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
+  key:'',gameInput:'',runId:'',replayUrl:'/archives',agentName:'网页观测者',harness:'原星观测台 Web',model:'人工观测',entry:'',band:'G',exposureSeconds:60,totalExposureSeconds:0,elapsedObservationSeconds:null,seeingArcsec:null,limitingMag:null,t:0,lat:0,lon:0,az:0,alt:0,radius:180,movementMode:'coordinates',bearing:null,distance:null,allowDaylightObservation:true,daylightThreshold:null,allowWebSearch:true,landingScope:null,timeForwardOnly:false,lastTime:0,busy:false,rows:[],query:'',selected:null,
   management:null,operations:null,matchState:null,matchFeed:[],matchCursor:0,matchPending:null,
   matchOrder:'broadcast',matchTarget:'',matchSite:'',matchLease:'',matchBooking:'',matchText:'',matchPrice:null,matchPriority:null,matchExpires:null,matchStart:null,matchSeconds:null,
   matchPointing:false,matchBand:'G',matchWake:null,matchWakeMail:false,matchWakeBroadcast:false,matchWakeRent:true,operatingSite:'',telescopeChoice:'',buildSurveyStep:null,
@@ -214,7 +214,7 @@ function observerSky(){
   showCost(result){if(result.operations){this.operations=result.operations;this.lastTime=result.operations.clock;}this.elapsedObservationSeconds=result.elapsedObservationSeconds??null;this.totalExposureSeconds=result.totalExposureSeconds??0;},
   applyRule(rule){this.management=rule.management||null;this.matchState=null;this.matchFeed=[];this.matchCursor=0;this.matchPending=null;this.operations=null;this.operatingSite='';this.buildSurveyStep=null;
    this.telescopeChoice=this.management?.telescopes[0]?.id||'';if(this.management){this.band='G';this.exposureSeconds=this.management.surveyMaxSeconds;}
-   this.seeingArcsec=null;this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode;this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
+   this.seeingArcsec=null;this.limitingMag=null;this.allowWebSearch=rule.allowWebSearch??true;this.landingScope=rule.revealLandingScope?rule.landingScope:null;this.daylightThreshold=rule.daylightThreshold??null;this.allowDaylightObservation=rule.allowDaylightObservation;this.timeForwardOnly=rule.timeForwardOnly;this.lastTime=0;this.movementMode=rule.movementMode;this.lat=rule.lat;this.lon=rule.lon;this.bearing=null;this.distance=null;},
   get landingScopeLabel(){
    return formatLandingScope(this.landingScope);
   },

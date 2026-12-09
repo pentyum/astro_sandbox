@@ -409,7 +409,7 @@ class RunJournalTest {
         var absoluteCoords=action.apply("\"type\":\"observation\",\"lat\":0,\"lon\":"+night);
         assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,absoluteCoords));
         var dayTrip=action.apply("\"type\":\"observation\",\"move\":{\"bearingDeg\":90,\"distanceKm\":"+Math.PI*mars.station().radiusKm()+"}");
-        assertTrue(assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,dayTrip)).getReason().contains("亮面"));
+        assertTrue(assertThrows(ResponseStatusException.class,()->journal.submit(id,STEP_IP,null,dayTrip)).getReason().contains("总照度"));
         var marsShape=mars.station().surface();
         double oneDegree=SurfaceTrack.directed(marsShape,new WorldStore.Coordinates(0,night),0)
                 .arc(Math.atan(marsShape.cKm()/marsShape.aKm()*Math.tan(Math.toRadians(1))));
@@ -455,9 +455,9 @@ class RunJournalTest {
         assertEquals("深场望远镜",film.sites().getFirst().history().getLast().telescope());
         assertEquals(1.5,film.moments().get(one.step()).seeing());
         assertEquals(deep.charge().spent(),film.moments().getLast().spent());
-        var light=film.moments().getFirst().lights().getFirst();
-        assertEquals(1,light.len(),1e-12);
-        assertTrue(light.dot(Vec.polar(night*Vec.RAD,0))<0);
+        var map=archives.daylightMap(journal.gameForRun(id),film.moments().getFirst().illumination().brightnessEpoch());
+        int site=(map.height()/2)*map.width()+(int)(night*map.width()/360);
+        assertEquals(0,(map.dayBits()[site/8] >>> (site%8)) & 1);
         assertEquals(deep.charge().balance().doubleValue(),json.valueToTree(archives.archive(id)).at("/operations/balance").asDouble());
         assertEquals("exposure",journal.agentTimeline(id,0).steps().getLast().charge().activity());
         assertEquals(10000,json.valueToTree(journal.status((String)other.get("runId"))).at("/operations/balance").asDouble());

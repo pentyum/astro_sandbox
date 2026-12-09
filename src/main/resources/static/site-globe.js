@@ -127,6 +127,80 @@
    return {...positions[lo],label:playerNumber==null?'当前位置':String(playerNumber)};
   });
  }
+ const textures=new Map(), buffers=new WeakMap();
+ function daylightTexture(map){
+  if(textures.has(map))return textures.get(map);
+  const raw=atob(map.dayBits),w=map.width,h=map.height,values=new Uint8Array(w*h);
+  let count=0;
+  for(let i=0;i<values.length;i++){values[i]=(raw.charCodeAt(i>>3)>>(i&7))&1;count+=values[i];}
+  const constant=count===0?0:count===values.length?1:null;
+  const planes=new Float32Array(constant===null?w*(h-1)*6:0);
+  if(constant===null){
+   // Crossings are written by the server in east, north, north-east order, including the wrap at 360°.
+   const cuts=atob(map.edgeCuts),east=[],north=[],diagonal=[];let k=0;
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,j=y*w+(x+1)%w;
+    if(values[i]!==values[j])east[i]=cuts.charCodeAt(k++)/255;
+    if(y+1===h)continue;
+    if(values[i]!==values[i+w])north[i]=cuts.charCodeAt(k++)/255;
+    if(values[i]!==values[j+w])diagonal[i]=cuts.charCodeAt(k++)/255;
+   }
+   function triangle(offset,day,points){
+    if(points.length===0){planes[offset+2]=day?1:-1;return;}
+    const [[x0,y0],[x1,y1]]=points,a=y0-y1,b=x1-x0,c=-a*x0-b*y0;
+    const direction=(c>0)===Boolean(day)?1:-1; // Both triangles start at the SW vertex.
+    planes.set([direction*a,direction*b,direction*c],offset);
+   }
+   for(let y=0;y<h-1;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,j=y*w+(x+1)%w,lower=[],upper=[];
+    if(east[i]!=null)lower.push([east[i],0]);
+    if(north[j]!=null)lower.push([1,north[j]]);
+    if(diagonal[i]!=null){const p=[diagonal[i],diagonal[i]];lower.push(p);upper.push(p);}
+    if(east[i+w]!=null)upper.push([east[i+w],1]);
+    if(north[i]!=null)upper.push([0,north[i]]);
+    triangle(i*6,values[i],lower);triangle(i*6+3,values[i],upper);
+   }
+  }
+  const texture={w,h,planes,constant};
+  // A long replay can contain thousands of epochs. Only retain expanded triangle arrays for recent frames.
+  if(textures.size>=4)textures.delete(textures.keys().next().value);
+  textures.set(map,texture);return texture;
+ }
+ function brightnessLayer(canvas,g,map,cx,cy,r,xx,yx,yy,ex,ey,front,axes){
+  const {w,h,planes,constant}=daylightTexture(map);
+  if(constant!==null){
+   if(constant){g.fillStyle='#505443';g.fillRect(-1,-1,2,2);}
+   return;
+  }
+  const size=canvas.width;
+  let buf=buffers.get(canvas);
+  if(!buf||buf.image.width!==size){
+   const layer=document.createElement('canvas');layer.width=layer.height=size;
+   const ctx=layer.getContext('2d');
+   buf={layer,ctx,image:ctx.createImageData(size,size),mask:new Uint8Array(size*size)};
+   buffers.set(canvas,buf);
+  }
+  const {layer,ctx,image,mask}=buf,rgba=image.data;
+  mask.fill(0);rgba.fill(0);
+  for(let py=0;py<size;py++)for(let px=0;px<size;px++){
+   const x=(px+.5-cx)/(r*xx),y=((py+.5-cy)/r-yx*x)/yy,z2=1-x*x-y*y;
+   if(z2<0)continue;
+   const z=Math.sqrt(z2);
+   const nx=(ex[0]*x+ey[0]*y+front[0]*z)/axes[0],ny=(ex[1]*x+ey[1]*y+front[1]*z)/axes[1],
+         nz=(ex[2]*x+ey[2]*y+front[2]*z)/axes[2];
+   const lon=(Math.atan2(ny,nx)/turn*w+w)%w,lat=(Math.atan2(nz,Math.hypot(nx,ny))/Math.PI+.5)*(h-1);
+   const col=Math.floor(lon),row=Math.min(h-2,Math.max(0,Math.floor(lat)));
+   const u=lon-col,v=lat-row,i=(row*w+col)*6+(u>=v?0:3);
+   mask[py*size+px]=planes[i]*u+planes[i+1]*v+planes[i+2]>=0?2:1;
+  }
+  for(let i=0;i<mask.length;i++){
+   if(mask[i]!==2)continue;
+   const edge=(i%size>0&&mask[i-1]===1)||(i%size<size-1&&mask[i+1]===1)||mask[i-size]===1||mask[i+size]===1;
+   const j=i*4;
+   rgba[j]=edge?242:80;rgba[j+1]=edge?223:84;rgba[j+2]=edge?151:67;rgba[j+3]=255;
+  }
+  ctx.putImageData(image,0,0);g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(layer,0,0);g.restore();
+ }
  function draw(canvas,sites,m,angle,shape,classic=false,players=[],travel=null,pose=null){
   const g=canvas.getContext('2d'),size=canvas.width,c=size/2,baseRadius=size*.446,r=baseRadius*(pose?.scale??1);
   const {front:look,right,up}=pose?.view??overview(angle);
@@ -147,8 +221,11 @@
   g.save();g.translate(cx,cy);g.scale(r,r);g.transform(xx,yx,0,yy,0,0);
   function circle(){g.beginPath();g.arc(0,0,1,0,turn);}
   circle();g.fillStyle='#15212c';g.fill();g.save();g.clip();
-  // Project the illuminated hemisphere and its great-circle terminator. Each parent star has its own hemisphere.
-  for(const light of m.lights){
+  if(m.illumination?.daylightMap){
+   brightnessLayer(canvas,g,m.illumination.daylightMap,cx,cy,r,xx,yx,yy,ex,ey,front,axes);
+  }
+  // Historical rooms used a geometric terminator for each star.
+  for(const light of m.illumination?.lights??m.lights??[]){
    const [x,y,z]=camera(unit(unscale([light.x,light.y,light.z])));
    g.save();g.rotate(Math.atan2(y,x));
    g.beginPath();g.arc(0,0,1,-Math.PI/2,Math.PI/2);
@@ -216,7 +293,17 @@
  function movie(size){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
   let film,stepKey,route;
-  return {load(data){film=data;stepKey=null;},frames(step,start,n,fps,moving,positions,clock,spinOffset=0){
+  return {load(data){
+   film=data;stepKey=null;
+   const maps=new Map(Object.entries(film.daylightMaps??{}).map(([epoch,grid])=>[Number(epoch),grid]));
+   for(const moment of film.moments){
+    const light=moment.illumination;
+    if(light?.brightnessEpoch!=null){
+     if(!maps.has(light.brightnessEpoch))throw Error('视频缺少该时刻的照度图');
+     light.daylightMap=maps.get(light.brightnessEpoch);
+    }
+   }
+  },frames(step,start,n,fps,moving,positions,clock,spinOffset=0){
    if(stepKey!==step){stepKey=step;route=film.journeys?.[step]?surfaceRoute(film.journeys[step]):null;}
    const players=playersAt(film.players||[],step);
    const images=[],m=moving?{...film.moments[step],activity:"movement"}:film.moments[step];
@@ -233,6 +320,21 @@
   }};
  }
  globalThis.SiteGlobe={draw,movie};
+ const archiveMaps=new WeakMap();
+ function archiveMap(film,archive,participant,t){
+  let cache=archiveMaps.get(film);
+  if(!cache){cache=new Map();archiveMaps.set(film,cache);}
+  if(!cache.has(t)){
+   const params=new URLSearchParams({t});
+   if(participant)params.set('participant',participant);
+   const request=fetch('/api/archives/'+encodeURIComponent(archive)+'/daylight?'+params).then(r=>{
+    if(!r.ok)throw Error('照度图读取失败');
+    return r.json();
+   }).catch(e=>{cache.delete(t);throw e;});
+   cache.set(t,request);
+  }
+  return cache.get(t);
+ }
  class SiteFilmBoard extends HTMLElement {
   connectedCallback(){
    this.canvas=this.querySelector('canvas');this.slider=this.querySelector('input');this.angle=0;
@@ -243,8 +345,9 @@
    this.observer.observe(this);
   }
   disconnectedCallback(){this.cancelMovement();this.observer?.disconnect();cancelAnimationFrame(this.frame);this.frame=0;}
-  configure(film,index){
+  configure(film,index,archive,participant){
    if(!film)return;
+   this.archive=archive;this.participant=participant;
    if(film===this.film){if(index!=null&&index!==this.i)this.show(index);return;}
    this.cancelMovement();this.film=film;if(this.slider)this.slider.max=film.moments.length-1;const selected=index??film.moments.length-1;this.angle=film.moments[selected]?.lon??film.initialLon;this.show(selected);
   }
@@ -284,8 +387,13 @@
   paint(){
    const film=this.film,m=film.moments[this.i],motion=this.motion;
    const pose=motion?journeyPose(motion.route,performance.now()-motion.start,motion.clock,motion.angle):null;
-   const point=pose?{...m,activity:'movement',lat:pose.site[0],lon:pose.site[1]}:m;
+   let point=pose?{...m,activity:'movement',lat:pose.site[0],lon:pose.site[1]}:m;
+   if(this.daylightMap)point={...point,illumination:{...m.illumination,daylightMap:this.daylightMap}};
    draw(this.canvas,film.sites,point,this.angle,film.shape,film.classic,this.players,pose?.site,pose);
+   if(this.mapStatus){
+    const g=this.canvas.getContext('2d');g.save();g.font='13px sans-serif';g.textAlign='center';
+    g.fillStyle='#f1f2ee';g.fillText(this.mapStatus,this.canvas.width/2,this.canvas.height-5);g.restore();
+   }
    if(film.classic && pose)this.querySelector('[data-count]').textContent='观测站　'+pose.site[0].toFixed(2)+'°, '+pose.site[1].toFixed(2)+'°';
   }
   show(index){
@@ -293,6 +401,19 @@
    const f=this.film;if(!f)return;
    this.i=Math.max(0,Math.min(index,f.moments.length-1));if(this.slider)this.slider.value=this.i;
    const m=f.moments[this.i];this.players=playersAt(f.players||[],m.step);
+   const epoch=m.illumination?.brightnessEpoch;
+   this.daylightMap=null;this.mapStatus='';
+   if(epoch!=null && this.archive){
+    this.mapStatus='正在计算照度图…';
+    archiveMap(f,this.archive,this.participant,epoch).then(grid=>{
+     if(this.film!==f||this.film.moments[this.i].illumination?.brightnessEpoch!==epoch)return;
+     this.daylightMap=grid;this.mapStatus='';if(this.isConnected)this.paint();
+    }).catch(()=>{
+     if(this.film===f&&this.film.moments[this.i].illumination?.brightnessEpoch===epoch){
+      this.mapStatus='照度图暂不可用';if(this.isConnected)this.paint();
+     }
+    });
+   }
    const sites=f.sites.filter(s=>s.builtAt<=m.step);
    if(this.slider){
    this.querySelector('[data-prev]').disabled=this.i===0;this.querySelector('[data-next]').disabled=this.i===Number(this.slider.max);

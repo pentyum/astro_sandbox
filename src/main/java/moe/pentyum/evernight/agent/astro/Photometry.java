@@ -85,15 +85,23 @@ final class Photometry {
         var region=Occultation.region(obs,o.p,radius,foreground,o.body,support,horizon);
         double transmission=region.fraction();
         if(transmission==0)return new Result(new double[Bands.COUNT],0);
+        return reflectedDisk(o,obs,scene,region,transmission,illumination(o,scene,view,observerVelocity),null);
+    }
+
+    record Illumination(List<Lamp> lamps,int stellarCount,boolean nearShadow){}
+    // For horizontal illumination the field is in the system rest frame and is reusable across sites.
+    static Illumination illumination(ObjectAt o,List<ObjectAt> scene,Vec view,Vec observerVelocity){
         List<Lamp> lamps=new ArrayList<>();boolean nearShadow=false;
-        for(ObjectAt s:scene)if(s.body.star()){
-            Vec to=s.p.sub(o.p);double d=to.len();double[] spectrum=Bands.spectrum(s.body.tempK());
-            double[] f=shifted(direct(s.body,d),spectrum,to.mul(1/d),s.v,o.v);
-            shifted(f,spectrum,view.mul(-1),o.v,observerVelocity);
+        for(ObjectAt s:scene)if(s.body.star() && (observerVelocity!=null || s.body.luminosity()>0)){
+            Vec to=s.p.sub(o.p);double d=to.len();double[] f=direct(s.body,d);
+            if(observerVelocity!=null){
+                double[] spectrum=Bands.spectrum(s.body.tempK());
+                shifted(f,spectrum,to.mul(1/d),s.v,o.v);shifted(f,spectrum,view.mul(-1),o.v,observerVelocity);
+            }
             lamps.add(new Lamp(s.p,s.body.radiusKm(),f,s,true));
             nearShadow|=shadowEdge(o,s,scene);
         }
-        int stellarCount=lamps.size();double phaseFloor=lamps.stream().mapToDouble(l->l.incident[0]).max().orElse(0)*1e-5;
+        int stellarCount=lamps.size();
         // One interreflection: a neighbouring planet or moon can light the nominal night side.
         for(ObjectAt other:scene){
             if(other.body.star()||other.body==o.body)continue;
@@ -104,19 +112,32 @@ final class Photometry {
             for(int i=0;i<stellarCount;i++){
                 Lamp s=lamps.get(i);Vec to=s.p.sub(other.p);
                 double factor=weight*lambert(angle(to.unit(),towards))*visible(other.p,s.p,s.radius,scene,s.object.body,other.body);
-                if(factor==0)continue;double[] spectrum=Bands.spectrum(s.object.body.tempK());
-                double[] inc=shifted(direct(s.object.body,to.len()),spectrum,to.unit(),s.object.v,other.v);
-                shifted(inc,spectrum,towards.mul(-1),other.v,o.v);shifted(inc,spectrum,view.mul(-1),o.v,observerVelocity);
+                if(factor==0)continue;
+                double[] inc=direct(s.object.body,to.len());
+                if(observerVelocity!=null){
+                    double[] spectrum=Bands.spectrum(s.object.body.tempK());
+                    shifted(inc,spectrum,to.unit(),s.object.v,other.v);
+                    shifted(inc,spectrum,towards.mul(-1),other.v,o.v);shifted(inc,spectrum,view.mul(-1),o.v,observerVelocity);
+                }
                 for(int k=0;k<Bands.COUNT;k++)f[k]+=factor*inc[k];
             }
             if(f[0]>0)lamps.add(new Lamp(other.p,otherRadius,f,other,false));
         }
+        return new Illumination(lamps,stellarCount,nearShadow);
+    }
+    static Result reflectedDisk(ObjectAt o,Vec obs,List<ObjectAt> scene,Occultation.Region region,double transmission,Illumination illumination,Vec up){
+        Vec line=obs.sub(o.p);double dist=line.len();Vec view=line.mul(1/dist);
+        double radius=o.diskRadius(view);
+        var lamps=illumination.lamps();
+        double phaseFloor=lamps.stream().filter(Lamp::stellar).mapToDouble(l->l.incident[0]).max().orElse(0)*1e-5;
         double[] out=new double[Bands.COUNT];double refl=o.body.albedo()*pow(radius/dist,2);
-        if(!nearShadow && transmission>=1 && stellarCount==1){
+        if(!illumination.nearShadow() && transmission>=1 && illumination.stellarCount()==1 && (up==null || radius/dist<.01)){
             double phase=0;
             for(Lamp l:lamps){
                 double alpha=angle(view,l.p.sub(o.p).unit());double v=visible(o.p,l.p,l.radius,scene,l.object.body,o.body);
-                double factor=refl*lambert(alpha)*v;if(factor==0)continue;for(int k=0;k<Bands.COUNT;k++)out[k]+=l.incident[k]*factor;
+                double factor=refl*lambert(alpha)*v;
+                if(up!=null)factor*=max(0,-view.dot(up));
+                if(factor==0)continue;for(int k=0;k<Bands.COUNT;k++)out[k]+=l.incident[k]*factor;
                 if(l.stellar){
                     if(o.axes!=null){
                         var shape=o.body.shape();
@@ -134,6 +155,7 @@ final class Photometry {
                 double v=visible(p,lamp.p,lamp.radius,scene,lamp.object.body,o.body);
                 if(lamp.stellar && lamp.incident[0]>=phaseFloor)lit=max(lit,v);
                 double factor=1.5*refl*weight*mu*v;
+                if(up!=null)factor*=max(0,p.sub(obs).unit().dot(up));
                 for(int k=0;k<Bands.COUNT;k++)out[k]+=factor*lamp.incident[k];
             }
             litArea[0]+=weight*lit;

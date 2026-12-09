@@ -65,7 +65,7 @@ final class MatchReplay {
         var base=members.getFirst().film;
         List<SiteFilm.Moment> moments=new ArrayList<>();moments.add(base.moments().getFirst());
         List<ObjectNode> rows=new ArrayList<>();
-        Map<Double,List<Vec>> lights=new HashMap<>();
+        Map<Double,SiteFilm.Lighting> lights=new HashMap<>();
         Map<String,SiteFilm.Moment> last=new HashMap<>();
         Map<String,BigDecimal> income=new HashMap<>();
         for(var s:scenes){
@@ -113,7 +113,7 @@ final class MatchReplay {
             moments.add(new SiteFilm.Moment(n,clock,local==null?l.type():local.activity(),siteId,
                     local==null?null:local.instrument(),local==null?null:local.cost(),spent,balance,local==null?null:local.seeing(),
                     active==null?null:active.lat(),active==null?null:active.lon(),siteId==null?siteLabel:null,
-                    lights.computeIfAbsent(skyTime,t->SiteFilm.illumination(game.world(),host,t))));
+                    lights.computeIfAbsent(skyTime,t->SiteFilm.illumination(game,host,t))));
         }
         return new Result(rows,new SiteFilm(base.initialLon(),stations,moments,base.shape(),false,players,journeys));
     }

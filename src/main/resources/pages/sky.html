@@ -438,7 +438,7 @@
                 <div class="browse-notes" x-show="runId">
                   <p class="note" x-show="runId && landingScope" x-text="'开局范围 · '+landingScopeLabel"></p>
                   <p class="note" x-show="runId" x-text="allowWebSearch?'本局允许联网搜索。':'本局禁止联网搜索。'"></p>
-                  <p class="note" x-show="runId && !allowDaylightObservation">本局只允许在所有母恒星的亮面均不可见时观测。</p>
+                  <p class="note" x-show="runId && !allowDaylightObservation" x-text="daylightThreshold==null?'本局只允许在所有母恒星的亮面均不可见时观测。':'观测期间本站水平面总照度须低于 1 AU 太阳正照的 '+(daylightThreshold*100).toLocaleString('zh-CN',{maximumSignificantDigits:5})+'%。'"></p>
                   <p class="note" x-show="runId && timeForwardOnly">本局观测时间只可保持或前进。</p>
                 </div>
               </div>

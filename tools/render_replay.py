@@ -221,7 +221,8 @@ def rule_narration(rule):
         ("revealStartCoordinates", "公开起始经纬度。", "隐藏起始经纬度。"),
         ("timeForwardOnly", "观测时间可以保持或向前推进。", "观测时间可以前进或后退。"),
         ("allowWebSearch", "允许联网搜索。", "禁止联网搜索。"),
-        ("allowDaylightObservation", "允许白天观测。", "只有所有母恒星都已落下或亮面被完全遮住时，才允许观测。"),
+        ("allowDaylightObservation", "允许白天观测。", "只有所有母恒星都已落下或亮面被完全遮住时，才允许观测。" if rule.get("daylightThreshold") is None else
+         f"当地直射光和反射光的总照度低于地球太阳正照的百分之{telescope_number(rule['daylightThreshold']*100)}时，才允许观测。"),
         ("photometricNoise", "启用随机测光误差。", "关闭随机测光误差。"),
     )
     movement = {"fixed": "观测站固定。", "surface": "可以按方向和地表距离移动。",
@@ -719,7 +720,7 @@ def business_panel(im, sky_canvas, film, moment, page, rule):
     write(draw,610,390,"观测站位置" if film.get("classic") else "台址分布",22,WHITE,"bold")
     position = f"{fmt(moment.get('lat'),2)}° / {fmt(moment.get('lon'),2)}°"
     write(draw,610,418,position if film.get("classic") else f"已建 {count_sites} 座",17,MUTED)
-    write(draw,610,445,"金线 / 几何晨昏线",14,MUTED)
+    write(draw,610,445,"金线 / 照度昼夜分界" if rule.get("daylightThreshold") is not None else "金线 / 几何晨昏线",14,MUTED)
     write(draw,610,470,"黄点 / 本步　空心 / 背面" if film.get("classic") else "菱形 / 玩家　圆点 / 台址",14,MUTED)
     draw.line((44,492,810,492),fill=RULE)
     action = ACTIVITIES.get(moment["activity"],"记录")
@@ -1266,7 +1267,7 @@ def render_job(job, output_file, fps):
         clips = []
         with web_canvas(work, MAP, browser) as canvas, (work / "track.pcm").open("wb") as track:
             if job.get("siteFilm"):
-                canvas.load_globe(job["siteFilm"],GLOBE_SIZE)
+                canvas.load_globe({**job["siteFilm"], "daylightMaps":job.get("daylightMaps",{})},GLOBE_SIZE)
             previous = None
             for i, (page, voice, slot) in enumerate(zip(pages, voices, timeline, strict=True)):
                 # The movie and concatenated PCM track use the same exact integer frame clock.

@@ -61,9 +61,17 @@ final class Sky {
         return catalogue(context(w,t,lat,lon),t,lat,lon,az,alt,radius,mag,refs);
     }
     Observation observingSite(World w,double t,double lat,double lon,boolean allowDaylight){
+        return observingSite(w,t,lat,lon,allowDaylight,SurfaceDaylight.THRESHOLD);
+    }
+    Observation observingSite(World w,double t,double lat,double lon,boolean allowDaylight,Double threshold){
         Observation c=context(w,t,lat,lon);
-        if(!allowDaylight && Daylight.at(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground))
-            throw WorldFactory.bad("本站在该时刻仍有母恒星亮面可见，本局禁止白天观测。");
+        if(!allowDaylight){
+            if(threshold==null){
+                if(Daylight.at(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground))
+                    throw WorldFactory.bad("本站在该时刻仍有母恒星亮面可见，本局禁止白天观测。");
+            }else if(new SurfaceDaylight(w,stars.keys.get(w.hostKey()),t).isDay(Vec.polar(lon*RAD,lat*RAD),threshold))
+                throw WorldFactory.bad("本站在该时刻的总照度达到白昼阈值，本局禁止白天观测。");
+        }
         return c;
     }
     Snapshot catalogue(Observation c,double t,double lat,double lon,double az,double alt,double radius,double mag,Map<String,String> refs){

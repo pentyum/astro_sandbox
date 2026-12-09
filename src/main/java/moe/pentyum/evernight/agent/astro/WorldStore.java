@@ -75,16 +75,21 @@ class WorldStore {
     record AgentRule(Movement movementMode,boolean revealStartCoordinates,Double lat,Double lon,boolean timeForwardOnly,
                      boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch,
                      boolean revealLandingScope,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                     Population.LandingScope landingScope, boolean astrometricNoise,double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Seeing.Config seeing){
+                     Population.LandingScope landingScope, boolean astrometricNoise,double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Seeing.Config seeing,Double daylightThreshold){
         @com.fasterxml.jackson.annotation.JsonProperty public String gameMode(){return management==null?"classic":"management";}
         @com.fasterxml.jackson.annotation.JsonProperty
         public double limitingMag(){return CatalogDetector.limitingMagnitude(fluxNoisePercent);}
     }
     record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,
                        boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch,boolean revealLandingScope,Population.LandingScope landingScope,
-                       boolean astrometricNoise,double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Seeing.Config seeing) {
+                       boolean astrometricNoise,double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Seeing.Config seeing,Double daylightThreshold) {
         @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
         public String gameMode(){return management==null?"classic":"management";}
+        StationRule(Movement mode,double lat,double lon,boolean forward,boolean reveal,boolean daylight,boolean noise,double sigma,
+                    boolean web,boolean disclose,Population.LandingScope scope,boolean astrometric,double positionSigma,
+                    ObservatoryBusiness.Config management,Seeing.Config seeing){
+            this(mode,lat,lon,forward,reveal,daylight,noise,sigma,web,disclose,scope,astrometric,positionSigma,management,seeing,SurfaceDaylight.THRESHOLD);
+        }
         StationRule(Movement mode,double lat,double lon,boolean forward,boolean reveal,boolean daylight,boolean noise,double sigma){
             this(mode,lat,lon,forward,reveal,daylight,noise,sigma,true,false,null,false,0,null,null);
         }
@@ -99,7 +104,7 @@ class WorldStore {
             var model=seeing;
             if(model!=null && model.thermal()==null)
                 model=new Seeing.Config(model.correlationDeg(),model.medianArcsec(),model.logScatter(),null,ObservationRules.thermal(null));
-            if(management==null && model==seeing)return this;
+            if(management==null && model==seeing && daylightThreshold!=null)return this;
             return new StationRule(management==null?movementMode:Movement.surface,lat,lon,management!=null||timeForwardOnly,
                     management==null&&revealStartCoordinates,management==null&&allowDaylightObservation,photometricNoise,fluxNoisePercent,
                     allowWebSearch,revealLandingScope,landingScope,astrometricNoise,astrometrySigmaArcsec,management,model);
@@ -107,7 +112,7 @@ class WorldStore {
         AgentRule forAgent(){
             return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,
                     timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent,allowWebSearch,
-                    revealLandingScope && landingScope!=null,revealLandingScope?landingScope:null,astrometricNoise,astrometrySigmaArcsec,management,seeing);
+                    revealLandingScope && landingScope!=null,revealLandingScope?landingScope:null,astrometricNoise,astrometrySigmaArcsec,management,seeing,daylightThreshold);
         }
         StationRule forRevisedWorld(World revised){
             if(landingScope==null)return this;
@@ -116,7 +121,7 @@ class WorldStore {
             var scope=applies?new Population.LandingScope(landingScope.area(),landingScope.target(),landingScope.realOnly()):
                     new Population.LandingScope(null,null,false);
             return new StationRule(movementMode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,
-                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,scope,astrometricNoise,astrometrySigmaArcsec,management,seeing);
+                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,scope,astrometricNoise,astrometrySigmaArcsec,management,seeing,daylightThreshold);
         }
         Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,Ellipsoid shape){
             if(move!=null){

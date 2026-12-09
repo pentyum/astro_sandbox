@@ -308,6 +308,16 @@ final class ReplayVideo {
                 out.writePOJOProperty(k,archive.get(k));
             if(archive.containsKey("siteFilm")){
                 out.writePOJOProperty("siteFilm",archive.get("siteFilm"));
+                if(game.rule().daylightThreshold()!=null){
+                    out.writeObjectPropertyStart("daylightMaps");
+                    var epochs=new LinkedHashSet<Double>();
+                    for(var moment:film.moments())epochs.add(moment.illumination().brightnessEpoch());
+                    for(double epoch:epochs){
+                        if(task!=null&&!rendering(task))throw new java.util.concurrent.CancellationException();
+                        out.writePOJOProperty(Double.toString(epoch),archives.daylightMap(game,epoch));
+                    }
+                    out.writeEndObject();
+                }
                 var atmosphere=Seeing.atmosphere(game);
                 if(atmosphere!=null)out.writePOJOProperty("atmosphere",atmosphere);
                 var seeingMap=atmosphere!=null && atmosphere.present()?Seeing.surfaceMap(game):null;

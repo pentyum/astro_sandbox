@@ -23,7 +23,7 @@ final class Exposure {
         var w=game.world();
         double lat=station.lat(),lon=station.lon();
         boolean daylight=game.rule().allowDaylightObservation();
-        var start=sky.observingSite(w,t,lat,lon,daylight);
+        var start=sky.observingSite(w,t,lat,lon,daylight,game.rule().daylightThreshold());
         Vec aim=Sky.pointing(start.site(),az,alt);
         double edge=cos(radius*RAD);
         var refs=new HashMap<String,String>();
@@ -40,7 +40,7 @@ final class Exposure {
             var possible=new LinkedHashSet<Stars.Star>();
             var excluded=Set.copyOf(w.backgroundExclusions());
             for(int j=0;j<=coarseSteps;j++){
-                var c=j==0?start:sky.observingSite(w,t+seconds*j/coarseSteps,lat,lon,daylight);
+                var c=j==0?start:sky.observingSite(w,t+seconds*j/coarseSteps,lat,lon,daylight,game.rule().daylightThreshold());
                 var lights=sky.stars.observe(sky.stars.all,c.eye(),c.time(),band==CatalogDetector.Band.G?limit:Double.POSITIVE_INFINITY,
                         ray->ray.dot(aim)>=edge-1e-14,excluded,Occultation.Horizon.at(c.site().up(),c.eye().v()));
                 for(var light:lights){
@@ -53,7 +53,7 @@ final class Exposure {
         List<Sky.Row> midSky=null;
         for(int i=0;i<=steps;i++){
             double epoch=t+seconds*i/steps;
-            var c=i==0?start:sky.observingSite(w,epoch,lat,lon,daylight);
+            var c=i==0?start:sky.observingSite(w,epoch,lat,lon,daylight,game.rule().daylightThreshold());
             if(i==steps/2)midSky=sky.catalogue(c,epoch,lat,lon,0,0,180,Stars.LIMIT,refs).sources();
             double fromMiddle=abs(i-steps*.5);
             double localWeight=weight(i,steps);

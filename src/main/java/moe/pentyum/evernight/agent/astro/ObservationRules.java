@@ -42,7 +42,7 @@ final class ObservationRules {
         flag("revealStartCoordinates","告知起始经纬度",false,""),
         flag("allowWebSearch","允许联网搜索",true,"关闭后，Agent 仅使用本局观测、已有知识和本地计算。"),
         flag("timeForwardOnly","观测时间不可倒退",true,""),
-        flag("allowDaylightObservation","允许白天进行观测",false,"关闭时，所有母恒星在地平线上方的亮面都须被完全遮住。"),
+        flag("allowDaylightObservation","允许白天进行观测",false,"关闭时，曝光全程的系内直射光和反射光总照度须低于 1 AU 太阳正照的 0.032%。"),
         new Control("加入随机测光误差",Field.flag("photometricNoise",true),Map.of(),
                 "检出要求信噪比达到 5。60 秒曝光、误差设为 1% 时可达 6.00 等，2% 时为 5.20 等。关闭随机抽样后仍使用此灵敏度。",FLUX_SIGMA),
         new Control("加入随机定位误差",Field.flag("astrometricNoise",true),Map.of(),"在天球切平面上分别采样两个方向的误差。",POSITION_SIGMA),
