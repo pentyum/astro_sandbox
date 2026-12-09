@@ -1,4 +1,44 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>账号登录 · 长夜月原星观测台</title><link rel="stylesheet" href="/style.css"><script defer src="/signup.js"></script></head>
-<body class="login-page"><main class="login-card"><p class="eyebrow">长夜月 · 原星观测台 v@@project.version@@</p><h1>账号登录</h1>
-<form action="/login" method="post"><label>用户名<input name="username" autocomplete="username" required autofocus></label><label>密码<input type="password" name="password" required autocomplete="current-password"></label><button class="primary wide">登录</button></form>
-<details><summary>使用邀请码注册</summary><form id="signup"><label>一次性邀请码<input name="invite" required autocomplete="off"></label><label>用户名<input name="username" required minlength="2" maxlength="64" pattern="[A-Za-z0-9_.\-]+" autocomplete="username"></label><label>密码（至少 10 个字符）<input type="password" name="password" minlength="10" maxlength="256" required autocomplete="new-password"></label><button class="wide">注册并登录</button><p role="alert" class="dialog-error"></p></form></details><a href="/observe">匿名观测</a></main></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>账号登录 · 长夜月原星观测台</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+  <script defer src="/signup.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="login-brand">
+      <span class="mark" aria-hidden="true">✦</span>
+      <div>
+        <p class="eyebrow">长夜月 · 原星观测台 v@@project.version@@</p>
+        <h1>账号登录</h1>
+      </div>
+    </div>
+
+    <form action="/login" method="post">
+      <label>用户名<input name="username" autocomplete="username" required autofocus></label>
+      <label>密码<input type="password" name="password" required autocomplete="current-password"></label>
+      <button class="primary wide">登录</button>
+    </form>
+
+    <details>
+      <summary>使用邀请码注册新账号</summary>
+      <form id="signup">
+        <label>一次性邀请码<input name="invite" required autocomplete="off"></label>
+        <label>用户名<input name="username" required minlength="2" maxlength="64" pattern="[A-Za-z0-9_.\-]+" autocomplete="username"></label>
+        <label>密码（至少 10 个字符）<input type="password" name="password" minlength="10" maxlength="256" required autocomplete="new-password"></label>
+        <button class="wide">注册并登录</button>
+        <p role="alert" class="dialog-error"></p>
+      </form>
+    </details>
+
+    <div class="login-footer">
+      <span class="note">无需账号也可浏览星空</span>
+      <a class="view-link" href="/observe">进入匿名观测 →</a>
+    </div>
+  </main>
+</body>
+</html>

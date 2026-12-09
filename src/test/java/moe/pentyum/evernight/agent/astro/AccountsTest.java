@@ -41,7 +41,7 @@ class AccountsTest {
         String bearer="Bearer "+accounts.secret(user.id(),second.id());
         var principal=accounts.agent(bearer);
         var game=store.open(population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false)),
-                new WorldStore.StationRule(true,30,120,true));
+                new WorldStore.StationRule(true,30,120,true),Accounts.INITIAL_ADMIN);
         var reg=journal.register(journal.gameOwner(UUID.fromString(game.gameId())),principal,"127.0.0.1",new RunJournal.Registration("测试","HTTP","模型"));
         String run=(String)reg.get("runId");assertFalse(reg.containsKey("runKey"));
         assertEquals(run,journal.agentRun(principal,run));assertEquals(user.id(),journal.ownerOf(run));

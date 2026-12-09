@@ -37,6 +37,33 @@ final class JournalSchema {
                         UNION ALL SELECT run_id,state,bytes,error_text,queued_at,render_settings,billing_user,task_id,1 FROM observatory_match_video""");
                     db.update("INSERT INTO observatory_journal_schema(version) VALUES(3)");
                 }
+                if(db.queryForObject("SELECT COUNT(*) FROM observatory_journal_schema WHERE version=4",Integer.class)==0){
+                    // Older classic rooms never stored their creator. A participant need not be the host.
+                    if(db.queryForObject("""
+                        SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+                        AND table_name='observatory_game' AND column_name='close_hash'""",Integer.class)>0){
+                        db.execute("""
+                            ALTER TABLE observatory_game ADD COLUMN creator_id BIGINT NULL,
+                            ADD FOREIGN KEY(creator_id) REFERENCES observatory_account(id), DROP COLUMN close_hash""");
+                    }
+                    db.update("""
+                        UPDATE observatory_game g JOIN observatory_pvp p ON p.game_id=g.id
+                        JOIN observatory_account a ON a.id=JSON_VALUE(p.state,'$.creator' RETURNING UNSIGNED)
+                        SET g.creator_id=a.id WHERE g.creator_id IS NULL""");
+                    db.update("INSERT INTO observatory_journal_schema(version) VALUES(4)");
+                }
+                if(db.queryForObject("SELECT COUNT(*) FROM observatory_journal_schema WHERE version=5",Integer.class)==0){
+                    // Discard the old PvP copy only after its recorded account has been preserved.
+                    if(db.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM observatory_pvp p LEFT JOIN observatory_game g ON g.id=p.game_id
+                        WHERE JSON_CONTAINS_PATH(p.state,'one','$.creator') AND (g.creator_id IS NULL OR
+                        NOT (g.creator_id <=> JSON_VALUE(p.state,'$.creator' RETURNING UNSIGNED))))""",Boolean.class))
+                        throw new IllegalStateException("PvP 建局账号与房间归属不一致，已保留原状态");
+                    db.update("""
+                        UPDATE observatory_pvp SET state=JSON_REMOVE(state,'$.creator')
+                        WHERE JSON_CONTAINS_PATH(state,'one','$.creator')""");
+                    db.update("INSERT INTO observatory_journal_schema(version) VALUES(5)");
+                }
             }
             finally { db.queryForObject("SELECT RELEASE_LOCK(?)", Integer.class, lock); }
             return null;

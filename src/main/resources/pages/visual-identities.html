@@ -1,20 +1,93 @@
-<!doctype html><html lang="zh-CN"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>视频形象管理 · 长夜月 · 原星观测台 v@@project.version@@</title>
-<link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,">
-<script defer src="/visual-identities.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
-<body x-data="portraitManager"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version">v@@project.version@@</small></b></div></div>
-<nav class="title-actions"><a href="/archives">观测存档</a></nav></header>
-<main><div class="page-title"><div><p class="eyebrow">管理员</p><h1>视频形象管理</h1></div><div class="title-actions"><button @click="$refs.create.showModal()">新建形象组</button></div></div>
-<label>形象组<select x-model="active" :disabled="busy"><template x-for="g in groups" :key="g.id"><option :value="g.id" x-text="g.label"></option></template></select></label>
-<p class="note">上传全身立绘。发言栏显示上部四分之三，缺少专属立绘时沿用默认组。</p>
-<p role="status" x-text="notice"></p>
-<div class="portrait-grid"><template x-for="model in models" :key="model"><figure class="sidecard"><template x-if="source(model)"><img :src="url(model)" :alt="model+' 的立绘'" loading="lazy"></template>
-<figcaption><strong x-text="model"></strong><small x-text="source(model) || '尚未配置立绘'"></small></figcaption>
-<div class="archive-buttons"><button type="button" :disabled="busy" @click="$el.nextElementSibling.click()">上传或替换</button>
-<input type="file" hidden accept="image/png,image/webp,image/jpeg" @change="upload(model,$event)">
-<button type="button" :disabled="busy || !editable(model)" @click="remove(model)" x-text="active==='default'?'恢复内置':'移除专属'"></button></div>
-</figure></template></div>
-<dialog x-ref="create" class="dialog"><form @submit.prevent="createGroup()"><div class="dialog-head"><h2>新建形象组</h2><button type="button" aria-label="关闭" @click="$refs.create.close()">×</button></div>
-<label>组名<input required maxlength="80" x-model="label"></label><label>组 ID<input required pattern="[a-z][a-z0-9\x2d]{0,47}" placeholder="小写字母开头，可含数字和连字符" x-model="id"></label>
-<button type="submit" class="primary" :disabled="busy">创建</button><p role="status" x-text="notice"></p></form></dialog></main></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>视频形象管理 · 长夜月 · 原星观测台 v@@project.version@@</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+  <script defer src="/visual-identities.js"></script>
+  <script defer src="/vendor/alpine/cdn.min.js"></script>
+</head>
+<body x-data="portraitManager">
+
+<header class="mast">
+  <div class="brand">
+    <span class="mark" aria-hidden="true">✦</span>
+    <div class="brand-title">
+      <b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b>
+      <span class="brand-sub">EVERNIGHT · PROTOSTAR OBSERVATORY</span>
+    </div>
+  </div>
+  <nav class="title-actions" aria-label="主导航">
+    <a href="/watch">上帝视角</a>
+    <a href="/archives">观测存档</a>
+    <a href="/account">个人账号</a>
+    <form method="post" action="/logout"><button class="btn-subtle">退出登录</button></form>
+  </nav>
+</header>
+
+<main>
+  <div class="page-title">
+    <div>
+      <p class="eyebrow">管理员 · 视觉配置</p>
+      <h1>视频形象管理</h1>
+    </div>
+    <div class="title-actions">
+      <button type="button" class="primary" @click="$refs.create.showModal()">＋ 新建形象组</button>
+    </div>
+  </div>
+
+  <section class="sidecard portrait-toolbar">
+    <label>形象组
+      <select x-model="active" :disabled="busy">
+        <template x-for="g in groups" :key="g.id">
+          <option :value="g.id" x-text="g.label"></option>
+        </template>
+      </select>
+    </label>
+    <p class="note">上传全身立绘。发言栏显示上部四分之三，缺少专属立绘时沿用默认组。</p>
+  </section>
+
+  <p class="status-banner" style="margin-bottom:16px" role="status" x-text="notice"></p>
+
+  <div class="portrait-grid">
+    <template x-for="model in models" :key="model">
+      <figure class="sidecard">
+        <div class="portrait-frame">
+          <template x-if="source(model)">
+            <img :src="url(model)" :alt="model+' 的立绘'" loading="lazy">
+          </template>
+          <template x-if="!source(model)">
+            <span class="portrait-empty">尚未配置立绘</span>
+          </template>
+        </div>
+        <figcaption>
+          <strong x-text="model"></strong>
+          <small x-text="source(model) || '未配置'"></small>
+        </figcaption>
+        <div class="archive-buttons">
+          <button type="button" :disabled="busy" @click="$el.nextElementSibling.click()">上传或替换</button>
+          <input type="file" hidden accept="image/png,image/webp,image/jpeg" @change="upload(model,$event)">
+          <button type="button" class="btn-danger" :disabled="busy || !editable(model)" @click="remove(model)" x-text="active==='default'?'恢复内置':'移除专属'"></button>
+        </div>
+      </figure>
+    </template>
+  </div>
+
+  <dialog x-ref="create" class="dialog dialog-compact" @click.self="$el.close()">
+    <div class="dialog-head">
+      <h2>新建形象组</h2>
+      <button type="button" aria-label="关闭" @click="$refs.create.close()">×</button>
+    </div>
+    <form @submit.prevent="createGroup()">
+      <label>组名<input required maxlength="80" x-model="label" placeholder="例如：夜间风格"></label>
+      <label>组 ID<input required pattern="[a-z][a-z0-9\x2d]{0,47}" placeholder="小写字母开头，可含数字和连字符" x-model="id"></label>
+      <button type="submit" class="primary wide" :disabled="busy">创建</button>
+      <p class="status-banner" role="status" x-text="notice"></p>
+    </form>
+  </dialog>
+</main>
+
+</body>
+</html>

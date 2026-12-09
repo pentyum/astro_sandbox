@@ -330,13 +330,13 @@ class RunJournalTest {
 
     @Test void aNewRoomFromAnOlderManagementGameUsesFixedRulesWithoutChangingTheArchive(){
         var opts=json.readValue("{\"area\":\"solar\",\"target\":\"planet\",\"gameMode\":\"management\"}",WorldFactory.Options.class);
-        var room=worlds.open(population.draw(opts),ObservationRules.startingAt(opts,28,105));
+        var room=worlds.open(population.draw(opts),ObservationRules.startingAt(opts,28,105),Accounts.INITIAL_ADMIN);
         var owner=worlds.room(room.keys().gameId(),false).owner();
         db.update("UPDATE observatory_world SET settings=JSON_SET(settings,'$.stationRule.movementMode','coordinates','$.stationRule.revealStartCoordinates',CAST('true' AS JSON)) WHERE owner_hash=?",owner);
         var historical=worlds.runWorld(owner);
         assertEquals(WorldStore.Movement.coordinates,historical.rule().movementMode());
         assertEquals(28d,historical.rule().forAgent().lat());
-        var copy=worlds.open(historical.world(),historical.rule());
+        var copy=worlds.open(historical.world(),historical.rule(),Accounts.INITIAL_ADMIN);
         assertEquals(WorldStore.Movement.surface,copy.stationRule().movementMode());
         assertNull(copy.stationRule().forAgent().lat());
         assertEquals(historical.rule(),worlds.runWorld(owner).rule());
@@ -351,7 +351,7 @@ class RunJournalTest {
         assertEquals(50d,options.management().surveyApertureMm());
         config.put("surveyApertureMm",65);
         options=json.treeToValue(input,WorldFactory.Options.class);
-        var room=worlds.open(population.draw(options),ObservationRules.startingAt(options,0,0));
+        var room=worlds.open(population.draw(options),ObservationRules.startingAt(options,0,0),Accounts.INITIAL_ADMIN);
         var owner=worlds.room(room.keys().gameId(),false).owner();
         var stored=worlds.runWorld(owner).rule();
         var survey=json.readValue("{\"type\":\"observation\"}",RunJournal.Action.class);

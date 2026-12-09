@@ -410,23 +410,23 @@ final class RunJournal {
         db.update("UPDATE observatory_run SET step_count=?,finished=? WHERE id=?",event.step,"finished".equals(prepared.reply().status()),runId);
         publisher.publishEvent(new LiveFeed.Update(runId,event));
     }
-    void closeGame(String id,String password,String sourceIp){
+    void closeGame(String id,Accounts.User user,String sourceIp){
         tx.executeWithoutResult(ignored->{
             var room=store.room(id,true);
-            if(!room.accepts(password))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"需要正确的本局结束密码");
+            if(!room.canManage(user))throw Accounts.forbidden();
             if(room.closed())return;
             pvp.end(id);
-            finishRoom(id,room.owner(),sourceIp);
+            finishRoom(id,room.owner(),sourceIp,user.admin()?"管理员已结束对局。":"建局用户已结束对局。");
         });
     }
-    void finishRoom(String id,byte[] owner,String sourceIp){
+    void finishRoom(String id,byte[] owner,String sourceIp,String message){
             var runs=db.queryForList("SELECT id,step_count FROM observatory_run WHERE owner_hash=? AND NOT finished ORDER BY id FOR UPDATE",owner);
             var rule=store.runWorld(owner).rule();
             var competition=rule.management()!=null && rule.management().competitive()?pvp.get(id,false):null;
             for(var run:runs){
                 String runId=(String)run.get("id");int count=((Number)run.get("step_count")).intValue();
                 Event last=count==0?null:json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=? FOR SHARE",String.class,runId,count),Event.class);
-                var end=new Event(count+1,"game_end","","","pvp".equals(sourceIp)?"对抗赛结束。":"开局观众已结束对局。",competition==null?(last==null?0:last.t):competition.now,last==null?rule.lat():last.lat,
+                var end=new Event(count+1,"game_end","","",message,competition==null?(last==null?0:last.t):competition.now,last==null?rule.lat():last.lat,
                         last==null?rule.lon():last.lon,last==null?0:last.az,last==null?0:last.alt,last==null?180:last.radius,
                         last==null?6:last.mag,0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden),null,null,null,null,null);
                 persist(runId,prepare(end,true,null,cost(runId),null,null),null,null);

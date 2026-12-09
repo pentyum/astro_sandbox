@@ -35,11 +35,13 @@ function matchInvitation(){
    this.platformKeys=await r.json();
    if(!this.platformKeys.some(k=>k.id===this.platformKey))this.platformKey=this.platformKeys.find(k=>k.isDefault)?.id||this.platformKeys[0]?.id||'';
   },
-  inviteDetails:`<template x-if="prompt"><section class="sidecard">
+  inviteDetails:`<template x-if="prompt"><section class="sidecard invite-card">
    <label><span x-text="'对局 '+gameId.slice(0,8)+' 的 Agent 邀请提示词'"></span>
-    <textarea rows="4" class="wide" id="game-invite-prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label>
-   <p class="note" x-show="!copied">可选中上方提示词复制。</p>
-   <button @click="clearInvitation()">收起</button>
+    <textarea rows="4" id="game-invite-prompt" readonly :value="prompt" @focus="$event.target.select()"></textarea></label>
+   <div class="archive-buttons">
+    <button type="button" @click="clearInvitation()">收起</button>
+    <p class="note" x-show="!copied">可选中上方提示词复制。</p>
+   </div>
   </section></template>`,
   clearInvitation(){revision++;this.prompt='';this.copied=false;this.inviting=false;},
   async copyInvite(){
@@ -89,12 +91,16 @@ function matchRuleForm(){
  return {
   filters:{area:'any',target:'any',realOnly:false,landing:null},matchRules:[],configuringOperations:false,businessDefaults:null,ruleLoadError:'',
   landingText:'',landingItems:[],landingMinimum:2,landingTotal:null,landingMatches:0,landingRequest:0,landingOpen:false,landingError:'',
-  gameSetupInputs:`<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
+  gameSetupInputs:`<section class="setup-group">
+<div class="twocol">
+<label>恒星系范围<select x-model="filters.area" @change="$nextTick(() => landingRangeChanged())"><option value="any">所有恒星系</option><option value="solar">仅限太阳系内</option><option value="extra">仅限太阳系外</option></select></label>
 <label>落点类型<select x-model="filters.target" @change="$nextTick(() => landingRangeChanged())"><option value="any">行星或卫星</option><option value="planet">仅限行星</option><option value="moon">仅限卫星</option></select></label>
+</div>
 <label class="toggle">仅限真实落点<input type="checkbox" x-model="filters.realOnly" @change="$nextTick(() => landingRangeChanged())"></label>
 <p class="note">未勾选时，落点可包含随机生成的行星或卫星。恒星和伴星均有真实观测记录。地球仅供自由浏览。</p>
 <div x-html="landingInput"></div>
-<div x-html="matchRuleInputs"></div>
+</section>
+<div class="setup-rules-list" x-html="matchRuleInputs"></div>
 <p class="note">每局从数据库中已有的系统抽取。站点位于距太阳 10 pc 以内，探测深度由测光误差决定。</p>`,
   prepareGameForm(){this.configuringOperations=false;this.landingRangeChanged();this.loadMatchRules();},
   landingLabel(l){return [l.systemName,l.parentName,l.name].filter(Boolean).join(' · ');},
@@ -166,7 +172,7 @@ function matchRuleForm(){
    }catch(error){this.ruleLoadError=error.message;}
   },
   matchRuleInputs:`
-   <template x-for="r in matchRules.filter(r=>filters.gameMode!=='management'||!r.classicOnly)" :key="r.field.key"><div>
+   <template x-for="r in matchRules.filter(r=>filters.gameMode!=='management'||!r.classicOnly)" :key="r.field.key"><div class="setup-rule-item">
     <template x-if="typeof r.field.defaultValue==='boolean'"><label class="toggle"><span x-text="r.label"></span><input type="checkbox" x-model="filters[r.field.key]"></label></template>
     <template x-if="typeof r.field.defaultValue!=='boolean'"><label><span x-text="r.label"></span><select x-model="filters[r.field.key]"><template x-for="choice in r.field.choices" :key="choice"><option :value="choice" :selected="filters[r.field.key]===choice" x-text="r.choiceLabels[choice]"></option></template></select></label></template>
     <template x-for="p in [r.parameter,...(r.extraParameters||[])].filter(Boolean)" :key="p.key"><label x-show="r.field.key!=='seeingEnabled'||filters.seeingEnabled"><span x-text="p.label"></span><input type="number" step="any" required :disabled="r.field.key==='seeingEnabled'&&!filters.seeingEnabled" :min="p.min" :max="p.max" x-model.number="filters[p.key]"></label></template>

@@ -14,7 +14,7 @@ import static moe.pentyum.evernight.agent.astro.WorldFactory.bad;
 final class PvpStore {
     static final class Room {
         public String id,stage="lobby";
-        public long creator,deadline;
+        public long deadline;
         public int phase;
         public double now;
         public Map<String,Player> players=new TreeMap<>();
@@ -59,8 +59,8 @@ final class PvpStore {
               input_hash BINARY(32) NOT NULL,receipt JSON NOT NULL,source_ip VARCHAR(64) NOT NULL,
               PRIMARY KEY(run_id,retry_key)) ENGINE=InnoDB""");
     }
-    void create(String id,long creator){
-        Room r=new Room();r.id=id;r.creator=creator;
+    void create(String id){
+        Room r=new Room();r.id=id;
         db.update("INSERT INTO observatory_pvp(game_id,stage,state,due_at) VALUES(?,?,?,0)",id,r.stage,json.writeValueAsString(r));
     }
     record Seat(String run,long userId,int playerNumber){

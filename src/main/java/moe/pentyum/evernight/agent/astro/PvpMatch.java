@@ -34,12 +34,13 @@ final class PvpMatch {
     void start(String id,Accounts.User user){
         tx.executeWithoutResult(s->{
             Room r=store.require(id,true);
-            if(!user.admin() && r.creator!=user.id())throw Accounts.forbidden();
+            var room=worlds.room(id,false);
+            if(!room.canManage(user))throw Accounts.forbidden();
             if(!r.stage.equals("lobby"))throw conflict("只有候场中的房间可以开赛");
             if(r.players.size()<2)throw bad("至少两位 Agent 登记后才能开始比赛");
             r.stage="running";r.phase=1;
             for(var p:r.players.values())wake(r,p);
-            deadline(r,game(r).rule().management());store.event(r,"started",null,null,null,Map.of());store.save(r);
+            deadline(r,worlds.runWorld(room.owner()).rule().management());store.event(r,"started",null,null,null,Map.of());store.save(r);
         });
     }
     private static void wake(Room r,Player p){
@@ -286,7 +287,7 @@ final class PvpMatch {
         for(var p:r.players.values())if(!p.finished&&p.wakeAt!=null)next=Math.min(next,p.wakeAt);
         r.now=next;r.phase=1;r.stage="settling";
     }
-    private void finish(Room r){store.close(r);journal.finishRoom(r.id,worlds.room(r.id,false).owner(),"pvp");}
+    private void finish(Room r){store.close(r);journal.finishRoom(r.id,worlds.room(r.id,false).owner(),"pvp","对抗赛结束。");}
     private void arrived(Room r,Config cfg){
         r.leases.values().removeIf(l->{
             if(l.expires()==null||l.expires()>r.now)return false;
@@ -433,11 +434,12 @@ final class PvpMatch {
         return tx.execute(s->{
             var r=store.get(game,false);if(r==null||r.stage.equals("closed"))return Map.of();
             var result=new LinkedHashMap<String,Object>();result.put("stage",r.stage);result.put("phase",r.phase);result.put("time",r.now);
-            result.put("canStart",r.stage.equals("lobby")&&(user.admin()||r.creator==user.id())&&r.players.size()>=2);
+            var room=worlds.room(game,false);
+            result.put("canStart",r.stage.equals("lobby")&&room.canManage(user)&&r.players.size()>=2);
             var seats=store.seats(game);
             var own=seats.stream().filter(seat->seat.userId()==user.id()).map(PvpStore.Seat::run).collect(java.util.stream.Collectors.toSet());
             result.put("orders",r.leases.values().stream().filter(l->own.contains(l.tenant())||own.contains(l.owner())).toList());
-            result.put("sites",sites(r,game(r).rule(),seats));List<Log> events=own.isEmpty()?List.of():store.accountEvents(game,user.id(),after,100);result.put("events",events);result.put("cursor",after+events.size());
+            result.put("sites",sites(r,worlds.runWorld(room.owner()).rule(),seats));List<Log> events=own.isEmpty()?List.of():store.accountEvents(game,user.id(),after,100);result.put("events",events);result.put("cursor",after+events.size());
             result.put("players",seats.stream().map(seat->Map.of("id",seat.run(),"playerNumber",seat.playerNumber(),
                     "name",r.players.get(seat.run()).name,"active",r.players.get(seat.run()).active,"finished",r.players.get(seat.run()).finished)).toList());return result;
         });

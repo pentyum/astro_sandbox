@@ -31,6 +31,34 @@ class AccountHttpTest {
     @Autowired Population population;
     @Autowired JsonMapper json;
 
+    private static MockHttpSession sessionFor(Accounts.User user){
+        var req=new MockHttpServletRequest();
+        Accounts.signIn(req,user);return (MockHttpSession)req.getSession();
+    }
+
+    @Test void roomClosureFollowsTheAccountAcrossBrowsersAndRejectsOtherMembers()throws Exception{
+        var api=MockMvcBuilders.standaloneSetup(lobby).setControllerAdvice(new ApiErrors())
+                .addFilters(permissions.isolateAgent(env,journal)).build();
+        var admin=new Accounts.User(Accounts.INITIAL_ADMIN,"admin",true);
+        var creator=accounts.signup("lobby_host","host-room-password",accounts.issueInvite(admin));
+        var visitor=accounts.signup("lobby_guest","guest-room-password",accounts.issueInvite(admin));
+        for(var closer : java.util.List.of(creator,admin)){
+            var created=api.perform(post("/api/watch/games").session(sessionFor(creator))
+                    .contentType("application/json").content("{\"area\":\"solar\",\"target\":\"planet\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.gamePassword").doesNotExist())
+                    .andExpect(header().doesNotExist("Set-Cookie")).andReturn();
+            var room="/api/watch/games/"+json.readTree(created.getResponse().getContentAsByteArray()).get("gameId").asString();
+            api.perform(get(room+"/runs").session(sessionFor(creator))).andExpect(jsonPath("$.canClose").value(true));
+            api.perform(get(room+"/runs").session(sessionFor(admin))).andExpect(jsonPath("$.canClose").value(true));
+            api.perform(get(room+"/runs").session(sessionFor(visitor))).andExpect(jsonPath("$.canClose").value(false));
+            api.perform(post(room+"/close")).andExpect(status().isUnauthorized());
+            api.perform(post(room+"/close").session(sessionFor(visitor)).contentType("application/json")
+                    .content("{\"admin\":true,\"gamePassword\":\"ignored\"}")).andExpect(status().isForbidden());
+            api.perform(post(room+"/close").session(sessionFor(closer))).andExpect(status().isOk()).andExpect(jsonPath("$.closed").value(true));
+            api.perform(post(room+"/close").session(sessionFor(closer))).andExpect(status().isOk());
+        }
+    }
+
     @Test void portraitManagementIsAdminOnlyAndVideoUsersOnlySeeGroupChoices(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
         var lib=new moe.pentyum.evernight.agent.media.VisualIdentityLibrary(dir,java.util.List.of("gemma","meta"));
         var api=MockMvcBuilders.standaloneSetup(new PortraitApi(lib)).setControllerAdvice(new ApiErrors())
@@ -92,7 +120,7 @@ class AccountHttpTest {
         var owner=(MockHttpSession)registration.getRequest().getSession(false);long uid=Accounts.current(owner).id();
         var key=accounts.createKey(uid,"Agent");
         var game=worlds.open(population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false)),
-                new WorldStore.StationRule(true,30,120,true));
+                new WorldStore.StationRule(true,30,120,true),Accounts.INITIAL_ADMIN);
         String secret=json.readTree(api.perform(post("/api/watch/games/"+game.gameId()+"/invite").session(owner).contentType("application/json")
                 .content(json.writeValueAsBytes(java.util.Map.of("keyId",key.id())))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray()).get("apiKey").asString();
         var joined=api.perform(post("/api/agent/runs").header("Authorization","Bearer "+secret).header("X-Astro-Game",game.gameId())

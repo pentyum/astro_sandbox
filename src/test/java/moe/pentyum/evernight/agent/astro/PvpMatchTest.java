@@ -25,7 +25,7 @@ class PvpMatchTest {
     @Autowired Population population;
     @Autowired Accounts accounts;
     @Autowired JsonMapper json;
-    private String game,password;
+    private String game;
     private final Accounts.User creator=new Accounts.User(1,"创建者",false);
 
     private void room(){
@@ -39,7 +39,7 @@ class PvpMatchTest {
         double night=0;
         for(int lon=0;lon<360;lon+=30)if(sky.locate(sky.context(mars,0,0,lon),"body:primary").alt_deg() < -45){night=lon;break;}
         var opening=worlds.open(mars,ObservationRules.startingAt(options,0,night),creator.id());
-        game=opening.gameId();password=opening.gamePassword();
+        game=opening.gameId();
     }
     private String join(String name){return join(name,1);}
     private String join(String name,long uid){
@@ -144,7 +144,7 @@ class PvpMatchTest {
         assertThrows(ResponseStatusException.class,()->videos.queue(game,false,null,creator.id()));
         send(a,Map.of("type","private","to",b,"text","交换星图"));
         pass(a);pass(b);match.tick(game);
-        journal.closeGame(game,password,"test");
+        journal.closeGame(game,creator,"test");
         assertThrows(ResponseStatusException.class,()->archives.match(game,new Accounts.User(999999,"未参赛",false)));
         assertEquals(b,archives.frameRun(game,b,creator));
         var group=json.valueToTree(archives.match(game,second));
@@ -259,7 +259,7 @@ class PvpMatchTest {
         assertEquals(1,partial.at("/siteFilm/players/0/positions").size());
         assertTrue(java.util.stream.StreamSupport.stream(partial.at("/siteFilm/moments").spliterator(),false)
                 .anyMatch(m->"1:观测站a".equals(m.path("pointLabel").asString())));
-        journal.closeGame(game,password,"test");
+        journal.closeGame(game,creator,"test");
         var replay=json.valueToTree(archives.match(game,creator));
         var loan=java.util.stream.StreamSupport.stream(replay.path("steps").spliterator(),false)
                 .filter(row->"rented_exposure".equals(row.at("/charge/activity").asString())).findFirst().orElseThrow();

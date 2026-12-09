@@ -1,10 +1,8 @@
 package moe.pentyum.evernight.agent.astro;
 
 import moe.pentyum.evernight.agent.interaction.AgentModels;
-import java.time.Duration;
 import java.util.*;
 import jakarta.servlet.http.*;
-import org.springframework.http.ResponseCookie;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,18 +15,6 @@ final class GameLobbyApi {
         this.accounts=accounts;
         this.store=store;this.population=population;this.journal=journal;this.db=db;
         this.source=source;
-    }
-    private static String cookieName(HttpServletRequest req,String id){
-        var user=Accounts.current(req.getSession(false));return "ASTRO_GAME_"+(user==null?0:user.id())+"_"+id;
-    }
-    private static String cookie(HttpServletRequest req,String id){
-        if(req.getCookies()!=null)for(Cookie c:req.getCookies())if(c.getName().equals(cookieName(req,id)))return c.getValue();
-        return null;
-    }
-    private void remember(HttpServletRequest req,HttpServletResponse res,String id,String password,Duration age){
-        var c=ResponseCookie.from(cookieName(req,id),password).path(BASE+"/"+id).httpOnly(true).sameSite("Strict")
-                .secure(source.secureCookie(req)).maxAge(age).build();
-        res.addHeader("Set-Cookie",c.toString());
     }
     @GetMapping("/api/watch/rule-definitions") List<ObservationRules.Control> ruleDefinitions(){return ObservationRules.CONTROLS;}
     @GetMapping("/api/watch/management-defaults") ObservatoryBusiness.Config managementDefaults(){return ObservatoryBusiness.DEFAULT;}
@@ -47,31 +33,27 @@ final class GameLobbyApi {
             ORDER BY w.created_at DESC,g.id""");
     }
     @PostMapping(BASE)
-    Object open(@RequestBody(required=false) WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res){
-        return open(opts,req,res,false);
+    Object open(@RequestBody(required=false) WorldFactory.Options opts,HttpServletRequest req){
+        return open(opts,req,false);
     }
     @PostMapping("/api/worlds")
     Object adminOpen(@RequestBody(required=false) WorldFactory.Options opts,@RequestParam(defaultValue="false") boolean preview,
-                     HttpServletRequest req,HttpServletResponse res){
+                     HttpServletRequest req){
         if(preview)return store.save(population.draw(opts),store.newRule(opts));
-        return open(opts,req,res,true);
+        return open(opts,req,true);
     }
-    private Object open(WorldFactory.Options opts,HttpServletRequest req,HttpServletResponse res,boolean admin){
-        return opened(store.open(population.draw(opts),store.newRule(opts),creator(req)),req,res,admin);
+    private Object open(WorldFactory.Options opts,HttpServletRequest req,boolean admin){
+        return opened(store.open(population.draw(opts),store.newRule(opts),Accounts.require(req).id()),admin);
     }
     @PostMapping("/api/admin/games/revise")
     Object openRevision(@RequestHeader("X-Owner-Key") String owner,@RequestBody WorldApi.Revision revision,
-                        HttpServletRequest req,HttpServletResponse res){
+                        HttpServletRequest req){
         var revised=WorldApi.revised(store.ownerGame(owner),revision);
-        return opened(store.open(revised.world(),revised.rule(),creator(req)),req,res,true);
+        return opened(store.open(revised.world(),revised.rule(),Accounts.require(req).id()),true);
     }
-    private static Long creator(HttpServletRequest req){
-        var user=Accounts.current(req.getSession(false));return user==null?null:user.id();
-    }
-    private Object opened(WorldStore.Opening game,HttpServletRequest req,HttpServletResponse res,boolean admin){
-        remember(req,res,game.gameId(),game.gamePassword(),Duration.ofDays(180));
+    private Object opened(WorldStore.Opening game,boolean admin){
         var result=new LinkedHashMap<String,Object>();
-        result.put("gameId",game.gameId());result.put("gamePassword",game.gamePassword());
+        result.put("gameId",game.gameId());
         result.put("stationRule",game.stationRule().forAgent());
         if(admin)result.put("ownerKey",game.keys().ownerKey());
         return result;
@@ -111,12 +93,12 @@ final class GameLobbyApi {
     Object roster(@PathVariable UUID id,HttpServletRequest req){
         var room=store.room(id.toString(),false);
         room.requireOpen(WorldStore::closed);
+        var user=Accounts.require(req);
         var agents=active(room.owner());
         if(!agents.isEmpty() && journal.privateLiveRun((String)agents.getFirst().get("id"))){
-            var user=Accounts.require(req);
             agents=agents.stream().filter(a->journal.ownerOf((String)a.get("id"))==user.id()).toList();
         }
-        return Map.of("runs",agents,"remembered",room.accepts(cookie(req,id.toString())));
+        return Map.of("runs",agents,"canClose",room.canManage(user));
     }
     record KeyChoice(UUID keyId){}
     @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id,@RequestBody KeyChoice choice,HttpServletRequest req){
@@ -125,13 +107,9 @@ final class GameLobbyApi {
         return Map.of("gameId",id,"apiKey",accounts.secret(user.id(),choice.keyId().toString()));
     }
 
-    record Close(String gamePassword){}
     @PostMapping(BASE+"/{id}/close")
-    Object close(@PathVariable UUID id,@RequestBody(required=false) Close input,HttpServletRequest req,HttpServletResponse res){
-        String game=id.toString(),password=input==null||input.gamePassword()==null||input.gamePassword().isEmpty()
-                ?cookie(req,game):input.gamePassword();
-        journal.closeGame(game,password,source.address(req));
-        remember(req,res,game,"",Duration.ZERO);
-        return Map.of("gameId",game,"closed",true);
+    Object close(@PathVariable UUID id,HttpServletRequest req){
+        journal.closeGame(id.toString(),Accounts.require(req),source.address(req));
+        return Map.of("gameId",id,"closed",true);
     }
 }

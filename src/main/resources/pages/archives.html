@@ -1,106 +1,477 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>长夜月 · 原星观测台 v@@project.version@@ · 观测存档</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,">
-<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script><script defer src="/protocol.js"></script><script defer src="/sky-clock.js"></script><script defer src="/search-picker.js"></script><script defer src="/site-globe.js"></script><script defer src="/archives.js"></script><script defer src="/sky-layout.js"></script><script defer src="/vendor/alpine/cdn.min.js"></script></head>
-<body x-data="journalBrowser"><header class="mast"><div class="brand"><span class="mark">✦</span><div><b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b><span>EVERNIGHT · PROTOSTAR OBSERVATORY</span></div></div><nav class="title-actions" aria-label="主导航"><a href="/watch">上帝视角</a><a href="/account">个人账号</a><form method="post" action="/logout"><button>退出登录</button></form></nav></header>
-<main><div class="page-title"><div><p class="eyebrow" x-text="admin?'管理视角':'个人账号'"></p><h1 x-text="admin?'观测存档':'我的存档'">观测存档</h1></div>
-<div class="title-actions"><template x-if="admin"><a href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a></template><template x-if="admin"><a href="/admin/visual-identities" target="_blank" rel="noopener">视频形象管理</a></template><button type="button" aria-haspopup="dialog" aria-controls="video-queue" @click="openQueue()">视频生成队列</button><button @click="reload()">刷新记录</button></div></div>
-<div class="archive-layout"><aside class="sidecard"><template x-if="admin"><label>所属用户<select x-model="ownerFilter" @change="filterOwner()"><option value="">全部用户</option><template x-for="u in users" :key="u.id"><option :value="u.id" x-text="u.username"></option></template></select></label></template><h3>观测记录</h3><input aria-label="搜索存档" type="search" placeholder="名称、harness、模型或编号" x-model="q" @input.debounce.250ms="page=0;list()"><select aria-label="存档状态" x-model="filter" @change="page=0;list()"><option value="all">全部记录</option><option value="active">进行中</option><option value="finished">已完成</option><option value="archived">已归档</option></select>
-<div class="run-list"><template x-for="r in runs" :key="r.id"><button :class="{active:selectedId===r.id}" @click="open(r.id)"><b x-text="r.agentName"></b><span class="run-status"><span x-text="(r.archived?'已归档':r.finished?'已完成':'进行中')+' · '+r.steps+' 步'"></span><template x-if="r.hasVideo"><span class="movie-badge">已生成视频</span></template></span><small x-text="r.matchReplay?r.participants+' 位参赛者':(admin?r.username+' · ':'')+r.harness+' · '+r.model"></small><small x-text="r.matchReplay?'对局 '+r.id.slice(0,8):'对局 '+r.gameTag+' · 运行 '+r.id.slice(0,8)"></small></button></template><p class="note" x-show="!runs.length">没有匹配的记录。</p></div><div class="archive-buttons"><button @click="page--;list()" :disabled="page===0">上一页</button><button @click="page++;list()" :disabled="!more">下一页</button></div></aside>
-<section class="archive-main" x-cloak x-show="data">
-<div class="cardhead archive-heading"><div><h2 x-text="data?.agentName"></h2><p x-show="blind" x-text="data?(data.finished?'已结束':'进行中')+' · 已提交 '+data.steps.length+' 步':''"></p><p x-show="data && !(tab==='video' && data.siteFilm && !data.siteFilm.classic)">累计曝光 <span x-text="formatDuration(data?.totalExposureSeconds)" :title="data && data.totalExposureSeconds+' 秒'"></span></p>
-<p x-show="data?.totalSpent!=null && !(tab==='video' && data.siteFilm && !data.siteFilm.classic)" x-text="data?.operations?'经营经费　'+formatBusinessFunds(data.operations):'累计支出 '+data?.totalSpent"></p><p x-show="data?.elapsedObservationSeconds!=null">观测跨度 <span x-text="formatDuration(data?.elapsedObservationSeconds)" :title="data && data.elapsedObservationSeconds+' 秒'"></span></p><p x-show="!data?.matchReplay" x-text="data?'Harness　'+data.harness+'　 /　模型　'+data.model:''"></p><p class="muted" x-show="!blind && !data?.matchReplay" x-text="'登记 IP　'+(data?.registrationIp||'未记录')"></p><p class="muted" x-show="!blind" x-text="(data?.worldTitle||'')+' · '+(data?.stationName||'')"></p></div>
-<div class="archive-buttons title-actions" x-show="!blind && data" x-cloak>
-<template x-if="data?.hasCodeAudit"><a :href="'/api/archives/'+data.id+'/code-audit'" download>下载工作区代码</a></template>
-<template x-if="data && !data.matchReplay && !data.hasCodeAudit"><button type="button" disabled title="本次运行尚未上传工作区 ZIP">下载工作区代码</button></template>
-<button x-show="admin && !data?.matchReplay" type="button" @click="editIdentity()" :disabled="!!identityDraft">编辑巡天员信息</button>
-<button x-show="admin" @click="manageWorld()">管理本局</button><button x-show="admin" @click="toggleArchive()" x-text="data?.archived?'移出归档':'归档'"></button></div></div>
-<template x-if="admin && identityDraft"><form class="archive-identity" @submit.prevent="saveIdentity()" @keydown.escape="if(!identityDraft.saving)identityDraft=null" aria-label="编辑巡天员信息">
-<label>巡天员名称<input x-ref="agentNameInput" x-model="identityDraft.agentName" maxlength="80" required :disabled="identityDraft.saving"></label>
-<div class="twocol"><label>模型名<input x-model="identityDraft.model" maxlength="160" required :disabled="identityDraft.saving"></label>
-<label>Harness 名<input x-model="identityDraft.harness" maxlength="160" required :disabled="identityDraft.saving"></label></div>
-<p class="dialog-error" role="alert" x-show="identityDraft.error" x-text="identityDraft.error"></p>
-<div class="archive-buttons"><button type="submit" class="primary" :disabled="identityDraft.saving" x-text="identityDraft.saving?'保存中…':'保存'"></button>
-<button type="button" @click="identityDraft=null" :disabled="identityDraft.saving">取消</button></div></form></template>
-<template x-if="data?.matchReplay"><section class="sidecard"><h3>参赛记录</h3>
-<p x-show="!data.finished">进行中，仅展示本账号的记录。对局结束后开放完整回放和合片。</p>
-<template x-for="a in Object.values(data.participants)" :key="a.id"><div><span class="model-icon archive-model" role="img" :aria-label="a.playerNumber+'号玩家 '+a.model" x-data="{badge:{}}" x-effect="badge=modelBadge(a.model,a.modelFamily)">
-<template x-if="badge.icon"><img alt="" width="26" height="26" :src="'/vendor/model-icons/'+badge.icon+'.png'"></template><template x-if="!badge.icon"><span x-text="badge.initials"></span></template>
-<span class="player-number" x-text="a.playerNumber"></span></span> <b x-text="a.agentName"></b> <span x-text="a.model+' · '+a.harness+' · 曝光 '+formatDuration(a.totalExposureSeconds)+' · 支出 '+a.totalSpent+' · 租金收入 '+(a.pvpFunds?.rentIncome??0)+' · 租金支出 '+(a.pvpFunds?.rentPaid??0)"></span>
-<a x-show="a.hasCodeAudit" :href="'/api/archives/'+a.id+'/code-audit'" download>下载工作区代码</a>
-<button x-show="admin" @click="editIdentity(a)">编辑</button></div></template></section></template>
-<div class="archive-tabs" role="tablist" aria-label="存档内容" x-cloak x-show="!blind"
- @keydown.left.prevent="focusTab(tab==='replay'?'video':'replay')" @keydown.right.prevent="focusTab(tab==='replay'?'video':'replay')"
- @keydown.home.prevent="focusTab('replay')" @keydown.end.prevent="focusTab('video')">
-<button type="button" id="tab-replay" role="tab" aria-controls="panel-replay" :aria-selected="tab==='replay'" :tabindex="tab==='replay'?0:-1" @click="selectTab('replay')">网页回放</button>
-<button type="button" id="tab-video" role="tab" aria-controls="panel-video" :aria-selected="tab==='video'" :tabindex="tab==='video'?0:-1" @click="selectTab('video')">配音视频</button>
-</div>
-<section id="panel-replay" :role="blind?'region':'tabpanel'" aria-label="网页回放" x-show="tab==='replay'">
-<template x-if="tab==='replay' && data?.siteFilm"><site-film-board class="site-film-board" data-follow x-ref="replayGlobe" x-effect="$el.configure(data.siteFilm,index+1)">
-<canvas width="196" height="196" aria-label="观测站位置与晨昏线"></canvas><div><h3 x-text="data.siteFilm.classic?'观测站位置':'台址分布'"></h3><p data-count></p><ul></ul></div></site-film-board></template>
-<div class="viewport archive-sky" x-ref="stage" tabindex="0"><canvas class="sky-canvas" x-ref="sky"></canvas><div class="three-layer" x-ref="three"></div><canvas class="orbit-labels" x-ref="labels"></canvas><section data-target-hud></section><div class="view-tags" x-show="!hudName" x-text="caption"></div><div class="hud-right" x-text="hud"></div></div>
-<div class="timebar"><span x-text="current?'第 '+current.step+' 步 · '+kind(current.type):'尚无步骤'"></span><div class="clockcontrols"><button @click="jump(index-1)" :disabled="index<=0" aria-label="上一步">‹</button><button @click="togglePlay()" :disabled="!current" x-text="playing?'Ⅱ':'▶'" aria-label="播放或暂停"></button><button @click="jump(index+1)" :disabled="!data||index+1>=data.steps.length" aria-label="下一步">›</button></div></div>
-<div class="archive-detail" x-show="current"><p class="muted" x-show="!blind && !data?.matchReplay" x-text="'本步来源 IP　'+(current?.sourceIp||'未记录')"></p><p class="muted" x-text="current && current.lat!=null?'观测时刻 '+formatObservationTime(current.t)+' · '+(current.lat==null?'站点经纬度未公开':'站点 '+current.lat+'°, '+current.lon+'°')+' · 天区 Az '+current.az+'° / Alt '+current.alt+'° · 半径 '+current.radius+'°':''"></p>
-<template x-for="pair in described()" :key="pair[0]"><div><b x-text="pair[0]"></b><p x-text="pair[1]"></p></div></template>
-<div class="archive-buttons"><template x-for="r in current?.references||[]" :key="r.step+'-'+r.number"><button @click="focusRef(r)" x-text="refLabel(r)"></button></template></div>
-<a class="view-link" x-show="current?.type==='observation'" :href="base+framePath(current?.step,'steps')" download>下载本步原始星表 JSON</a></div>
-<ol class="step-list"><template x-for="(e,i) in data?.steps||[]" :key="e.step"><li><button :class="{active:index===i}" @click="jump(i)"><b x-text="e.step+' · '+(e.agentName?e.agentName+' · ':'')+kind(e.type)"></b> <span x-text="e.thought||e.text"></span></button></li></template></ol></section>
-<template x-if="!blind"><section id="panel-video" role="tabpanel" aria-labelledby="tab-video" x-cloak x-show="tab==='video'">
-<template x-if="tab==='video' && data?.siteFilm"><site-film-board class="site-film-board" x-effect="$el.configure(data?.siteFilm)">
-<canvas width="242" height="242" aria-label="随视角旋转的台址分布及晨昏线"></canvas>
-<div class="site-film-content"><h3 x-text="data?.siteFilm?.classic?'观测站位置':'台址调度'"></h3><p data-clock></p><p data-seeing hidden></p>
-<strong data-count></strong><ul></ul>
-<div class="site-film-controls"><button type="button" data-prev aria-label="上一步经营操作">‹</button><input type="range" min="0" step="1" aria-label="预览经营步骤"><button type="button" data-next aria-label="下一步经营操作">›</button></div>
-<small x-text="data?.siteFilm?.classic?'金线为几何晨昏线，黄点为本步位置，空心表示球体背面。':'金线为几何晨昏线，菱形为玩家当前位置，圆点为台址，空心表示球体背面。'"></small></div>
-<dl class="site-film-ledger" x-show="!data?.siteFilm?.classic"><div><dt>本步费用</dt><dd data-cost></dd></div><div><dt>累计支出</dt><dd data-spent></dd></div><div><dt>剩余经费</dt><dd data-balance></dd></div></dl>
-</site-film-board></template>
-<template x-if="videoDraft"><form class="video-settings" @submit.prevent="videoStart()">
-<fieldset><legend>配音设置</legend>
-<div class="voice-roles"><template x-for="role in voiceRoles" :key="role"><div class="voice-role" :data-role="role">
-<h3 x-text="roleLabel(role)"></h3>
-<label>配音引擎<select :aria-label="roleLabel(role)+'配音引擎'" :disabled="videoPending" x-model="voiceSettings(role).provider" @change="loadVoices(role)"><option value="melo">MeloTTS（离线）</option><option value="index-tts">IndexTTS</option><option value="qwen3-tts">Qwen3-TTS</option><option value="cosyvoice">CosyVoice</option><option value="breeze-tts">Breeze-TTS</option><option value="volcengine">火山引擎 · 豆包语音 3.0 API</option></select></label>
-<label>音色</label><div class="preset-picker" x-data="searchPicker({label:roleLabel(role)+'音色', placeholder:'搜索名称或音色 ID', groups:()=>voiceGroups(role), value:()=>voiceSettings(role)?.preset, display:id=>voiceChoices[role]?.labels?.[id]||id, disabled:()=>videoPending||!voiceChoices[role]?.available})" @picker-select="voiceSettings(role).preset=$event.detail" x-html="markup"></div>
-<p class="note" role="status" x-text="voiceChoices[role]?.message"></p>
-</div></template></div>
-<div class="archive-buttons"><button type="button" @click="loadVoices()" :disabled="videoPending || voiceLoading">刷新音色</button><template x-if="!blind"><button type="button" aria-haspopup="dialog" @click="openSpeechSettings()" :disabled="serviceSaving">管理配音服务</button></template></div>
-<label>配音时长倍率<input type="number" min="0.5" max="2" step="any" required :disabled="videoPending" x-model.number="videoDraft.durationFactor" aria-describedby="speech-duration-help"></label>
-<p id="speech-duration-help" class="note">1× 为原时长。原本读 10 秒的一句话，0.5× 约读 5 秒，2× 约读 20 秒。</p></fieldset>
-<fieldset :disabled="videoPending"><legend>视频设置</legend><div class="video-fields">
-<label x-init="loadVisualGroups()">模型形象组<select x-model="videoDraft.visualGroup"><template x-for="g in visualGroups" :key="g.id"><option :value="g.id" x-text="g.label"></option></template></select></label>
-<label>帧率<select x-model.number="videoDraft.fps"><option value="15">15 fps</option><option value="20">20 fps</option><option value="30">30 fps</option></select></label>
-<label>天球转场时长（秒）<input type="number" min="0.25" max="2" step="any" required x-model.number="videoDraft.transitionSeconds"></label>
-</div></fieldset>
-<div class="archive-buttons video-submit"><button type="submit" class="primary" :disabled="!data?.finished || videoPending || !voicesReady" x-text="video.bytes>0?'重新生成配音视频':video.status==='failed'?'重试生成':'生成中文配音视频'"></button>
-<span class="note" role="status" x-text="videoMessage()"></span><button type="button" x-show="video.taskId && ['queued','rendering'].includes(video.status)" :disabled="!!cancellingTask" @click="cancelVideo(video.taskId)">取消生成</button></div>
-<template x-if="['queued','rendering','cancelling','ready'].includes(video.status)"><div class="render-progress"><div><span x-text="progressText(video)"></span><span x-show="progressPercent(video)!=null" x-text="progressPercent(video)+'%'"></span></div>
-<progress max="100" aria-label="视频生成进度" :aria-valuetext="progressText(video)" x-effect="if(progressPercent(video)==null)$el.removeAttribute('value');else $el.value=progressPercent(video)"></progress></div></template>
-</form></template>
-<p x-show="video.status==='other'" role="status">其他用户任务</p>
-<p x-show="!videoDraft && !videoError && video.status!=='other'" role="status">正在读取视频设置…</p>
-<div class="archive-buttons" x-show="videoError"><p class="dialog-error" role="alert" x-text="videoError"></p><button type="button" @click="pollVideo(selectedId,{detectEngine:true})">刷新视频状态</button></div>
-<figure x-show="movieUrl" class="video-preview"><figcaption><b>成片预览</b><a class="view-link" :href="movieUrl" download>下载 MP4</a></figcaption>
-<video x-ref="movie" controls playsinline preload="none" aria-label="配音视频预览"></video></figure>
-</section></template></section></div>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>长夜月 · 原星观测台 v@@project.version@@ · 观测存档</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+  <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
+  <script defer src="/protocol.js"></script>
+  <script defer src="/sky-clock.js"></script>
+  <script defer src="/search-picker.js"></script>
+  <script defer src="/site-globe.js"></script>
+  <script defer src="/archives.js"></script>
+  <script defer src="/sky-layout.js"></script>
+  <script defer src="/vendor/alpine/cdn.min.js"></script>
+</head>
+<body x-data="journalBrowser">
 
-<template x-if="serviceDraft">
-<dialog class="dialog speech-settings-dialog" aria-labelledby="speech-settings-title" x-init="$el.showModal()" @close="serviceDraft=null">
-<div class="dialog-head"><h2 id="speech-settings-title">管理配音服务</h2><button type="button" autofocus aria-label="关闭" @click="$el.closest('dialog').close()">×</button></div>
-<form @submit.prevent="saveSpeechSetting('server')">
-<label>Gradio 服务地址<input type="url" x-model="serviceDraft.address" placeholder="http://127.0.0.1:7860" autocomplete="off" :disabled="!serviceDraft.loaded || serviceSaving"></label>
-<p class="note">此地址和火山密钥仅用于当前账号。可以填写公网 Gradio 地址或本机 Qwen3 地址。留空保存可停用 Gradio 配音。</p>
-<button type="submit" :disabled="!serviceDraft.loaded || serviceSaving">保存地址</button></form>
-<form @submit.prevent="saveSpeechSetting('cloud-key')">
-<label>火山引擎 API Key<input type="password" x-model="serviceDraft.key" required autocomplete="new-password" spellcheck="false" :disabled="!serviceDraft.loaded || serviceSaving"></label>
-<p class="note" x-show="serviceDraft.loaded" x-text="serviceDraft.source==='saved'?'已保存密钥':serviceDraft.source==='server'?'正在使用服务器环境变量中的密钥':'尚未配置密钥'"></p>
-<button type="submit" :disabled="!serviceDraft.loaded || serviceSaving || !serviceDraft.key.trim()">验证并保存密钥</button></form>
-<p role="status" x-text="serviceDraft.notice"></p><p class="dialog-error" role="alert" x-text="serviceDraft.error"></p>
-</dialog></template>
-<p role="alert" class="dialog-error" x-text="error"></p></main><dialog id="video-queue" class="management-modal" x-ref="queue" aria-labelledby="queue-title" @close="stopQueue();list()" @click.self="$el.close()">
-<section class="dialog"><div class="dialog-head"><h2 id="queue-title">视频生成队列</h2><button type="button" autofocus aria-label="关闭视频生成队列" @click="$refs.queue.close()">×</button></div>
-<p class="note" x-show="!queueLoaded && !queueError">正在读取队列…</p><p x-show="queueLoaded && !queueItems.length">当前没有待生成的视频。</p>
-<ol class="render-queue"><template x-for="(job,index) in queueItems" :key="job.taskId || 'other-'+index"><li>
-<template x-if="job.other"><span class="note">其他用户任务</span></template>
-<template x-if="!job.other"><div><strong x-text="job.agentName"></strong><p class="note" x-text="job.username+' · '+new Date(job.queuedAt).toLocaleString()"></p>
-<div class="render-progress"><div><span x-text="progressText(job)"></span><span x-show="progressPercent(job)!=null" x-text="progressPercent(job)+'%'"></span></div>
-<progress max="100" aria-label="视频生成进度" :aria-valuetext="progressText(job)" x-effect="if(progressPercent(job)==null)$el.removeAttribute('value');else $el.value=progressPercent(job)"></progress></div>
-<div class="archive-buttons"><a class="view-link" :href="'/archives?run='+job.runId">查看存档</a><button type="button" x-show="job.status!=='cancelling'" :disabled="!!cancellingTask" @click="cancelVideo(job.taskId,true)">取消生成</button></div>
-</div></template></li></template></ol><p role="alert" class="dialog-error" x-text="queueError"></p></section></dialog>
-</body></html>
+<header class="mast">
+  <div class="brand">
+    <span class="mark" aria-hidden="true">✦</span>
+    <div class="brand-title">
+      <b>长夜月 · 原星观测台 <small class="app-version" title="当前平台版本">v@@project.version@@</small></b>
+      <span class="brand-sub">EVERNIGHT · PROTOSTAR OBSERVATORY</span>
+    </div>
+  </div>
+  <nav class="title-actions" aria-label="主导航">
+    <a href="/watch">上帝视角</a>
+    <a class="nav-current" aria-current="page" href="/archives">观测存档</a>
+    <a href="/account">个人账号</a>
+    <form method="post" action="/logout"><button class="btn-subtle">退出登录</button></form>
+  </nav>
+</header>
+
+<main>
+  <div class="page-title">
+    <div>
+      <p class="eyebrow" x-text="admin?'管理视角':'个人账号'"></p>
+      <h1 x-text="admin?'观测存档':'我的存档'">观测存档</h1>
+    </div>
+    <div class="title-actions">
+      <template x-if="admin"><a href="/admin/voices" target="_blank" rel="noopener" title="在新标签页打开音色管理">音色管理</a></template>
+      <template x-if="admin"><a href="/admin/visual-identities" target="_blank" rel="noopener">视频形象管理</a></template>
+      <button type="button" aria-haspopup="dialog" aria-controls="video-queue" @click="openQueue()">视频生成队列</button>
+      <button type="button" @click="reload()">刷新记录</button>
+    </div>
+  </div>
+
+  <div class="archive-layout">
+    <!-- Left Sidebar: Search, Filters & Run List -->
+    <aside class="sidecard archive-sidebar">
+      <div class="cardhead">
+        <h3>观测记录</h3>
+        <span class="tag" x-text="runs.length+' 条'"></span>
+      </div>
+
+      <div class="archive-filters">
+        <template x-if="admin">
+          <label>所属用户
+            <select x-model="ownerFilter" @change="filterOwner()">
+              <option value="">全部用户</option>
+              <template x-for="u in users" :key="u.id">
+                <option :value="u.id" x-text="u.username"></option>
+              </template>
+            </select>
+          </label>
+        </template>
+        <input aria-label="搜索存档" type="search" placeholder="搜索名称、Harness、模型或编号…" x-model="q" @input.debounce.250ms="page=0;list()">
+        <select aria-label="存档状态" x-model="filter" @change="page=0;list()">
+          <option value="all">全部记录</option>
+          <option value="active">进行中</option>
+          <option value="finished">已完成</option>
+          <option value="archived">已归档</option>
+        </select>
+      </div>
+
+      <div class="run-list">
+        <template x-for="r in runs" :key="r.id">
+          <button type="button" :class="{active:selectedId===r.id}" @click="open(r.id)">
+            <b x-text="r.agentName"></b>
+            <span class="run-status">
+              <span x-text="(r.archived?'已归档':r.finished?'已完成':'进行中')+' · '+r.steps+' 步'"></span>
+              <template x-if="r.hasVideo"><span class="movie-badge">已生成视频</span></template>
+            </span>
+            <small x-text="r.matchReplay?r.participants+' 位参赛者':(admin?r.username+' · ':'')+r.harness+' · '+r.model"></small>
+            <small x-text="r.matchReplay?'对局 '+r.id.slice(0,8):'对局 '+r.gameTag+' · 运行 '+r.id.slice(0,8)"></small>
+          </button>
+        </template>
+        <p class="note" x-show="!runs.length">没有匹配的记录。</p>
+      </div>
+
+      <div class="archive-pagination">
+        <button type="button" @click="page--;list()" :disabled="page===0">‹ 上一页</button>
+        <button type="button" @click="page++;list()" :disabled="!more">下一页 ›</button>
+      </div>
+    </aside>
+
+    <!-- Right Main Stage: Empty State -->
+    <section class="archive-main archive-empty" x-show="!data">
+      <strong x-text="runs.length?'正在载入观测存档…':'暂无可展示的观测存档'"></strong>
+      <p class="note" x-text="runs.length?'请稍候或从左侧切换其他记录。':'更改筛选条件或完成一次观测后，记录将出现在这里。'"></p>
+    </section>
+
+    <!-- Right Main Stage: Active Archive -->
+    <section class="archive-main" x-cloak x-show="data">
+      <header class="archive-heading">
+        <div class="archive-heading-info">
+          <h2 x-text="data?.agentName"></h2>
+          <p class="archive-subtitle" x-show="!blind && (data?.worldTitle || data?.stationName)" x-text="[data?.worldTitle, data?.stationName].filter(Boolean).join(' · ')"></p>
+          <p class="archive-subtitle" x-show="blind" x-text="data?(data.finished?'已结束':'进行中')+' · 已提交 '+data.steps.length+' 步':''"></p>
+
+          <div class="archive-meta-strip">
+            <span class="meta-chip" x-show="data && !(tab==='video' && data.siteFilm && !data.siteFilm.classic)">
+              <span class="meta-chip-label">累计曝光</span>
+              <span class="meta-chip-value" x-text="formatDuration(data?.totalExposureSeconds)" :title="data && data.totalExposureSeconds+' 秒'"></span>
+            </span>
+            <span class="meta-chip" x-show="data?.elapsedObservationSeconds!=null">
+              <span class="meta-chip-label">观测跨度</span>
+              <span class="meta-chip-value" x-text="formatDuration(data?.elapsedObservationSeconds)" :title="data && data.elapsedObservationSeconds+' 秒'"></span>
+            </span>
+            <span class="meta-chip" x-show="data?.totalSpent!=null && !(tab==='video' && data.siteFilm && !data.siteFilm.classic)">
+              <span class="meta-chip-label" x-text="data?.operations?'经营经费':'累计支出'"></span>
+              <span class="meta-chip-value" x-text="data?.operations?formatBusinessFunds(data.operations):data?.totalSpent"></span>
+            </span>
+            <span class="meta-chip" x-show="!data?.matchReplay && data?.harness">
+              <span class="meta-chip-label">Harness</span>
+              <span class="meta-chip-value" x-text="data?.harness"></span>
+            </span>
+            <span class="meta-chip" x-show="!data?.matchReplay && data?.model">
+              <span class="meta-chip-label">模型</span>
+              <span class="meta-chip-value" x-text="data?.model"></span>
+            </span>
+            <span class="meta-chip" x-show="!blind && !data?.matchReplay">
+              <span class="meta-chip-label">登记 IP</span>
+              <span class="meta-chip-value" x-text="data?.registrationIp||'未记录'"></span>
+            </span>
+          </div>
+        </div>
+
+        <div class="archive-buttons title-actions" x-show="!blind && data" x-cloak>
+          <template x-if="data?.hasCodeAudit"><a :href="'/api/archives/'+data.id+'/code-audit'" download>下载工作区代码</a></template>
+          <template x-if="data && !data.matchReplay && !data.hasCodeAudit"><button type="button" disabled title="本次运行尚未上传工作区 ZIP">下载工作区代码</button></template>
+          <button x-show="admin && !data?.matchReplay" type="button" @click="editIdentity()" :disabled="!!identityDraft">编辑巡天员信息</button>
+          <button x-show="admin" type="button" @click="manageWorld()">管理本局</button>
+          <button x-show="admin" type="button" @click="toggleArchive()" x-text="data?.archived?'移出归档':'归档'"></button>
+        </div>
+      </header>
+
+      <!-- Inline Identity Edit Form -->
+      <template x-if="admin && identityDraft">
+        <form class="archive-identity" @submit.prevent="saveIdentity()" @keydown.escape="if(!identityDraft.saving)identityDraft=null" aria-label="编辑巡天员信息">
+          <label>巡天员名称<input x-ref="agentNameInput" x-model="identityDraft.agentName" maxlength="80" required :disabled="identityDraft.saving"></label>
+          <div class="twocol">
+            <label>模型名<input x-model="identityDraft.model" maxlength="160" required :disabled="identityDraft.saving"></label>
+            <label>Harness 名<input x-model="identityDraft.harness" maxlength="160" required :disabled="identityDraft.saving"></label>
+          </div>
+          <p class="dialog-error" role="alert" x-show="identityDraft.error" x-text="identityDraft.error"></p>
+          <div class="archive-buttons">
+            <button type="submit" class="primary" :disabled="identityDraft.saving" x-text="identityDraft.saving?'保存中…':'保存'"></button>
+            <button type="button" @click="identityDraft=null" :disabled="identityDraft.saving">取消</button>
+          </div>
+        </form>
+      </template>
+
+      <!-- PvP Match Participants -->
+      <template x-if="data?.matchReplay">
+        <section class="archive-participants">
+          <h3>参赛记录</h3>
+          <p class="note" x-show="!data.finished">进行中，仅展示本账号的记录。对局结束后开放完整回放和合片。</p>
+          <div class="participant-list">
+            <template x-for="a in Object.values(data.participants)" :key="a.id">
+              <div class="participant-row">
+                <div class="participant-info">
+                  <span class="model-icon archive-model" role="img" :aria-label="a.playerNumber+'号玩家 '+a.model" x-data="{badge:{}}" x-effect="badge=modelBadge(a.model,a.modelFamily)">
+                    <template x-if="badge.icon"><img alt="" width="24" height="24" :src="'/vendor/model-icons/'+badge.icon+'.png'"></template>
+                    <template x-if="!badge.icon"><span x-text="badge.initials"></span></template>
+                    <span class="player-number" x-text="a.playerNumber"></span>
+                  </span>
+                  <div class="participant-text">
+                    <b x-text="a.agentName"></b>
+                    <span class="participant-stats" x-text="a.model+' · '+a.harness+' · 曝光 '+formatDuration(a.totalExposureSeconds)+' · 支出 '+a.totalSpent+' · 租金收入 '+(a.pvpFunds?.rentIncome??0)+' · 租金支出 '+(a.pvpFunds?.rentPaid??0)"></span>
+                  </div>
+                </div>
+                <div class="archive-buttons">
+                  <a class="btn-link" x-show="a.hasCodeAudit" :href="'/api/archives/'+a.id+'/code-audit'" download>下载工作区代码</a>
+                  <button type="button" x-show="admin" @click="editIdentity(a)">编辑</button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </section>
+      </template>
+
+      <!-- Tabs -->
+      <div class="archive-tabs" role="tablist" aria-label="存档内容" x-cloak x-show="!blind"
+           @keydown.left.prevent="focusTab(tab==='replay'?'video':'replay')"
+           @keydown.right.prevent="focusTab(tab==='replay'?'video':'replay')"
+           @keydown.home.prevent="focusTab('replay')"
+           @keydown.end.prevent="focusTab('video')">
+        <button type="button" id="tab-replay" role="tab" aria-controls="panel-replay" :aria-selected="tab==='replay'" :tabindex="tab==='replay'?0:-1" @click="selectTab('replay')">网页回放</button>
+        <button type="button" id="tab-video" role="tab" aria-controls="panel-video" :aria-selected="tab==='video'" :tabindex="tab==='video'?0:-1" @click="selectTab('video')">配音视频</button>
+      </div>
+
+      <!-- Tab Panel: Web Replay -->
+      <section id="panel-replay" :role="blind?'region':'tabpanel'" aria-label="网页回放" x-show="tab==='replay'">
+        <template x-if="tab==='replay' && data?.siteFilm">
+          <div class="replay-globe-wrap">
+            <site-film-board class="site-film-board" data-follow x-ref="replayGlobe" x-effect="$el.configure(data.siteFilm,index+1)">
+              <canvas width="196" height="196" aria-label="观测站位置与晨昏线"></canvas>
+              <div class="site-film-content">
+                <h3 x-text="data.siteFilm.classic?'观测站位置':'台址分布'"></h3>
+                <p data-count></p>
+                <ul></ul>
+              </div>
+            </site-film-board>
+          </div>
+        </template>
+
+        <div class="viewport archive-sky" x-ref="stage" tabindex="0">
+          <canvas class="sky-canvas" x-ref="sky"></canvas>
+          <div class="three-layer" x-ref="three"></div>
+          <canvas class="orbit-labels" x-ref="labels"></canvas>
+          <section data-target-hud></section>
+          <div class="view-tags" x-show="!hudName" x-text="caption"></div>
+          <div class="hud-right" x-text="hud"></div>
+        </div>
+
+        <div class="timebar">
+          <span class="timebar-status" x-text="current?'第 '+current.step+' 步 · '+kind(current.type):'尚无步骤'"></span>
+          <div class="clockcontrols">
+            <button type="button" @click="jump(index-1)" :disabled="index<=0" aria-label="上一步">‹</button>
+            <button type="button" @click="togglePlay()" :disabled="!current" x-text="playing?'Ⅱ':'▶'" aria-label="播放或暂停"></button>
+            <button type="button" @click="jump(index+1)" :disabled="!data||index+1>=data.steps.length" aria-label="下一步">›</button>
+          </div>
+        </div>
+
+        <div class="replay-split">
+          <div class="archive-detail" x-show="current">
+            <div class="step-meta-bar" x-show="(!blind && !data?.matchReplay) || (current && current.lat!=null)">
+              <span x-show="!blind && !data?.matchReplay" x-text="'来源 IP · '+(current?.sourceIp||'未记录')"></span>
+              <span x-show="current && current.lat!=null" x-text="current && current.lat!=null?'观测时刻 '+formatObservationTime(current.t)+' · '+(current.lat==null?'站点经纬度未公开':'站点 '+current.lat+'°, '+current.lon+'°')+' · 天区 Az '+current.az+'° / Alt '+current.alt+'° · 半径 '+current.radius+'°':''"></span>
+            </div>
+
+            <template x-for="pair in described()" :key="pair[0]">
+              <div class="archive-detail-block">
+                <b x-text="pair[0]"></b>
+                <p x-text="pair[1]"></p>
+              </div>
+            </template>
+
+            <div class="archive-buttons" x-show="(current?.references||[]).length">
+              <template x-for="r in current?.references||[]" :key="r.step+'-'+r.number">
+                <button type="button" @click="focusRef(r)" x-text="refLabel(r)"></button>
+              </template>
+            </div>
+
+            <div x-show="current?.type==='observation'">
+              <a class="view-link" :href="base+framePath(current?.step,'steps')" download>下载本步原始星表 JSON ↓</a>
+            </div>
+          </div>
+
+          <div class="step-timeline">
+            <div class="step-timeline-head">
+              <span>步骤时间线</span>
+              <span class="note" x-text="(data?.steps?.length||0)+' 步'"></span>
+            </div>
+            <ol class="step-list">
+              <template x-for="(e,i) in data?.steps||[]" :key="e.step">
+                <li>
+                  <button type="button" :class="{active:index===i}" @click="jump(i)">
+                    <b x-text="e.step+' · '+(e.agentName?e.agentName+' · ':'')+kind(e.type)"></b>
+                    <span x-text="e.thought||e.text"></span>
+                  </button>
+                </li>
+              </template>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab Panel: Dubbed Video -->
+      <template x-if="!blind">
+        <section id="panel-video" role="tabpanel" aria-labelledby="tab-video" x-cloak x-show="tab==='video'">
+          <template x-if="tab==='video' && data?.siteFilm">
+            <site-film-board class="site-film-board" x-effect="$el.configure(data?.siteFilm)">
+              <canvas width="242" height="242" aria-label="随视角旋转的台址分布及晨昏线"></canvas>
+              <div class="site-film-content">
+                <h3 x-text="data?.siteFilm?.classic?'观测站位置':'台址调度'"></h3>
+                <p data-clock></p>
+                <p data-seeing hidden></p>
+                <strong data-count></strong>
+                <ul></ul>
+                <div class="site-film-controls">
+                  <button type="button" data-prev aria-label="上一步经营操作">‹</button>
+                  <input type="range" min="0" step="1" aria-label="预览经营步骤">
+                  <button type="button" data-next aria-label="下一步经营操作">›</button>
+                </div>
+                <small x-text="data?.siteFilm?.classic?'金线为几何晨昏线，黄点为本步位置，空心表示球体背面。':'金线为几何晨昏线，菱形为玩家当前位置，圆点为台址，空心表示球体背面。'"></small>
+              </div>
+              <dl class="site-film-ledger" x-show="!data?.siteFilm?.classic">
+                <div><dt>本步费用</dt><dd data-cost></dd></div>
+                <div><dt>累计支出</dt><dd data-spent></dd></div>
+                <div><dt>剩余经费</dt><dd data-balance></dd></div>
+              </dl>
+            </site-film-board>
+          </template>
+
+          <template x-if="videoDraft">
+            <form class="video-settings" @submit.prevent="videoStart()">
+              <fieldset>
+                <legend>配音设置</legend>
+                <div class="voice-roles">
+                  <template x-for="role in voiceRoles" :key="role">
+                    <div class="voice-role" :data-role="role">
+                      <h3 x-text="roleLabel(role)"></h3>
+                      <label>配音引擎
+                        <select :aria-label="roleLabel(role)+'配音引擎'" :disabled="videoPending" x-model="voiceSettings(role).provider" @change="loadVoices(role)">
+                          <option value="melo">MeloTTS（离线）</option>
+                          <option value="index-tts">IndexTTS</option>
+                          <option value="qwen3-tts">Qwen3-TTS</option>
+                          <option value="cosyvoice">CosyVoice</option>
+                          <option value="breeze-tts">Breeze-TTS</option>
+                          <option value="volcengine">火山引擎 · 豆包语音 3.0 API</option>
+                        </select>
+                      </label>
+                      <div class="picker-field">
+                        <span class="field-label">音色</span>
+                        <div class="preset-picker" x-data="searchPicker({label:roleLabel(role)+'音色', placeholder:'搜索名称或音色 ID', groups:()=>voiceGroups(role), value:()=>voiceSettings(role)?.preset, display:id=>voiceChoices[role]?.labels?.[id]||id, disabled:()=>videoPending||!voiceChoices[role]?.available})" @picker-select="voiceSettings(role).preset=$event.detail" x-html="markup"></div>
+                      </div>
+                      <p class="note" role="status" x-text="voiceChoices[role]?.message"></p>
+                    </div>
+                  </template>
+                </div>
+                <div class="archive-buttons">
+                  <button type="button" @click="loadVoices()" :disabled="videoPending || voiceLoading">刷新音色</button>
+                  <template x-if="!blind">
+                    <button type="button" aria-haspopup="dialog" @click="openSpeechSettings()" :disabled="serviceSaving">管理配音服务</button>
+                  </template>
+                </div>
+                <label>配音时长倍率
+                  <input type="number" min="0.5" max="2" step="any" required :disabled="videoPending" x-model.number="videoDraft.durationFactor" aria-describedby="speech-duration-help">
+                </label>
+                <p id="speech-duration-help" class="note">1× 为原时长。原本读 10 秒的一句话，0.5× 约读 5 秒，2× 约读 20 秒。</p>
+              </fieldset>
+
+              <fieldset :disabled="videoPending">
+                <legend>视频设置</legend>
+                <div class="video-fields">
+                  <label x-init="loadVisualGroups()">模型形象组
+                    <select x-model="videoDraft.visualGroup">
+                      <template x-for="g in visualGroups" :key="g.id">
+                        <option :value="g.id" x-text="g.label"></option>
+                      </template>
+                    </select>
+                  </label>
+                  <label>帧率
+                    <select x-model.number="videoDraft.fps">
+                      <option value="15">15 fps</option>
+                      <option value="20">20 fps</option>
+                      <option value="30">30 fps</option>
+                    </select>
+                  </label>
+                  <label>天球转场时长（秒）
+                    <input type="number" min="0.25" max="2" step="any" required x-model.number="videoDraft.transitionSeconds">
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="archive-buttons video-submit">
+                <button type="submit" class="primary" :disabled="!data?.finished || videoPending || !voicesReady" x-text="video.bytes>0?'重新生成配音视频':video.status==='failed'?'重试生成':'生成中文配音视频'"></button>
+                <span class="note" role="status" x-text="videoMessage()"></span>
+                <button type="button" class="btn-danger" x-show="video.taskId && ['queued','rendering'].includes(video.status)" :disabled="!!cancellingTask" @click="cancelVideo(video.taskId)">取消生成</button>
+              </div>
+
+              <template x-if="['queued','rendering','cancelling','ready'].includes(video.status)">
+                <div class="render-progress">
+                  <div>
+                    <span x-text="progressText(video)"></span>
+                    <span x-show="progressPercent(video)!=null" x-text="progressPercent(video)+'%'"></span>
+                  </div>
+                  <progress max="100" aria-label="视频生成进度" :aria-valuetext="progressText(video)" x-effect="if(progressPercent(video)==null)$el.removeAttribute('value');else $el.value=progressPercent(video)"></progress>
+                </div>
+              </template>
+            </form>
+          </template>
+
+          <p class="note" x-show="video.status==='other'" role="status">其他用户任务</p>
+          <p class="note" x-show="!videoDraft && !videoError && video.status!=='other'" role="status">正在读取视频设置…</p>
+
+          <div class="archive-buttons" x-show="videoError">
+            <p class="dialog-error" role="alert" x-text="videoError"></p>
+            <button type="button" @click="pollVideo(selectedId,{detectEngine:true})">刷新视频状态</button>
+          </div>
+
+          <figure x-show="movieUrl" class="video-preview">
+            <figcaption>
+              <b>成片预览</b>
+              <a class="view-link" :href="movieUrl" download>下载 MP4 ↓</a>
+            </figcaption>
+            <video x-ref="movie" controls playsinline preload="none" aria-label="配音视频预览"></video>
+          </figure>
+        </section>
+      </template>
+    </section>
+  </div>
+
+  <!-- Dialog: Speech Service Settings -->
+  <template x-if="serviceDraft">
+    <dialog class="dialog speech-settings-dialog" aria-labelledby="speech-settings-title" x-init="$el.showModal()" @close="serviceDraft=null">
+      <div class="dialog-head">
+        <h2 id="speech-settings-title">管理配音服务</h2>
+        <button type="button" autofocus aria-label="关闭" @click="$el.closest('dialog').close()">×</button>
+      </div>
+      <form @submit.prevent="saveSpeechSetting('server')">
+        <label>Gradio 服务地址
+          <input type="url" x-model="serviceDraft.address" placeholder="http://127.0.0.1:7860" autocomplete="off" :disabled="!serviceDraft.loaded || serviceSaving">
+        </label>
+        <p class="note">此地址和火山密钥仅用于当前账号。可以填写公网 Gradio 地址或本机 Qwen3 地址。留空保存可停用 Gradio 配音。</p>
+        <button type="submit" class="primary" :disabled="!serviceDraft.loaded || serviceSaving">保存地址</button>
+      </form>
+      <form @submit.prevent="saveSpeechSetting('cloud-key')">
+        <label>火山引擎 API Key
+          <input type="password" x-model="serviceDraft.key" required autocomplete="new-password" spellcheck="false" :disabled="!serviceDraft.loaded || serviceSaving">
+        </label>
+        <p class="note" x-show="serviceDraft.loaded" x-text="serviceDraft.source==='saved'?'已保存密钥':serviceDraft.source==='server'?'正在使用服务器环境变量中的密钥':'尚未配置密钥'"></p>
+        <button type="submit" class="primary" :disabled="!serviceDraft.loaded || serviceSaving || !serviceDraft.key.trim()">验证并保存密钥</button>
+      </form>
+      <p class="status-banner" role="status" x-text="serviceDraft.notice"></p>
+      <p class="dialog-error" role="alert" x-text="serviceDraft.error"></p>
+    </dialog>
+  </template>
+
+  <p role="alert" class="dialog-error" style="margin-top:14px" x-text="error"></p>
+</main>
+
+<!-- Dialog: Video Render Queue -->
+<dialog id="video-queue" class="management-modal" x-ref="queue" aria-labelledby="queue-title" @close="stopQueue();list()" @click.self="$el.close()">
+  <section class="dialog">
+    <div class="dialog-head">
+      <h2 id="queue-title">视频生成队列</h2>
+      <button type="button" autofocus aria-label="关闭视频生成队列" @click="$refs.queue.close()">×</button>
+    </div>
+    <p class="note" x-show="!queueLoaded && !queueError">正在读取队列…</p>
+    <p class="note" x-show="queueLoaded && !queueItems.length">当前没有待生成的视频。</p>
+    <ol class="render-queue">
+      <template x-for="(job,index) in queueItems" :key="job.taskId || 'other-'+index">
+        <li>
+          <template x-if="job.other"><span class="note">其他用户任务</span></template>
+          <template x-if="!job.other">
+            <div class="form-stack">
+              <div>
+                <strong x-text="job.agentName"></strong>
+                <p class="note" x-text="job.username+' · '+new Date(job.queuedAt).toLocaleString()"></p>
+              </div>
+              <div class="render-progress">
+                <div>
+                  <span x-text="progressText(job)"></span>
+                  <span x-show="progressPercent(job)!=null" x-text="progressPercent(job)+'%'"></span>
+                </div>
+                <progress max="100" aria-label="视频生成进度" :aria-valuetext="progressText(job)" x-effect="if(progressPercent(job)==null)$el.removeAttribute('value');else $el.value=progressPercent(job)"></progress>
+              </div>
+              <div class="archive-buttons">
+                <a class="view-link" :href="'/archives?run='+job.runId">查看存档 →</a>
+                <button type="button" class="btn-danger" x-show="job.status!=='cancelling'" :disabled="!!cancellingTask" @click="cancelVideo(job.taskId,true)">取消生成</button>
+              </div>
+            </div>
+          </template>
+        </li>
+      </template>
+    </ol>
+    <p role="alert" class="dialog-error" x-text="queueError"></p>
+  </section>
+</dialog>
+
+</body>
+</html>

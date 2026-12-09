@@ -20,7 +20,7 @@ function spectatorSky(){
   galaxyObserver:'station',stationPosition:null,galaxyDraft:{x:0,y:0,z:0},galaxyPosition:{x:0,y:0,z:0},galaxyCount:0,galaxyStatus:'',galaxyError:'',
   runs:[],run:'',mode:'sky',focus:'bary',bodies:[],profile:null,t:now(),lat:30.2741,lon:120.1551,station:'',count:0,event:null,
   q:'',pickName:'',hudReadings:[],hudExtras:[],hudNote:'',moving:false,initializing:true,status:'正在连接',hud:'',error:'',
-  games:[],gameId:'',matchRoom:null,matchEvents:[],matchCursor:0,gameRule:null,dialog:'',newPassword:'',reveal:false,remembered:false,endPassword:'',busy:false,
+  games:[],gameId:'',matchRoom:null,matchEvents:[],matchCursor:0,gameRule:null,dialog:'',canClose:false,busy:false,
   ...matchRuleForm(),...matchInvitation(),
   async enter(renderer,view){
    viewer=renderer;active=true;this.initializing=true;
@@ -56,7 +56,7 @@ function spectatorSky(){
   async switchGame(id){
    this.stopBrowsing();
    this.gameId=id;this.gameRule=null;this.matchRoom=null;this.matchEvents=[];this.matchCursor=0;sessionStorage.setItem('astro-watch-game',id);rosterVersion++;ticket++;stream?.close();stream=null;
-   this.runs=[];this.run='';this.event=null;this.remembered=false;this.newPassword='';this.reveal=false;this.endPassword='';this.clearInvitation();
+   this.runs=[];this.run='';this.event=null;this.canClose=false;this.clearInvitation();
    this.dialog='';this.error='';snapshot=null;rows=[];this.station='';this.bodies=[];this.profile=null;this.count=0;this.pickName='';
    browseGame='';pinned=false;this.moving=false;
    viewer.queryCone=null;viewer.selectedId=null;if(this.mode==='galaxy')this.refreshGalaxy();else viewer.set('sky',rows,null,null,true,'bary');
@@ -66,7 +66,7 @@ function spectatorSky(){
   async refreshRoster(id){
    const v=++rosterVersion,r=await get('/api/watch/games/'+id+'/runs');
    if(!active||v!==rosterVersion||id!==this.gameId)return;
-   this.remembered=r.remembered;
+   this.canClose=r.canClose;
    if(this.games.find(game=>game.id===id)?.pvpStage){
     const m=await get('/api/watch/games/'+id+'/pvp?after='+this.matchCursor);
     if(!active||v!==rosterVersion||id!==this.gameId)return;
@@ -372,16 +372,14 @@ function spectatorSky(){
   },
   async selectOpenedGame(game){
    clearTimeout(poll);listVersion++;
-   const switched=this.switchGame(game.gameId);
-   this.newPassword=game.gamePassword;
-   await switched;await this.refreshList();
+   await this.switchGame(game.gameId);await this.refreshList();
   },
   async endGame(){
-   const id=this.gameId;if(!id)return;this.busy=true;this.error='';
+   const id=this.gameId;if(!id||!this.canClose)return;this.busy=true;this.error='';
    try{
-    await get('/api/watch/games/'+id+'/close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gamePassword:this.endPassword.trim()})});
-    this.dialog='';this.endPassword='';await this.refreshList();
-   }catch(e){this.error=e.message;if(e.status===403)this.remembered=false;}finally{this.busy=false;}
+    await get('/api/watch/games/'+id+'/close',{method:'POST'});
+    this.dialog='';await this.refreshList();
+   }catch(e){this.error=e.message;if(id===this.gameId && e.status===403)this.canClose=false;}finally{this.busy=false;}
   }
  };
 }

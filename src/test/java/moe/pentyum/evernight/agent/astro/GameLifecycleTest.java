@@ -15,6 +15,12 @@ class GameLifecycleTest {
     @Autowired WorldStore store;@Autowired Population population;@Autowired RunJournal journal;@Autowired GameLobbyApi lobby;
     @Autowired tools.jackson.databind.json.JsonMapper json;
     @Autowired Accounts accounts;
+    private static final Accounts.User ADMIN=new Accounts.User(Accounts.INITIAL_ADMIN,"admin",true);
+    private static org.springframework.mock.web.MockHttpServletRequest signedIn(Accounts.User user){
+        var req=new org.springframework.mock.web.MockHttpServletRequest();
+        Accounts.signIn(req,user);
+        return req;
+    }
     private String testBearer;
     private java.util.Map<String,Object> register(String invitation,String ip,RunJournal.Registration registration){
         if(testBearer==null){
@@ -35,8 +41,7 @@ class GameLifecycleTest {
         assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
         payload.set("landing",json.valueToTree(mars.id()));
         var opts=json.treeToValue(payload,WorldFactory.Options.class);
-        var result=(java.util.Map<?,?>)lobby.open(opts,new org.springframework.mock.web.MockHttpServletRequest(),
-                new org.springframework.mock.web.MockHttpServletResponse());
+        var result=(java.util.Map<?,?>)lobby.open(opts,signedIn(ADMIN));
         assertEquals("mars",store.runWorld(store.room((String)result.get("gameId"),false).owner()).world().stationKey());
         payload.put("target","moon");
         assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
@@ -50,8 +55,7 @@ class GameLifecycleTest {
         var options=json.readValue("""
             {"area":"solar","target":"moon","movementMode":"surface","revealStartCoordinates":false,"allowWebSearch":false}
             """,WorldFactory.Options.class);
-        var opened=(java.util.Map<?,?>)lobby.open(options,new org.springframework.mock.web.MockHttpServletRequest(),
-                new org.springframework.mock.web.MockHttpServletResponse());
+        var opened=(java.util.Map<?,?>)lobby.open(options,signedIn(ADMIN));
         String id=(String)opened.get("gameId");
         var rule=(WorldStore.AgentRule)opened.get("stationRule");
         assertEquals(WorldStore.Movement.surface,rule.movementMode());
@@ -65,7 +69,7 @@ class GameLifecycleTest {
         var agent=register("Bearer "+opened.get("gameId"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
         assertEquals(rule,agent.get("stationRule"));
         assertEquals(rule,journal.status((String)agent.get("runId")).get("stationRule"));
-        journal.closeGame(id,(String)opened.get("gamePassword"),"127.0.0.1");
+        journal.closeGame(id,ADMIN,"127.0.0.1");
         var end=journal.agentTimeline((String)agent.get("runId"),0).steps().getFirst();
         assertEquals("game_end",end.type());assertNull(end.lat());assertNull(end.lon());
     }
@@ -78,7 +82,7 @@ class GameLifecycleTest {
             if(!disclose)input.put("revealLandingScope",false).put("revealStartCoordinates",true)
                     .put("timeForwardOnly",false).put("photometricNoise",false);
             var opts=json.treeToValue(input,WorldFactory.Options.class);
-            var room=store.open(population.draw(opts),store.newRule(opts));
+            var room=store.open(population.draw(opts),store.newRule(opts),Accounts.INITIAL_ADMIN);
             var registered=register("Bearer "+room.keys().gameId(),"127.0.0.1",identity);
             var rule=(WorldStore.AgentRule)registered.get("stationRule");
             assertEquals(rule,journal.status((String)registered.get("runId")).get("stationRule"));
@@ -95,26 +99,26 @@ class GameLifecycleTest {
     }
     @Test void managementEditsOpenAnIndependentGameFromTheSelectedWorld(){
         var source=store.open(population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false)),
-                new WorldStore.StationRule(true,30,120,false));
+                new WorldStore.StationRule(true,30,120,false),Accounts.INITIAL_ADMIN);
         var keys=store.manageGame(java.util.UUID.fromString(source.gameId()));
         var before=store.owner(keys.ownerKey());
         assertThrows(ResponseStatusException.class,()->WorldApi.revised(store.ownerGame(keys.ownerKey()),new WorldApi.Revision("earth",null,null)));
-        var req=new org.springframework.mock.web.MockHttpServletRequest();
-        var res=new org.springframework.mock.web.MockHttpServletResponse();
-        var result=(java.util.Map<?,?>)lobby.openRevision(keys.ownerKey(),new WorldApi.Revision("moon","moon",java.util.Map.of("albedo",0.45)),req,res);
+        var req=signedIn(ADMIN);
+        var result=(java.util.Map<?,?>)lobby.openRevision(keys.ownerKey(),new WorldApi.Revision("moon","moon",java.util.Map.of("albedo",0.45)),req);
         String id=(String)result.get("gameId");
         assertNotEquals(source.gameId(),id);
         assertEquals("moon",store.owner((String)result.get("ownerKey")).stationKey());
         assertTrue(store.adminMatch((String)result.get("ownerKey")).listedOrPlayed());
-        assertTrue(store.room(id,false).accepts((String)result.get("gamePassword")));
-        assertTrue(res.getHeader("Set-Cookie").contains(id));
+        assertEquals(ADMIN.id(),store.room(id,false).creatorId());
+        assertFalse(result.containsKey("gamePassword"));
         assertEquals(before,store.owner(keys.ownerKey()));
     }
 
     @Test void endingOneGameSealsItsInvitesAndActiveRunsOnly(){
         var options=new WorldFactory.Options("solar","moon",true,null,WorldStore.Movement.fixed,true);
         var rule=store.newRule(options);
-        var first=store.open(population.draw(options),rule);var second=store.open(population.draw(options),rule);
+        var host=accounts.signup("room_host","room-test-password",accounts.issueInvite(ADMIN));
+        var first=store.open(population.draw(options),rule,host.id());var second=store.open(population.draw(options),rule,Accounts.INITIAL_ADMIN);
         var preview=store.save(population.draw(options),rule);
         assertFalse(store.adminMatch(preview.ownerKey()).listedOrPlayed());
         var context=store.adminMatch(first.keys().ownerKey());
@@ -124,14 +128,15 @@ class GameLifecycleTest {
         var b=register(invite,"127.0.0.1",reg);
         var c=register("Bearer "+second.keys().gameId(),"127.0.0.1",reg);
         var room=store.room(first.gameId(),false);
-        assertEquals(2,lobby.active(room.owner()).size());assertFalse(room.accepts(first.keys().gameId()));
-        assertFalse(room.accepts((String)a.get("runId")));assertFalse(room.accepts(second.gamePassword()));
-        assertThrows(ResponseStatusException.class,()->journal.closeGame(first.gameId(),second.gamePassword(),"127.0.0.1"));
+        assertEquals(2,lobby.active(room.owner()).size());assertTrue(room.canManage(host));
+        var visitor=accounts.signup("room_visitor","visitor-test-password",accounts.issueInvite(ADMIN));
+        assertFalse(room.canManage(visitor));
+        assertEquals(403,assertThrows(ResponseStatusException.class,()->journal.closeGame(first.gameId(),visitor,"127.0.0.1")).getStatusCode().value());
         var finalStep=new RunJournal.Action("final",null,null,"我的结论",null,null,null,null,null,null,null,null);
         journal.submit((String)a.get("runId"),"127.0.0.1",null,finalStep);
         assertFalse(store.room(first.gameId(),false).closed());
-        journal.closeGame(first.gameId(),first.gamePassword(),"127.0.0.1");
-        journal.closeGame(first.gameId(),first.gamePassword(),"127.0.0.1");
+        journal.closeGame(first.gameId(),host,"127.0.0.1");
+        journal.closeGame(first.gameId(),host,"127.0.0.1");
         assertFalse(store.adminMatch(store.manageRun((String)a.get("runId")).ownerKey()).open());
         assertEquals(second.gameId(),store.adminMatch(store.manageGame(java.util.UUID.fromString(second.gameId())).ownerKey()).id());
         assertEquals("final",journal.savedReply((String)a.get("runId"),1).type());
@@ -144,13 +149,13 @@ class GameLifecycleTest {
     }
     @Test void registrationKeyReplaysTheOriginalRunEvenAfterTheGameCloses(){
         var world=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
-        var room=store.open(world,new WorldStore.StationRule(true,0,0,false));
+        var room=store.open(world,new WorldStore.StationRule(true,0,0,false),Accounts.INITIAL_ADMIN);
         var owner=store.room(room.keys().gameId(),false).owner();
         var key=accounts.createKey(1,"登记重试");
         var principal=accounts.agent("Bearer "+accounts.secret(1,key.id()));
         var who=new RunJournal.Registration("巡天","HTTP","test");
         var original=journal.register(owner,principal,"127.0.0.1",who,"register-1");
-        journal.closeGame(room.gameId(),room.gamePassword(),"127.0.0.1");
+        journal.closeGame(room.gameId(),ADMIN,"127.0.0.1");
         assertEquals(original,journal.register(owner,principal,"127.0.0.1",who,"register-1"));
         var conflict=assertThrows(ResponseStatusException.class,()->journal.register(owner,principal,"127.0.0.1",
                 new RunJournal.Registration("另一人","HTTP","test"),"register-1"));

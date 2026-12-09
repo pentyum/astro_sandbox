@@ -78,7 +78,7 @@ class SpectatorRosterTest {
         input.set("landing",json.valueToTree(landing));
         var world=population.draw(json.treeToValue(input,WorldFactory.Options.class));
         var locked=new WorldStore.StationRule(WorldStore.Movement.fixed,12.5,-8.75,false,false,false);
-        var room=store.open(world,locked);
+        var room=store.open(world,locked,Accounts.INITIAL_ADMIN);
         var id=UUID.fromString(room.gameId());
         assertTrue(lobby.active(store.room(room.gameId(),false).owner()).isEmpty());
         var initial=spectator.browse(id,null,null,null,null);
@@ -97,7 +97,7 @@ class SpectatorRosterTest {
         assertNotEquals(spectator.browse(null,null,0d,locked.lat(),locked.lon()).get("axes"),initial.get("axes"));
         assertEquals(-42d,spectator.browse(id,"ganymede",3600d,-42d,17d).get("lat"));
         assertEquals(locked,store.ownerGame(room.keys().ownerKey()).rule());
-        journal.closeGame(room.gameId(),room.gamePassword(),"127.0.0.1");
+        journal.closeGame(room.gameId(),new Accounts.User(1,"admin",true),"127.0.0.1");
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->spectator.spectatorPreview(id,null,0d,null,null,CatalogDetector.Band.G));
     }
@@ -105,7 +105,7 @@ class SpectatorRosterTest {
     @Test void freeBrowseChangesSurfaceWithoutMovingTheGameStation(){
         var w=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.fixed,true));
         var rule=new WorldStore.StationRule(false,30,120,true);
-        var room=store.open(w,rule);
+        var room=store.open(w,rule,Accounts.INITIAL_ADMIN);
         UUID id=UUID.fromString(room.gameId());
         var earth=spectator.browse(id,"earth",0d,-12.5,105d);
         var moon=spectator.browse(id,"moon",0d,-12.5,105d);

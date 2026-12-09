@@ -16,6 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 
 @Service
+@org.springframework.context.annotation.DependsOn("accounts")
 class WorldStore {
     record Keys(String ownerKey,String gameId){}
     private final PvpStore pvp;
@@ -30,7 +31,8 @@ class WorldStore {
         jdbc.execute("""
             CREATE TABLE IF NOT EXISTS observatory_game (
                 id CHAR(36) CHARACTER SET ascii PRIMARY KEY,owner_hash BINARY(32) NOT NULL UNIQUE,
-                close_hash BINARY(32) NOT NULL,listed BOOLEAN NOT NULL,closed_at TIMESTAMP(6) NULL,
+                creator_id BIGINT NULL,listed BOOLEAN NOT NULL,closed_at TIMESTAMP(6) NULL,
+                FOREIGN KEY(creator_id) REFERENCES observatory_account(id),
                 FOREIGN KEY(owner_hash) REFERENCES observatory_world(owner_hash)) ENGINE=InnoDB""");
     }
     @Transactional
@@ -150,61 +152,56 @@ class WorldStore {
         double lon = 360*rng.nextDouble()-180;
         return ObservationRules.startingAt(opts,Math.round(lat*1000)/1000d,Math.round(lon*1000)/1000d);
     }
-    record Opening(String gameId,String gamePassword,Keys keys,StationRule stationRule){}
+    record Opening(String gameId,Keys keys,StationRule stationRule){}
     @Transactional
     public Keys save(World w){return save(w,newRule(null));}
     @Transactional
     public Keys save(World w,StationRule rule){
         if(rule.management()!=null && rule.management().competitive())throw WorldFactory.bad("请从新开一局创建 PvP 房间");
-        return persist(w,rule,false).keys();
+        return persist(w,rule,false,null).keys();
     }
     @Transactional
     public Keys earthManagementTemplate(World w,Coordinates site){
-        var draft=persist(w,ObservationRules.startingAt(null,site.lat,site.lon),false);
+        var draft=persist(w,ObservationRules.startingAt(null,site.lat,site.lon),false,null);
         jdbc.update("UPDATE observatory_game SET closed_at=CURRENT_TIMESTAMP(6) WHERE id=?",draft.gameId());
         return draft.keys();
     }
     @Transactional
-    public Opening open(World w,StationRule rule){
-        return open(w,rule,null);
-    }
-    @Transactional
-    public Opening open(World w,StationRule rule,Long creator){
+    public Opening open(World w,StationRule rule,long creator){
         if(w.isEarth(w.stationKey()))throw WorldFactory.bad("地球不能作为开局落点");
-        var opening=persist(w,rule,true);
+        var opening=persist(w,rule,true,creator);
         if(rule.management()!=null && rule.management().competitive()){
-            if(creator==null)throw WorldFactory.bad("PvP 对局需要已登录的创建者");
-            pvp.create(opening.gameId(),creator);
+            pvp.create(opening.gameId());
         }
         return opening;
     }
-    private Opening persist(World w,StationRule rule,boolean listed){
+    private Opening persist(World w,StationRule rule,boolean listed,Long creator){
         // A new room cloned from a historical archive gets today's mode constraints.
         rule=rule.forNewMatch();
         ObjectNode snapshot=json.valueToTree(w);
         if(rule.seeing()!=null)snapshot.set("referenceTemperaturesK",json.valueToTree(factory.referenceTemperatures(w)));
         snapshot.put("gameVersion",version);
         snapshot.set("stationRule",json.valueToTree(rule));
-        String owner=token(),password=listed?token():owner;
+        String owner=token();
         String id=UUID.randomUUID().toString();byte[] ownerHash=digest(owner);
         jdbc.update("INSERT INTO observatory_world(owner_hash,settings) VALUES(?,?)",
                 ownerHash,json.writeValueAsString(snapshot));
-        jdbc.update("INSERT INTO observatory_game(id,owner_hash,close_hash,listed) VALUES(?,?,?,?)",id,ownerHash,digest(password),listed);
-        return new Opening(id,password,new Keys(owner,id),rule);
+        jdbc.update("INSERT INTO observatory_game(id,owner_hash,creator_id,listed) VALUES(?,?,?,?)",id,ownerHash,creator,listed);
+        return new Opening(id,new Keys(owner,id),rule);
     }
     void requireOpen(byte[] owner){
         var rows=jdbc.queryForList("SELECT closed_at IS NULL FROM observatory_game WHERE owner_hash=? FOR SHARE",Boolean.class,owner);
         if(rows.isEmpty()||!rows.get(0))throw closed();
     }
     static ResponseStatusException closed(){return new ResponseStatusException(HttpStatus.CONFLICT,"对局已结束");}
-    record Room(String id,byte[] owner,byte[] closeHash,boolean closed) implements Match {
-        boolean accepts(String password){
-            return password!=null&&password.matches("[A-Za-z0-9_-]{32}")&&MessageDigest.isEqual(closeHash,digest(password));
+    record Room(String id,byte[] owner,Long creatorId,boolean closed) implements Match {
+        boolean canManage(Accounts.User user){
+            return user.admin() || Objects.equals(creatorId,user.id());
         }
     }
     Room room(String id,boolean lock){
-        var rows=jdbc.query("SELECT owner_hash,close_hash,closed_at FROM observatory_game WHERE id=?"+(lock?" FOR UPDATE":""),
-                (r,n)->new Room(id,r.getBytes(1),r.getBytes(2),r.getTimestamp(3)!=null),id);
+        var rows=jdbc.query("SELECT owner_hash,creator_id,closed_at FROM observatory_game WHERE id=?"+(lock?" FOR UPDATE":""),
+                (r,n)->new Room(id,r.getBytes(1),r.getObject(2,Long.class),r.getTimestamp(3)!=null),id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"对局不存在");
         return rows.get(0);
     }
