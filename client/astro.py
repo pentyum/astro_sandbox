@@ -393,7 +393,7 @@ def arguments():
     observe = commands.add_parser("observe", help="读取观测目的和理由文件并观测")
     observe.add_argument("--thought-file", default="thought.txt")
     observe.add_argument("--reason-file", default="reason.txt")
-    observe.add_argument("--exposure-seconds", type=finite_number, help="单次曝光秒数，默认 60，支持 0.001 至 3600")
+    observe.add_argument("--exposure-seconds", type=finite_number, help="台址或经典模式默认 60 秒，支持 0.001 至 3600 秒。便携勘测默认使用本局上限，新局最长 60 秒")
     observe.add_argument("--site", type=int, help="经营模式中的远程台址编号；省略时便携勘测")
     for name, label in (("build-site", "在已勘测位置设站并安装设备"), ("equip", "更换台址设备")):
         op = commands.add_parser(name, help=label)
@@ -407,7 +407,9 @@ def arguments():
         op.add_argument("--reason-file", default="reason.txt")
     observe.add_argument("--band", type=str.upper, choices=("G", "BP", "RP", "V"), help="本步观测波段，省略时为 G")
     observe.add_argument("--file", help="可选的观测备注文件")
-    for field in ("t", "lat", "lon", "az", "alt", "radius", "mag", "bearing-deg", "distance-km"):
+    observe.add_argument("--radius", type=finite_number, help="旧局圆形天区角半径（度），新局使用设备固定视场，请省略")
+    observe.add_argument("--mag", type=finite_number, help="本次观测的实测星等筛选上限，新局省略时使用设备深度")
+    for field in ("t", "lat", "lon", "az", "alt", "bearing-deg", "distance-km"):
         observe.add_argument("--" + field, type=finite_number)
     for cmd in TEXT_STEPS:
         commands.add_parser(cmd, help=f"提交 {cmd}.txt").add_argument("--file", help="指定其他 .txt 草稿")

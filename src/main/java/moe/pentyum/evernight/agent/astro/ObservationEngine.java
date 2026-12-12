@@ -7,7 +7,7 @@ import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.Measurement.*;
 import moe.pentyum.evernight.agent.astro.CatalogDetector.Band;
 
-/** Computes an exposure from an immutable journal snapshot without accessing the database. */
+/** Computes from an immutable journal snapshot. The catalogue is read before the integration loop. */
 @org.springframework.stereotype.Component
 final class ObservationEngine {
     private final Sky sky;
@@ -17,12 +17,12 @@ final class ObservationEngine {
     ObservationEngine(Sky sky,TargetIndex names){this.sky=sky;this.names=names;}
 
     record Result(Capture capture,List<Truth> truth){}
-    record Pointing(double az,double alt,double radius,double mag){}
-    Result observe(ObservationWorld.Game game,ObservationWorld.Coordinates station,double t,Pointing pointing,
+    Result observe(ObservationWorld.Game game,ObservationWorld.Coordinates station,double t,Exposure.Pointing pointing,
                    boolean hidden,Band band,BigDecimal requestedExposure,ObservatoryBusiness.Plan plan,int step,int round){
         var rule=game.rule();
         boolean portable=plan!=null && "survey".equals(plan.charge().activity());
-        double az=pointing.az(),alt=pointing.alt(),radius=pointing.radius(),mag=pointing.mag();
+        double az=pointing.az(),alt=pointing.alt(),radius=pointing.radius();
+        Double mag=pointing.mag();
         BigDecimal exposure=plan==null?Exposure.duration(requestedExposure):plan.exposure();
         double seconds=exposure.doubleValue();
         double area=plan==null?1:plan.lightFactor();
@@ -34,8 +34,8 @@ final class ObservationEngine {
         double positionSigma=rule.astrometricNoise()?rule.astrometrySigmaArcsec()*factor*width*sqrt(60/effective):0;
         var detector=new CatalogDetector(rule.photometricNoise(),percent,effective,width);
         double depth=detector.limitingMagnitude();
-        double limit=min(mag,depth);
-        var field=Exposure.integrate(sky,game,t,station,seconds,az,alt,radius,band,limit);
+        double limit=mag==null?depth:min(mag,depth);
+        var field=Exposure.integrate(sky,game,t,station,seconds,pointing,band,limit);
         var ordered=new ArrayList<>(field.rows());
         Collections.shuffle(ordered,random);
         var numbers=new HashMap<String,CatalogNumber>();
@@ -53,9 +53,10 @@ final class ObservationEngine {
         var all=new ArrayList<Truth>();
         for(var row:truth.values()){
             String ref=field.refs().get(row.id());
-            all.add(Truth.from(row,names.get(game.world(),ref).name(),ref,numbers.get(row.id())));
+            all.add(Truth.from(row,names.observationName(game.world(),ref),ref,numbers.get(row.id())));
         }
-        var capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,publicRows.size(),publicRows,rule.movementMode(),band,exposure,depth,round,positionSigma,seeing);
+        var capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,publicRows.size(),publicRows,rule.movementMode(),band,exposure,
+                CatalogDetector.reportedDepth(depth,pointing.fieldWidthDeg()==null),round,positionSigma,seeing,pointing.fieldWidthDeg());
         return new Result(capture,all);
     }
 }

@@ -115,7 +115,12 @@ class Canvas:
 
     @staticmethod
     def cone(sky):
-        return {"az": sky.az, "alt": sky.alt, "radius": sky.radius} if sky else None
+        if not sky:
+            return None
+        field = {"az": sky.az, "alt": sky.alt, "radius": sky.radius}
+        if sky.meta.get("fieldWidthDeg") is not None:
+            field["fieldWidthDeg"] = sky.meta["fieldWidthDeg"]
+        return field
 
     def camera(self, sky):
         key = sky.step if sky else None

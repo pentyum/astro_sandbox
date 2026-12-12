@@ -250,7 +250,7 @@ final class RunJournal {
             throw Validation.bad("本局观测时间不可倒退，本次运行的当前时刻为 "+currentTime+" 秒。");
         var refs=history.resolve(run.id,a.references(),String.join("\n",thought,reason,statement));
         var pointing=history.pointing(run.id,a,last,rule,observing?refs:List.of(),
-                observing&&plan!=null?plan.maxRadius():180);
+                observing&&plan!=null?plan.charge().telescope():null);
         Band band=a.band()==null?Band.G:a.band();
         boolean portable=plan!=null&&"survey".equals(plan.charge().activity());
         if(portable&&band!=Band.G)throw Validation.bad("便携勘测只支持 G 波段");
@@ -264,7 +264,7 @@ final class RunJournal {
             var capture=result==null?null:result.capture();
             var event=new Event(step,type,thought,reason,statement,time,station.lat(),station.lon(),pointing.az(),pointing.alt(),pointing.radius(),pointing.mag(),
                     capture==null?0:capture.count(),refs,Instant.now().toString(),sourceIp,siteHidden,a.move(),observing?band:null,
-                    capture==null?null:capture.exposureSeconds(),operation==null?null:operation.charge(),capture==null?null:capture.seeingArcsec());
+                    capture==null?null:capture.exposureSeconds(),operation==null?null:operation.charge(),capture==null?null:capture.seeingArcsec(),pointing.fieldWidthDeg());
             return prepare(event,kind==StepKind.FINAL,capture,previousCost,result==null?null:history.zip(result.truth()),
                     operation==null?null:json.writeValueAsString(operation.next()));
         };
@@ -283,10 +283,10 @@ final class RunJournal {
     PreparedStep computeExposure(String run,java.util.function.Supplier<PreparedStep> computation){
         return submissions.withRun(run,true,computation);
     }
-    Action freezePointing(String run,Action a,double now,ObservationWorld.StationRule rule,double fieldLimit){
+    Action freezePointing(String run,Action a,double now,ObservationWorld.StationRule rule,String telescope){
         var refs=history.resolve(run,a.references(),String.join("\n",Objects.toString(a.thought(),""),
                 Objects.toString(a.reason(),""),Objects.toString(a.text(),"")));
-        var target=history.pointing(run,a,history.last(run),rule,refs,fieldLimit);
+        var target=history.pointing(run,a,history.last(run),rule,refs,telescope);
         return new Action(a.type(),a.thought(),a.reason(),a.text(),pick(a.t(),now),a.lat(),a.lon(),
                 target.az(),target.alt(),target.radius(),target.mag(),
                 a.references(),a.move(),a.band(),a.exposureSeconds(),a.siteId(),a.telescope(),a.surveyStep());
@@ -338,7 +338,7 @@ final class RunJournal {
                 Event last=count==0?null:json.readValue(db.queryForObject("SELECT event FROM observatory_step WHERE run_id=? AND step_no=? FOR SHARE",String.class,runId,count),Event.class);
                 var end=new Event(count+1,"game_end","","",message,competition==null?(last==null?0:last.t()):competition.now,last==null?rule.lat():last.lat(),
                         last==null?rule.lon():last.lon(),last==null?0:last.az(),last==null?0:last.alt(),last==null?180:last.radius(),
-                        last==null?6:last.mag(),0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden()),null,null,null,null,null);
+                        last==null?null:last.mag(),0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden()),null,null,null,null,null,last==null?null:last.fieldWidthDeg());
                 persist(runId,prepare(end,true,null,cost(runId),null,null),null,null);
             }
             db.update("UPDATE observatory_game SET closed_at=CURRENT_TIMESTAMP(6) WHERE id=?",id);

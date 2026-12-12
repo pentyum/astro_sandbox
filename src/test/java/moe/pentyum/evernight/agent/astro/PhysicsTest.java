@@ -16,13 +16,14 @@ class PhysicsTest {
         assertTrue(longExposure.sigma(1)<detector.sigma(1)/2);
         assertEquals(detector.sigma(0)/4,longExposure.sigma(0),1e-12);
         assertEquals(7.50515,CatalogDetector.limitingMagnitude(1,240),1e-5);
-        assertEquals(8,CatalogDetector.limitingMagnitude(1,600));
+        assertEquals(8.5,CatalogDetector.limitingMagnitude(1,600),1e-12);
         double f6=Bands.flux(4);
         assertEquals(5,f6/detector.sigma(f6),1e-12);
         assertEquals(6,CatalogDetector.limitingMagnitude(1),1e-12);
         assertEquals(6.7741,CatalogDetector.limitingMagnitude(.5),1e-4);
         assertEquals(5.2044,CatalogDetector.limitingMagnitude(2),1e-4);
-        assertEquals(CatalogDetector.QUERY_LIMIT,CatalogDetector.limitingMagnitude(0));
+        assertEquals(Double.POSITIVE_INFINITY,CatalogDetector.limitingMagnitude(0));
+        assertNull(CatalogDetector.reportedDepth(CatalogDetector.limitingMagnitude(0),false));
         var rng=new Random(41);
         double[] mags={5.8,6,6.2}, expected={.842,.5,.199};
         for(int i=0;i<mags.length;i++){

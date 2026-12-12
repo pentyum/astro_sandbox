@@ -180,7 +180,7 @@
               <details>
                 <summary x-text="'台址与订单 · '+matchRoom.sites.length+' 个台址'"></summary>
                 <template x-for="s in matchRoom.sites" :key="s.site">
-                  <p x-text="s.label+' · '+s.telescope.name+' · '+s.reserved.length+' 笔预约'"></p>
+                  <p x-text="s.label+' · '+s.telescope.name+' · '+formatInstrumentField(s.telescope)+' · '+s.reserved.length+' 笔预约'"></p>
                 </template>
                 <template x-for="o in matchRoom.orders" :key="o.id">
                   <p x-text="(o.state==='quoted'?'报价':'申请')+' · '+matchLeaseText(o)"></p>
@@ -241,7 +241,7 @@
               <details>
                 <summary>台址与预约</summary>
                 <template x-for="s in matchState.sites" :key="s.site">
-                  <p x-text="s.label+' · '+s.telescope.name+' · '+(s.reserved.map(b=>b.start+'–'+b.end+' s').join('、')||'空闲')"></p>
+                  <p x-text="s.label+' · '+s.telescope.name+' · '+formatInstrumentField(s.telescope)+' · '+(s.reserved.map(b=>b.start+'–'+b.end+' s').join('、')||'空闲')"></p>
                 </template>
               </details>
               <details>
@@ -270,7 +270,7 @@
                     <select x-model="matchSite">
                       <option value="">请选择</option>
                       <template x-for="s in matchState.sites.filter(s=>s.owner!==runId)" :key="s.site">
-                        <option :value="s.site" x-text="s.label+' · '+s.telescope.name"></option>
+                        <option :value="s.site" x-text="s.label+' · '+s.telescope.name+' · '+formatInstrumentField(s.telescope)"></option>
                       </template>
                     </select>
                   </label>
@@ -302,6 +302,7 @@
                     </div>
                     <label x-show="matchOrder!=='accept'">租金<input type="number" step=".01" min="0" x-model.number="matchPrice"></label>
                     <label class="toggle">附上观测面板的天区<input type="checkbox" x-model="matchPointing"></label>
+                    <p class="note" x-show="matchPointing && fieldWidth">使用所租台址望远镜的固定视场。</p>
                     <label x-show="matchPointing">租用观测波段
                       <select x-model="matchBand"><option>G</option><option>BP</option><option>RP</option><option>V</option></select>
                     </label>
@@ -467,7 +468,7 @@
                       </template>
                     </select>
                   </label>
-                  <p class="note" x-text="(activeScope?activeScope.apertureMm+' mm / 视场半径 '+activeScope.fieldRadiusDeg+'° / 每秒 '+activeScope.perSecond:management.surveyApertureMm+' mm / G 波段 / 最长 '+management.surveyMaxSeconds+' 秒 / 每秒 '+management.surveyPerSecond)+' 经费'"></p>
+                  <p class="note" x-text="(activeScope?activeScope.apertureMm+' mm / 视场 '+formatInstrumentField(activeScope)+' / 每秒 '+activeScope.perSecond:management.surveyApertureMm+' mm / G 波段 / 最长 '+management.surveyMaxSeconds+' 秒 / 每秒 '+management.surveyPerSecond)+' 经费'"></p>
                   <p class="note" x-text="'最早可用时刻 t = '+nextAvailable+' 秒'"></p>
                   <label x-show="!operatingSite">建站依据（勘测步骤号）
                     <input type="number" min="1" step="1" placeholder="最近一次勘测" x-model.number="buildSurveyStep">
@@ -475,7 +476,7 @@
                   <label>购置设备
                     <select x-model="telescopeChoice">
                       <template x-for="scope in management.telescopes" :key="scope.id">
-                        <option :value="scope.id" x-text="scope.name+' / '+scope.apertureMm+' mm / '+scope.price+' 经费'"></option>
+                        <option :value="scope.id" x-text="scope.name+' / '+scope.apertureMm+' mm / '+formatInstrumentField(scope)+' / '+scope.price+' 经费'"></option>
                       </template>
                     </select>
                   </label>
@@ -489,7 +490,8 @@
                   <label>高度角 / °<input type="number" min="-90" max="90" step="any" x-model.number="alt"></label>
                 </div>
                 <div class="twocol">
-                  <label>天区半径 / °<input type="number" min="0.001" :max="activeScope?.fieldRadiusDeg??180" step="any" x-model.number="radius"></label>
+                  <label x-show="fieldWidth">固定视场<input readonly :value="fieldWidth+'° × '+fieldWidth+'°'"></label>
+                  <label x-show="!fieldWidth">天区半径 / °<input type="number" :disabled="!!fieldWidth" min="0.001" :max="activeScope?.fieldRadiusDeg??180" step="any" x-model.number="radius"></label>
                   <label>曝光时间 / 秒<input type="number" min="0.001" :max="management && !operatingSite ? management.surveyMaxSeconds : 3600" step="0.001" required x-model.number="exposureSeconds"></label>
                 </div>
                 <label>当前假设或观测目的<textarea rows="2" required maxlength="5000" x-model="thought"></textarea></label>
@@ -636,12 +638,12 @@
                 <label>每个台址建站费<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="filters.management.buildCost"></label>
                 <label>勘测每秒费用<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="filters.management.surveyPerSecond"></label>
                 <label>便携望远镜口径 / 毫米<input type="number" required min="20" max="2000" step="any" x-model.number="filters.management.surveyApertureMm"></label>
-                <label>勘测最长曝光 / 秒<input type="number" required min=".001" max="60" step=".001" x-model.number="filters.management.surveyMaxSeconds"></label>
+                <label>勘测最长曝光 / 秒<input type="number" required min=".001" :max="businessDefaults.surveyMaxSeconds" step=".001" x-model.number="filters.management.surveyMaxSeconds"></label>
                 <label>勘测误差倍率<input type="number" required min="1" max="100" step="any" x-model.number="filters.management.surveyNoiseFactor"></label>
               </div>
               <p class="note" x-show="filters.management.fundingMode==='unlimited'">按实际价格累计每位 Agent 的总支出，作为 benchmark 指标。</p>
               <h3>望远镜目录</h3>
-              <p class="note">口径决定集光面积，视场半径限制单次覆盖范围。建站和换机均按设备全价计费。</p>
+              <p class="note">便携镜固定视场为 <span x-text="businessDefaults.surveyFieldWidthDeg+'° × '+businessDefaults.surveyFieldWidthDeg+'°'"></span>，单次勘测最长 <span x-text="businessDefaults.surveyMaxSeconds"></span> 秒。台址望远镜的口径决定集光面积，方形视场按完整边长设置。建站和换机均按设备全价计费。</p>
               <div class="business-instruments">
                 <template x-for="(scope,i) in filters.management.telescopes" :key="i">
                   <fieldset>
@@ -650,7 +652,7 @@
                       <label>设备代号<input required maxlength="32" pattern="[a-z][a-z0-9_\-]*" x-model="scope.id"></label>
                       <label>名称<input required maxlength="40" x-model="scope.name"></label>
                       <label>口径 / mm<input type="number" required min="20" max="2000" step="any" x-model.number="scope.apertureMm"></label>
-                      <label>视场半径 / °<input type="number" required min=".01" max="180" step="any" x-model.number="scope.fieldRadiusDeg"></label>
+                      <label>视场边长 / °<input type="number" required min=".01" max="179" step="any" x-model.number="scope.fieldWidthDeg"></label>
                       <label>设备价格<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="scope.price"></label>
                       <label>曝光每秒费用<input type="number" required min=".01" max="1000000000" step=".01" x-model.number="scope.perSecond"></label>
                     </div>

@@ -238,7 +238,7 @@
           <div class="archive-detail" x-show="current">
             <div class="step-meta-bar" x-show="(!data?.matchReplay) || (current && current.lat!=null)">
               <span x-show="!data?.matchReplay" x-text="'来源 IP · '+(current?.sourceIp||'未记录')"></span>
-              <span x-show="current && current.lat!=null" x-text="current && current.lat!=null?'观测时刻 '+formatObservationTime(current.t)+' · '+(current.lat==null?'站点经纬度未公开':'站点 '+current.lat+'°, '+current.lon+'°')+' · 天区 Az '+current.az+'° / Alt '+current.alt+'° · 半径 '+current.radius+'°':''"></span>
+              <span x-show="current && current.lat!=null" x-text="current && current.lat!=null?'观测时刻 '+formatObservationTime(current.t)+' · '+(current.lat==null?'站点经纬度未公开':'站点 '+current.lat+'°, '+current.lon+'°')+' · 天区 Az '+current.az+'° / Alt '+current.alt+'° · '+(current.fieldWidthDeg?'视场 '+current.fieldWidthDeg+'° × '+current.fieldWidthDeg+'°':'半径 '+current.radius+'°'):''"></span>
             </div>
 
             <template x-for="pair in described()" :key="pair[0]">

@@ -13,6 +13,10 @@ function formatSeeing(value){
  return value===0?'无大气视宁度贡献':Number(value).toLocaleString('zh-CN',{maximumSignificantDigits:3})+' 角秒';
 }
 
+function formatInstrumentField(scope){
+ return scope.fieldWidthDeg!=null?scope.fieldWidthDeg+'° × '+scope.fieldWidthDeg+'°':'半径 '+scope.fieldRadiusDeg+'°';
+}
+
 function formatBusinessCharge(c){
  if(!c)return '';
  const source=c.siteId?'台址 '+c.siteId+' / '+c.telescope:'便携勘测';

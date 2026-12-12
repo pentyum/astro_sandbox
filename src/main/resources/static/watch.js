@@ -121,7 +121,7 @@ function spectatorSky(){
    if(stamp!==ticket||this.run!==id)return;
    const newStep=data.step?.step!==snapshot?.step?.step;
    this.receive(data);if(!this.event||this.event.step<=(data.step?.step||0))this.event=data.step;
-   if(this.mode==='sky'&&newStep&&data.step?.type==='observation'){viewer.fov=Math.min(125,Math.max(12,2.5*data.step.radius));viewer.pointAt(data.step.az,data.step.alt);}
+   if(this.mode==='sky'&&newStep&&data.step?.type==='observation'){viewer.fov=data.step.fieldWidthDeg!=null?viewer.observationCamera(data.step).fov:Math.min(125,Math.max(12,2.5*data.step.radius));viewer.pointAt(data.step.az,data.step.alt);}
   }catch(e){if(stamp===ticket&&e.status!==404)this.error=e.message;}},
   stopBrowsing(){
    this.stopClock();
@@ -337,7 +337,11 @@ function spectatorSky(){
    const r=this.gameRule;if(!r)return [];
    return [
     ['模式',r.management?.pvp?'天文台经营 · PvP':r.management?'天文台经营模式':'经典模式'],
-    ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['便携镜口径',r.management.surveyApertureMm+' mm'],['勘测上限',r.management.surveyMaxSeconds+' 秒']]:[]),
+    ...(r.classicFieldWidthDeg?[['固定视场',r.classicFieldWidthDeg+'° × '+r.classicFieldWidthDeg+'°']]:[]),
+    ...(r.management?[['经费规则',r.management.fundingMode==='unlimited'?'无限经费，按累计支出计分':'有限经费，初始 '+r.management.budget],['建站费',r.management.buildCost],['便携镜口径',r.management.surveyApertureMm+' mm'],
+       ...(r.management.surveyFieldWidthDeg?[['便携镜视场',r.management.surveyFieldWidthDeg+'° × '+r.management.surveyFieldWidthDeg+'°']]:[]),
+       ['勘测上限',r.management.surveyMaxSeconds+' 秒'],
+       ...r.management.telescopes.map(t=>[t.name+'视场',formatInstrumentField(t)])]:[]),
     ['大气视宁度',r.seeing?'中位数 '+r.seeing.medianArcsec+'″ · 相关长度 '+r.seeing.correlationDeg+'° · 对数标准差 '+r.seeing.logScatter:'关闭'],
     ...(r.seeing?[['大气保留判定',r.seeing.thermal
       ? '五种气体热逃逸 · 外逸层温度为参考表温的 '+r.seeing.thermal.temperatureFactor+' 倍 · 通量占比上限 '+r.seeing.thermal.maxEscapeFluxPpm+' ppm'

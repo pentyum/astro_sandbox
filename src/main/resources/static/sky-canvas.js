@@ -21,9 +21,12 @@ export function archiveRows(stars){
 }
 
 // Horizontal field of view, in degrees, as in the interactive archive player.
-export function replayCamera(cone){
+export function replayCamera(cone,aspect=1){
   if(!cone)return {az:178,alt:16,fov:84};
-  return {az:(cone.az%360+360)%360,alt:clamp(cone.alt,-89,89),fov:clamp(cone.radius*2.6,8,130)};
+  // Fit the whole square along the shorter dimension, leaving a margin for its outline.
+  const fov=cone.fieldWidthDeg==null?clamp(cone.radius*2.6,8,130):
+    2*Math.atan(1.12*Math.max(1,aspect)*Math.tan(cone.fieldWidthDeg*rad/2))/rad;
+  return {az:(cone.az%360+360)%360,alt:clamp(cone.alt,-90,90),fov};
 }
 
 export function skyProjection({az,alt,fov},w,h){
@@ -83,10 +86,14 @@ export function drawSky(c,w,h,view){
   if(cone && cone.radius<179.99){
    const a=cone.az*rad,h=cone.alt*rad,R=cone.radius*rad,cs=Math.cos(R),sn=Math.sin(R);
    c.save();c.strokeStyle='#8ed9c2';c.lineWidth=1.2;c.setLineDash([5,4]);
-   path(0,360,2,theta=>{
-    const east=sn*Math.cos(theta*rad),north=sn*Math.sin(theta*rad);
-    const flat=cs*Math.cos(h)-north*Math.sin(h),z=cs*Math.sin(h)+north*Math.cos(h);
-    return [(a+Math.atan2(east,flat))/rad,Math.asin(clamp(z,-1,1))/rad];
+   const half=cone.fieldWidthDeg!=null?Math.tan(cone.fieldWidthDeg*rad/2):null;
+   path(0,360,half==null?2:1,theta=>{
+    const x=Math.cos(theta*rad),y=Math.sin(theta*rad);
+    // A square in the same tangent plane used for the exposure. Include all four corners.
+    const scale=half==null?sn:half/Math.max(Math.abs(x),Math.abs(y)),depth=half==null?cs:1;
+    const east=scale*x,north=scale*y;
+    const flat=depth*Math.cos(h)-north*Math.sin(h),z=depth*Math.sin(h)+north*Math.cos(h);
+    return [(a+Math.atan2(east,flat))/rad,Math.atan2(z,Math.hypot(east,flat))/rad];
    });c.restore();
   }
   const local=[],rest=[];for(const s of view.stars){const key=view.world?.skyKeys?.[s.r.id];if(key)local.push(s);else rest.push(s);}

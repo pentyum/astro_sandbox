@@ -58,7 +58,7 @@ final class WorldApi {
             if(x==null||y==null||z==null)throw Validation.bad("银道观测位置需要三个坐标");
             var origin=new Vec(x,y,z);Validation.range(origin.len(),0,Stars.RANGE+8*Math.ulp(Stars.RANGE),"日心距离 (pc)");
             String key=ref.startsWith("star:")?ref.substring(5):game.world().body(ref.substring(5)).starKey();
-            var star=sky.stars.keys.get(key);
+            var star=sky.gaia.find(key);
             if(star!=null)result.put("astrometry",sky.stars.astrometry(star,new Stars.Eye(origin,Vec.ZERO,origin),t));
         }
         return result;

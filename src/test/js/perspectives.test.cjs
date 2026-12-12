@@ -201,3 +201,42 @@ test('browser retries the same step after reload with only a fingerprint in stor
   await send(false);
   assert.notEqual(keys[1],keys[2]);
 });
+
+test('survey settings follow the saved game when changing instruments',()=>{
+  const scripts=path.resolve(__dirname,'../../main/resources/static');
+  const context=vm.createContext({});
+  for(const file of ['sky-clock.js','observer.js']){
+    vm.runInContext(fs.readFileSync(path.join(scripts,file),'utf8'),context);
+  }
+  const observer=vm.runInContext('observerSky()',context);
+  observer.applyRule({classicFieldWidthDeg:2});
+  assert.deepEqual([observer.fieldWidth,observer.radius],[2,1]);
+  const telescopes=[{id:'deep',fieldWidthDeg:1}];
+  observer.applyRule({management:{surveyFieldWidthDeg:60,surveyMaxSeconds:60,telescopes}});
+  assert.deepEqual([observer.fieldWidth,observer.radius,observer.exposureSeconds],[60,30,60]);
+  observer.operations={sites:[{siteId:1,telescope:'deep'}]};
+  observer.operatingSite='1';
+  observer.chooseInstrument();
+  assert.deepEqual([observer.fieldWidth,observer.radius,observer.exposureSeconds],[1,.5,60]);
+  observer.operatingSite='';
+  observer.chooseInstrument();
+  assert.deepEqual([observer.fieldWidth,observer.radius,observer.exposureSeconds],[60,30,60]);
+  observer.applyRule({management:{surveyMaxSeconds:45,telescopes:[{id:'deep',fieldRadiusDeg:3}]}});
+  assert.deepEqual([observer.fieldWidth,observer.radius,observer.exposureSeconds],[undefined,180,45]);
+});
+
+test('rentals leave a fixed field to the rented telescope and keep the old radius for legacy rooms',async()=>{
+  const observer=vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../main/resources/static/observer.js'),'utf8')+'\nobserverSky()', {skySiteControls:()=>({})});
+  let request;
+  observer.matchSend=async cmd=>{request=cmd;};
+  observer.refreshMatch=async()=>{};
+  observer.matchPointing=true;
+  observer.applyRule({management:{surveyFieldWidthDeg:60,surveyMaxSeconds:60,telescopes:[{id:'deep',fieldWidthDeg:1}]}});
+  await observer.placeMatchOrder('request');
+  assert.equal(request.terms.band,'G');
+  assert.equal('radius' in request.terms,false);
+  observer.applyRule({management:{surveyMaxSeconds:60,telescopes:[{id:'deep',fieldRadiusDeg:3}]}});
+  observer.radius=.5;
+  await observer.placeMatchOrder('accept');
+  assert.equal(request.terms.radius,.5);
+});

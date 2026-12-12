@@ -62,7 +62,7 @@ class StellarCatalogueTest {
             var c=sky.context(w,0,20,lon);
             var refs=new HashMap<String,String>();
             var rows=new ArrayList<Sky.Row>();
-            sky.local(c,X,-1,99,refs,rows::add);
+            sky.local(c,ray->true,99,refs,rows::add);
             for(var row:rows){
                 var body=w.body(refs.get(row.id()).substring(5));
                 if(!body.star()||row.alt_deg()<5)continue;

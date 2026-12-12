@@ -19,7 +19,9 @@ final class TargetIndex {
     private final Map<String,String> solarAliases=new HashMap<>();
     private final Map<Integer,Map<String,String>> proper=new HashMap<>();
 
-    TargetIndex(Stars stars) throws IOException {
+    private final GaiaCatalogue gaia;
+    TargetIndex(Stars stars,GaiaCatalogue gaia) throws IOException {
+        this.gaia=gaia;
         aliases=stars.motion.aliases;
         for(var r:resource("named-stars.tsv"))proper.put(Integer.parseInt(r.get("hip")),r);
         for(var r:resource("solar-bodies.tsv"))solarAliases.put(r.get("key"),r.get("name"));
@@ -56,7 +58,7 @@ final class TargetIndex {
     Target star(String key){return byKey.get(key).target;}
     String searchTerms(String catalogueKey){
         var entry=byKey.get(aliases.getOrDefault(catalogueKey,catalogueKey));
-        return entry==null?"":entry.terms;
+        return entry==null?"Gaia DR3 "+catalogueKey:entry.terms;
     }
     String archiveName(World w,String ref,String saved){
         if(ref.startsWith("star:")){
@@ -68,10 +70,23 @@ final class TargetIndex {
         }
         return saved;
     }
+    String observationName(World w,String ref){
+        // These references were resolved as a batch. Never query once per detection.
+        if(ref.startsWith("star:")&&!byKey.containsKey(ref.substring(5)))return "Gaia DR3 "+ref.substring(5);
+        return get(w,ref).name();
+    }
+    private static Target gaiaTarget(String key){
+        String name="Gaia DR3 "+key;
+        return new Target("star:"+key,name,name,"恒星");
+    }
     Target get(World w,String ref){
         if(ref.startsWith("star:")){
-            Entry e=byKey.get(ref.substring(5));
-            if(e!=null&&!w.backgroundExclusions().contains(ref.substring(5)))return e.target;
+            String key=ref.substring(5);
+            if(!w.backgroundExclusions().contains(key)){
+                Entry e=byKey.get(key);
+                if(e!=null)return e.target;
+                if(gaia.find(key)!=null)return gaiaTarget(key);
+            }
         }else for(Body b:w.bodies())if(ref.equals("body:"+b.key()))return body(w,b).target;
         throw Validation.bad("本局没有这个目标");
     }
@@ -85,6 +100,9 @@ final class TargetIndex {
     List<Target> search(World w,String query){
         if(query==null||query.length()>100)return List.of();
         String q=norm(query.trim());if(q.isEmpty())return List.of();
+        String key=q.startsWith("gaiadr3")?q.substring(7):q;
+        if(!byKey.containsKey(key) && !w.backgroundExclusions().contains(key) && GaiaCatalogue.sourceId(key)!=null
+                && gaia.find(key)!=null)return List.of(gaiaTarget(key));
         String prefix="|"+q,exact=prefix+"|";PriorityQueue<Hit> best=new PriorityQueue<>(ORDER.reversed());
         Set<String> excluded=new HashSet<>(w.backgroundExclusions());
         for(Body b:w.bodies())match(body(w,b),q,prefix,exact,best);

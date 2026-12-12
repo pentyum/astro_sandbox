@@ -7,23 +7,43 @@ import static moe.pentyum.evernight.agent.astro.Validation.bad;
 
 /** A run owns its survey instrument, clock, account and independently bookable telescopes. */
 final class ObservatoryBusiness {
-    static final double DEFAULT_SURVEY_APERTURE_MM=50;
+    static final double DEFAULT_SURVEY_APERTURE_MM=40;
+    static final double SURVEY_FIELD_WIDTH_DEG=60;
+    static final double SURVEY_MAX_SECONDS=60;
     static final double REFERENCE_APERTURE_MM=100;
     static double collectingAreaRatio(double apertureMm){return Math.pow(apertureMm/REFERENCE_APERTURE_MM,2);}
-    record Telescope(String id,String name,double apertureMm,double fieldRadiusDeg,BigDecimal price,BigDecimal perSecond){
+    record Telescope(String id,String name,double apertureMm,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double fieldWidthDeg,
+                     BigDecimal price,BigDecimal perSecond,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double fieldRadiusDeg){
         Telescope {
             if(id==null||!id.matches("[a-z][a-z0-9_-]{0,31}"))throw bad("设备代号须由小写字母开头，最多 32 个字符");
             name=Validation.required(name,"设备名称",40);
             Validation.range(apertureMm,20,2000,"口径（毫米）");
-            Validation.range(fieldRadiusDeg,.01,180,"视场半径");
+            if((fieldWidthDeg==null)==(fieldRadiusDeg==null))throw bad("设备须指定唯一的方形视场边长或历史视场半径");
+            if(fieldWidthDeg!=null)Validation.range(fieldWidthDeg,.01,179,"视场边长");
+            else Validation.range(fieldRadiusDeg,.01,180,"视场半径");
             money(price,"设备价格");money(perSecond,"设备每秒曝光费");
         }
         double lightFactor(){return collectingAreaRatio(apertureMm);}
+        Telescope forNewMatch(){
+            if(fieldWidthDeg!=null)return this;
+            // When cloning an old game, use today's preset or a custom instrument's full diameter.
+            double width=DEFAULT.telescopes.stream().filter(t->t.id.equals(id)).mapToDouble(Telescope::fieldWidthDeg)
+                    .findFirst().orElse(2*fieldRadiusDeg);
+            return new Telescope(id,name,apertureMm,width,price,perSecond,null);
+        }
+        void validateRadius(Double radius){
+            if(radius==null)return;
+            if(fieldWidthDeg==null)Validation.range(radius,.001,fieldRadiusDeg,"天区半径");
+            else if(radius!=fieldWidthDeg/2)throw bad("本设备为固定方形视场，请省略 radius");
+        }
     }
     enum FundingMode { finite, unlimited }
     record Config(FundingMode fundingMode,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal budget,
                   BigDecimal buildCost,BigDecimal surveyPerSecond,double surveyMaxSeconds,
-                  double surveyNoiseFactor,Double surveyApertureMm,List<Telescope> telescopes,Boolean pvp,Integer phaseTimeoutSeconds,Double matchDurationSeconds){
+                  double surveyNoiseFactor,Double surveyApertureMm,List<Telescope> telescopes,Boolean pvp,Integer phaseTimeoutSeconds,Double matchDurationSeconds,
+                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double surveyFieldWidthDeg){
         boolean competitive(){return Boolean.TRUE.equals(pvp);}
         Config {
             if(pvp==null)pvp=false;
@@ -36,7 +56,9 @@ final class ObservatoryBusiness {
             else if(budget==null||budget.signum()<0||budget.compareTo(amount("1000000000"))>0||budget.stripTrailingZeros().scale()>2)
                 throw bad("初始经费须为 0 至十亿之间的数，最多两位小数");
             money(buildCost,"建站费");money(surveyPerSecond,"勘测每秒费用");
-            Validation.range(surveyMaxSeconds,.001,60,"勘测最长曝光");
+            // Snapshots without a square field used a circular survey.
+            if(surveyFieldWidthDeg!=null)Validation.range(surveyFieldWidthDeg,.01,179,"便携镜视场边长");
+            Validation.range(surveyMaxSeconds,.001,SURVEY_MAX_SECONDS,"勘测最长曝光");
             if(BigDecimal.valueOf(surveyMaxSeconds).stripTrailingZeros().scale()>3)throw bad("曝光上限最多三位小数");
             Validation.range(surveyNoiseFactor,1,100,"勘测误差倍率");
             if(surveyApertureMm==null)surveyApertureMm=DEFAULT_SURVEY_APERTURE_MM;
@@ -46,15 +68,22 @@ final class ObservatoryBusiness {
             telescopes=List.copyOf(telescopes);
             if(telescopes.stream().map(Telescope::id).distinct().count()!=telescopes.size())throw bad("设备代号不能重复");
         }
+        Config forNewMatch(){
+            if(surveyFieldWidthDeg!=null && surveyFieldWidthDeg==SURVEY_FIELD_WIDTH_DEG &&
+                    telescopes.stream().allMatch(t->t.fieldWidthDeg()!=null))return this;
+            var equipment=telescopes.stream().map(Telescope::forNewMatch).toList();
+            return new Config(fundingMode,budget,buildCost,surveyPerSecond,surveyMaxSeconds,
+                    surveyNoiseFactor,surveyApertureMm,equipment,pvp,phaseTimeoutSeconds,matchDurationSeconds,SURVEY_FIELD_WIDTH_DEG);
+        }
         BigDecimal remaining(BigDecimal spent){return fundingMode==FundingMode.finite?budget.subtract(spent):null;}
         Telescope instrument(String id){
             return telescopes.stream().filter(t->t.id.equals(id)).findFirst().orElseThrow(()->bad("请指定设备目录中的 telescope"));
         }
     }
-    static final Config DEFAULT=new Config(FundingMode.finite,amount("10000"),amount("500"),amount("0.20"),5,5,DEFAULT_SURVEY_APERTURE_MM,List.of(
-            new Telescope("wide","广域巡天镜",80,60,amount("700"),amount("0.50")),
-            new Telescope("standard","通用望远镜",150,15,amount("1500"),amount("1")),
-            new Telescope("deep","深场望远镜",400,3,amount("3500"),amount("2.50"))),false,300,365.25*86400);
+    static final Config DEFAULT=new Config(FundingMode.finite,amount("10000"),amount("500"),amount("0.20"),SURVEY_MAX_SECONDS,5,DEFAULT_SURVEY_APERTURE_MM,List.of(
+            new Telescope("wide","广域巡天镜",80,3d,amount("700"),amount("0.50"),null),
+            new Telescope("standard","通用望远镜",150,1.5,amount("1500"),amount("1"),null),
+            new Telescope("deep","深场望远镜",400,1d,amount("3500"),amount("2.50"),null)),false,300,365.25*86400,SURVEY_FIELD_WIDTH_DEG);
     private static BigDecimal amount(String value){return new BigDecimal(value);}
     private static void money(BigDecimal v,String label){
         if(v==null||v.signum()<=0||v.compareTo(amount("1000000000"))>0||v.stripTrailingZeros().scale()>2)
@@ -92,8 +121,9 @@ final class ObservatoryBusiness {
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal balance,
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal spent,
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer surveyStep){}
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties("maxRadius") // Old PvP bookings stored the redundant circular limit.
     record Plan(State next,Charge charge,ObservationWorld.Coordinates location,boolean hidden,double time,
-                BigDecimal exposure,double maxRadius,double lightFactor,double noiseFactor){}
+                BigDecimal exposure,double lightFactor,double noiseFactor){}
     interface Order {
         Double t(); Double lat(); Double lon(); ObservationWorld.SurfaceMove move(); Integer siteId();
         Integer surveyStep(); String telescope(); BigDecimal exposureSeconds();
@@ -157,7 +187,7 @@ final class ObservatoryBusiness {
         Integer sourceSurvey=null;
         if(build)sourceSurvey=a.surveyStep()==null?state.surveyStep:a.surveyStep();
         var charge=new Charge(activity,scout?null:id,scout?null:instrument.id,cost,balance,spent,sourceSurvey);
-        return new Plan(next,charge,loc,hidden,t,exposure,scout?180:instrument.fieldRadiusDeg,
+        return new Plan(next,charge,loc,hidden,t,exposure,
                 scout?collectingAreaRatio(cfg.surveyApertureMm):instrument.lightFactor(),scout?cfg.surveyNoiseFactor:1);
     }
 }

@@ -76,7 +76,11 @@ final class ObservationRules {
         var rules=SCHEMA.snapshot(input);
         boolean operating="management".equals(rules.values().get("gameMode"));
         ObservatoryBusiness.Config config=null;
-        if(operating)config=opts.management()==null?ObservatoryBusiness.DEFAULT:opts.management();
+        if(operating){
+            config=opts.management()==null?ObservatoryBusiness.DEFAULT:opts.management();
+            if(config.surveyFieldWidthDeg()!=null && config.surveyFieldWidthDeg()!=ObservatoryBusiness.SURVEY_FIELD_WIDTH_DEG)
+                throw Validation.bad("便携镜视场边长固定为 "+ObservatoryBusiness.SURVEY_FIELD_WIDTH_DEG+" 度");
+        }
         Seeing.Config seeing=rules.enabled("seeingEnabled")?
                 (opts==null?new GameOptions(null,null,null,null,null,null):opts).seeingConfig():null;
         return new ObservationWorld.StationRule(ObservationWorld.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,

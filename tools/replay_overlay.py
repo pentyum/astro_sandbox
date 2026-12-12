@@ -197,7 +197,10 @@ def business_panel(im, sky_canvas, film, moment, page, rule):
         write(draw,46,600,"　·　".join(filter(None,notes)),16,MUTED,width=750)
     elif moment["activity"] in ("survey","exposure","observation","rented_exposure") and page.sky:
         sky=page.sky
-        write(draw,46,600,f"{field(sky.meta,'band')} 波段　 方位 {fmt(sky.az)}°　高度 {fmt(sky.alt)}°　视场半径 {fmt(sky.radius)}°",16,MUTED,width=540)
+        label, value = sky.field_extent
+        if "fieldWidthDeg" not in sky.meta:
+            label = "视场半径"
+        write(draw,46,600,f"{field(sky.meta,'band')} 波段　 方位 {fmt(sky.az)}°　高度 {fmt(sky.alt)}°　{label} {fmt(value)}°",16,MUTED,width=540)
     if moment["step"] and moment.get("seeing") is not None:
         write(draw,610,545,"台址视宁度",16,MUTED)
         fit_field(draw,610,600,f"{moment['seeing']:.3g}″",180,24)
@@ -236,7 +239,7 @@ def sky_panel(im, draw, page, job, sky_canvas):
         if band:
             write(draw, x0+560, rail+20, "波段", 14, MUTED)
             write(draw, x0+609, rail+20, band, 16)
-        for n, (label, value) in enumerate((("方位角",page.sky.az), ("高度角",page.sky.alt), ("查询半径",page.sky.radius))):
+        for n, (label, value) in enumerate((("方位角",page.sky.az), ("高度角",page.sky.alt), page.sky.field_extent)):
             x = x0+14+n*182
             write(draw, x, rail+20, label, 14, MUTED)
             write(draw, x+67, rail+20, fmt(value,2)+"°", 16)
@@ -256,7 +259,7 @@ def telescope_panel(draw, scopes, active):
     write(draw,left+18,top+44,"本局望远镜",30,WHITE,"bold")
     write(draw,right-18,top+41,f"{active+1:02d} / {len(scopes):02d}",20,MUTED,"label",align="right")
     # Column ends are shared by the headers and right-aligned numeric values.
-    columns = ((418,"口径 / mm","apertureMm"),(538,"视场半径 / °","fieldRadiusDeg"),
+    columns = ((418,"口径 / mm","apertureMm"),(538,"视场 / °","field"),
                (665,"购置经费","price"),(802,"经费 / 秒","perSecond"))
     write(draw,left+20,top+92,"设备名称 / 代号",16,MUTED)
     for x,title,_ in columns:
@@ -274,7 +277,11 @@ def telescope_panel(draw, scopes, active):
         detail = "开局自带 · G 波段" if portable else scope["id"]
         write(draw,left+23,y+55,detail,15,MUTED,width=247)
         for x,_,key in columns:
-            value=telescope_number(scope[key])
+            if key=="field":
+                value=("边长 "+telescope_number(scope["fieldWidthDeg"]) if "fieldWidthDeg" in scope
+                       else "半径 "+telescope_number(scope["fieldRadiusDeg"]))
+            else:
+                value=telescope_number(scope[key])
             size=22 if font(22).getlength(value)<=108 else 16
             write(draw,x,y+45,value,size,ink,width=112,align="right")
         draw.line((left+15,y+75,right-15,y+75),fill=RULE)
@@ -282,7 +289,8 @@ def telescope_panel(draw, scopes, active):
     if "surveyMaxSeconds" in current:
         limit = telescope_number(current["surveyMaxSeconds"])
         noise = telescope_number(current["surveyNoiseFactor"])
-        note = f"便携勘测  ·  单次曝光上限 {limit} 秒  ·  误差倍率 {noise} 倍  ·  视场列为最大查询半径"
+        extent = "固定方形视场" if "fieldWidthDeg" in current else "视场列为最大查询半径"
+        note = f"便携勘测  ·  单次曝光上限 {limit} 秒  ·  误差倍率 {noise} 倍  ·  {extent}"
     else:
         note = "建站另计台址费，换机按新设备的购置价计费。"
     write(draw,left+18,bottom-16,note,15,MUTED)

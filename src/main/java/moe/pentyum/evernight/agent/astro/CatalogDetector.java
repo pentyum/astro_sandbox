@@ -19,7 +19,7 @@ final class CatalogDetector {
             };
         }
     }
-    static final double QUERY_LIMIT = 8, REFERENCE_MAG = 2, DETECTION_SNR = 5;
+    static final double REFERENCE_MAG = 2, DETECTION_SNR = 5;
     // Fit the shot and read variances to S/N 100 at mag 2 and S/N 5 at mag 6 for the default 1%.
     private static final double F6 = Bands.flux(6-REFERENCE_MAG);
     static final double SHOT = (1-pow(F6/(DETECTION_SNR*.01),2))/(1-F6);
@@ -53,10 +53,15 @@ final class CatalogDetector {
     private static double limitingMagnitude(double fraction,double relativeExposure,double readVariance){
         // Solve the same S/N equation used by sigma(), including the PSF-dependent read noise.
         double k=DETECTION_SNR*fraction;
-        if(k==0)return QUERY_LIMIT;
+        if(k==0)return Double.POSITIVE_INFINITY;
         double half=k*SHOT/2;
         double threshold=k*(half+hypot(half,sqrt(readVariance)));
-        return min(QUERY_LIMIT,REFERENCE_MAG+Bands.mag(threshold/relativeExposure));
+        return REFERENCE_MAG+Bands.mag(threshold/relativeExposure);
+    }
+    // JSON cannot represent infinite depth. A null depth denotes zero model variance.
+    static Double reportedDepth(double depth,boolean legacy){
+        if(legacy)return min(ObservationWorld.LEGACY_MAX_MAG,depth);
+        return Double.isFinite(depth)?depth:null;
     }
     double candidateGLimit(Band band,double limit){
         // A red/blue brightening or an upward noise fluctuation can admit a source faint in true G.

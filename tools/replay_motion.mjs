@@ -95,7 +95,7 @@ export async function createReplayCanvas(api, width, height, fontUrl) {
   }
 
   return {
-    camera: api.replayCamera,
+    camera: cone => api.replayCamera(cone,width/height),
     load(key, cone, site) { skies.set(key, {cone, axes: site && axes(site), stars: [], byId: new Map()}); },
     append(key, rows) {
       const sky = skies.get(key);

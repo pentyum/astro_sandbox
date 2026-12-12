@@ -15,17 +15,19 @@ final class Exposure {
         return supplied.stripTrailingZeros();
     }
 
+    record Pointing(double az,double alt,double radius,Double mag,Double fieldWidthDeg){}
     record Field(List<Sky.Row> rows,List<Sky.Row> midSky,Map<String,String> refs){}
 
     static Field integrate(Sky sky,ObservationWorld.Game game,double t,ObservationWorld.Coordinates station,
-                           double seconds,double az,double alt,double radius,CatalogDetector.Band band,double limit){
+                           double seconds,Pointing pointing,CatalogDetector.Band band,double limit){
         if(!Double.isFinite(t+seconds)||t+seconds<=t)throw Validation.bad("该时刻无法表示曝光区间");
         var w=game.world();
         double lat=station.lat(),lon=station.lon();
         boolean daylight=game.rule().allowDaylightObservation();
         var start=sky.observingSite(w,t,lat,lon,daylight,game.rule().daylightThreshold());
-        Vec aim=Sky.pointing(start.site(),az,alt);
-        double edge=cos(radius*RAD);
+        var field=pointing.fieldWidthDeg()==null
+                ?Sky.cone(start.site(),pointing.az(),pointing.alt(),pointing.radius())
+                :Sky.square(start.site(),pointing.az(),pointing.alt(),pointing.fieldWidthDeg());
         var refs=new HashMap<String,String>();
         var sums=new LinkedHashMap<String,Integral>();
         var unknownLocalV=new HashSet<String>();
@@ -35,14 +37,20 @@ final class Exposure {
         int coarseSteps=2*coarsePairs,steps=coarseSteps*finePerCoarse;
         // Without random scatter, the mean cannot exceed the brightest unobscured sample.
         // Form the union before summing so that dimmer samples of an admitted star still contribute.
-        Iterable<Stars.Star> candidates=sky.stars.all;
-        if(!game.rule().photometricNoise()||game.rule().fluxNoisePercent()==0){
+        boolean scatter=game.rule().photometricNoise() && game.rule().fluxNoisePercent()>0;
+        var sources=sky.stars.all;
+        if(pointing.fieldWidthDeg()!=null){
+            Vec aim=Sky.pointing(start.site(),pointing.az(),pointing.alt());
+            sources=sky.gaia.candidates(start.eye(),aim,pointing.fieldWidthDeg(),t,seconds,band,limit,scatter);
+        }
+        Iterable<Stars.Star> candidates=sources;
+        if(!scatter){
             var possible=new LinkedHashSet<Stars.Star>();
             var excluded=Set.copyOf(w.backgroundExclusions());
             for(int j=0;j<=coarseSteps;j++){
                 var c=j==0?start:sky.observingSite(w,t+seconds*j/coarseSteps,lat,lon,daylight,game.rule().daylightThreshold());
-                var lights=sky.stars.observe(sky.stars.all,c.eye(),c.time(),band==CatalogDetector.Band.G?limit:Double.POSITIVE_INFINITY,
-                        ray->ray.dot(aim)>=edge-1e-14,excluded,Occultation.Horizon.at(c.site().up(),c.eye().v()));
+                var lights=sky.stars.observe(sources,c.eye(),c.time(),band==CatalogDetector.Band.G?limit:Double.POSITIVE_INFINITY,
+                        field,excluded,Occultation.Horizon.at(c.site().up(),c.eye().v()));
                 for(var light:lights){
                     Double m=switch(band){case G->Double.valueOf(light.g());case BP->light.bp();case RP->light.rp();case V->light.johnsonV();};
                     if(m!=null && m<=limit+1e-12)possible.add(light.source());
@@ -57,14 +65,14 @@ final class Exposure {
             if(i==steps/2)midSky=sky.catalogue(c,epoch,lat,lon,0,0,180,Stars.LIMIT,refs).sources();
             double fromMiddle=abs(i-steps*.5);
             double localWeight=weight(i,steps);
-            sky.local(c,aim,edge,Double.POSITIVE_INFINITY,refs,
+            sky.local(c,field,Double.POSITIVE_INFINITY,refs,
                     row->{
                         if(band==CatalogDetector.Band.V && row.mag_v()==null)unknownLocalV.add(row.id());
                         else add(sums,row,band,localWeight,fromMiddle);
                     });
             if(i%finePerCoarse==0){
                 double starWeight=weight(i/finePerCoarse,coarseSteps);
-                sky.background(c,candidates,aim,edge,Double.POSITIVE_INFINITY,refs,
+                sky.background(c,candidates,field,Double.POSITIVE_INFINITY,refs,
                         row->add(sums,row,band,starWeight,fromMiddle));
             }
         }

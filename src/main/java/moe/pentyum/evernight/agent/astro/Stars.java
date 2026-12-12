@@ -25,10 +25,13 @@ final class Stars {
         String key,spec,catalogName="",catalogueAliases="";
         StellarMotion.Track track;
         Map<String,Star> members=Map.of();
-        int hip,index;boolean host,sun,properKnown,combined,optical=true;double radial=Double.NaN;
+        int hip,index=-1;boolean host,sun,properKnown,combined,optical=true;double radial=Double.NaN;
         Vec u,p,v,proper;
         double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum;
         private volatile double oldColumn=Double.NaN;
+        // Supplemental sources belong to a single exposure and have no slot in the shared arrays.
+        private record ColumnDelta(Vec origin,double value){}
+        private volatile ColumnDelta localDelta;
         double[] spectrum;
         double johnsonV=Double.NaN;
         Double radialVelocity(Eye observer,Vec sightline,Vec sourceVelocity){
@@ -42,30 +45,31 @@ final class Stars {
         double v=r.getDouble(col);return r.wasNull()?Double.NaN:v;
     }
     static double or(double x,double fallback){return Double.isFinite(x)?x:fallback;}
+    static Star readStar(ResultSet r)throws SQLException{
+        Star s=new Star();s.key=r.getString("star_key");s.hip=r.getInt("hip_id");s.spec=r.getString("spec");
+        double ra=n(r,"ra_deg")*RAD,dec=n(r,"dec_deg")*RAD,plx=n(r,"plx_mas");
+        s.d=plx>0?1000/plx:Double.POSITIVE_INFINITY;
+        s.u=gal(polar(ra,dec));s.p=Double.isFinite(s.d)?s.u.mul(s.d):ZERO;
+        Vec east=gal(new Vec(-sin(ra),cos(ra),0)),north=gal(new Vec(-cos(ra)*sin(dec),-sin(ra)*sin(dec),cos(dec)));
+        double pmra=n(r,"pmra"),pmdec=n(r,"pmdec");s.radial=n(r,"rv");
+        s.properKnown=Double.isFinite(pmra)&&Double.isFinite(pmdec);
+        s.proper=east.mul(or(pmra,0)).add(north.mul(or(pmdec,0))).mul(MAS/YEAR);
+        s.v=s.u.mul(or(s.radial,0)).add(Double.isFinite(s.d)?s.proper.mul(s.d*PC_KM):ZERO);
+        s.epoch=n(r,"epoch_jy");s.g=n(r,"g");s.bp=n(r,"bp");s.rp=n(r,"rp");s.johnsonV=n(r,"v_mag");
+        s.a0=n(r,"a0");s.ag=n(r,"ag");s.abp=n(r,"abp");s.arp=n(r,"arp");
+        s.colour=or(s.bp-s.rp-or(n(r,"reddening"),0),.82);
+        s.temp=or(n(r,"teff"),Bands.estimatedT(s.colour));s.spectrum=Bands.spectrum(s.temp);
+        double mG=s.g-5*log10(s.d/10)-or(s.ag,0);
+        double R=Double.isFinite(mG)?sqrt(Bands.flux(mG-4.67)/s.spectrum[0]):1;
+        s.radius=clamp(or(n(r,"radius_solar"),R),.005,1500);
+        s.lum=pow(s.radius,2)*pow(s.temp/5772,4);
+        s.mass=clamp(or(n(r,"mass_solar"),pow(s.lum,1/3.8)),.07,50);
+        s.host=r.getBoolean("host_ok") && s.d<=RANGE && s.radius<3 && s.lum>.00005;
+        return s;
+    }
     Stars(JdbcTemplate jdbc,Dust dust,Environment env)throws IOException{
         this.dust=dust;
-        jdbc.query("SELECT s.*,j.v_mag FROM observer_star s LEFT JOIN observer_johnson_v j USING(star_key) ORDER BY s.star_key",(RowCallbackHandler)r->{
-            Star s=new Star();s.key=r.getString("star_key");s.hip=r.getInt("hip_id");s.spec=r.getString("spec");
-            double ra=n(r,"ra_deg")*RAD,dec=n(r,"dec_deg")*RAD,plx=n(r,"plx_mas");
-            s.d=plx>0?1000/plx:Double.POSITIVE_INFINITY;
-            s.u=gal(polar(ra,dec));s.p=Double.isFinite(s.d)?s.u.mul(s.d):ZERO;
-            Vec east=gal(new Vec(-sin(ra),cos(ra),0)),north=gal(new Vec(-cos(ra)*sin(dec),-sin(ra)*sin(dec),cos(dec)));
-            double pmra=n(r,"pmra"),pmdec=n(r,"pmdec");s.radial=n(r,"rv");
-            s.properKnown=Double.isFinite(pmra)&&Double.isFinite(pmdec);
-            s.proper=east.mul(or(pmra,0)).add(north.mul(or(pmdec,0))).mul(MAS/YEAR);
-            s.v=s.u.mul(or(s.radial,0)).add(Double.isFinite(s.d)?s.proper.mul(s.d*PC_KM):ZERO);
-            s.epoch=n(r,"epoch_jy");s.g=n(r,"g");s.bp=n(r,"bp");s.rp=n(r,"rp");s.johnsonV=n(r,"v_mag");
-            s.a0=n(r,"a0");s.ag=n(r,"ag");s.abp=n(r,"abp");s.arp=n(r,"arp");
-            s.colour=or(s.bp-s.rp-or(n(r,"reddening"),0),.82);
-            s.temp=or(n(r,"teff"),Bands.estimatedT(s.colour));s.spectrum=Bands.spectrum(s.temp);
-            double mG=s.g-5*log10(s.d/10)-or(s.ag,0);
-            double R=Double.isFinite(mG)?sqrt(Bands.flux(mG-4.67)/s.spectrum[0]):1;
-            s.radius=clamp(or(n(r,"radius_solar"),R),.005,1500);
-            s.lum=pow(s.radius,2)*pow(s.temp/5772,4);
-            s.mass=clamp(or(n(r,"mass_solar"),pow(s.lum,1/3.8)),.07,50);
-            s.host=r.getBoolean("host_ok") && s.d<=RANGE && s.radius<3 && s.lum>.00005;
-            add(s);
-        });
+        jdbc.query("SELECT s.*,j.v_mag FROM observer_star s LEFT JOIN observer_johnson_v j USING(star_key) ORDER BY s.star_key",(RowCallbackHandler)r->add(readStar(r)));
         Star sol=new Star();sol.sun=true;sol.key="SUN";sol.spec="G2V";sol.p=ZERO;sol.u=X;sol.v=ZERO;sol.proper=ZERO;
         sol.d=0;sol.epoch=2016;sol.g=4.67;sol.bp=5.03;sol.rp=4.21;sol.johnsonV=Bands.SUN_V;sol.colour=.82;sol.radius=sol.mass=sol.lum=1;
         sol.temp=5772;sol.a0=sol.ag=sol.abp=sol.arp=0;sol.properKnown=true;sol.radial=0;sol.spectrum=Bands.spectrum(5772);add(sol);
@@ -174,6 +178,14 @@ final class Stars {
     }
     private double extinctionDelta(Star s,Vec origin,double[] cached){
         if(cached==null)return 0;
+        if(s.index<0){
+            var local=s.localDelta;
+            if(local==null||!local.origin.equals(origin)){
+                local=new Star.ColumnDelta(origin,dust.column(origin,dustTarget(s))-referenceColumn(s));
+                s.localDelta=local;
+            }
+            return local.value;
+        }
         double delta=(double)COLUMN.getAcquire(cached,s.index);
         if(Double.isFinite(delta))return delta;
         // Concurrent misses compute the same value, without serializing whole sky scans.

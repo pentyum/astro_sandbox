@@ -73,6 +73,7 @@ class PvpMatchTest {
         match.start(game,creator);
         var firstTurn=command(a,Map.of("type","broadcast","text","先前的行动权"));
         var request=Map.of("type","action","action",Map.of("type","observation","thought","短曝光","reason","测试预约","t",50,"exposureSeconds",2));
+        send(a,Map.of("type","action","action",Map.of("type","observation","thought","勘测","reason","超时","t",10,"exposureSeconds",60.001)));
         String booking=send(a,request);send(a,request);
         send(a,Map.of("type","broadcast","text","公开预告"));pass(a);
         match.tick(game);
@@ -82,6 +83,7 @@ class PvpMatchTest {
         assertTrue(events(b).stream().anyMatch(e->e.type().equals("broadcast")));
         assertEquals("waiting",match.read(b,0).get("stage"));
         assertTrue(events(a).stream().anyMatch(e->e.type().equals("rejected")));
+        assertTrue(events(a).stream().anyMatch(e->e.type().equals("rejected") && json.valueToTree(e.data()).path("reason").asString().contains("便携勘测曝光上限")));
         assertThrows(ResponseStatusException.class,()->match.submit(a,"192.0.2.1","stale",firstTurn));
         amount("0.40",((Map<?,?>)match.read(a,0).get("funds")).get("reserved"));
         send(a,Map.of("type","cancel","booking",booking));
@@ -105,11 +107,11 @@ class PvpMatchTest {
         var site=new ObservatoryBusiness.Site(1,initial.surveyLocation(),true,"wide",0);
         journal.saveBusinessState(owner,new ObservatoryBusiness.State(0,initial.surveyLocation(),true,0,1,List.of(site)));
         match.start(game,creator);
-        var terms=Map.of("start",100,"seconds",10,"alt",50,"az",0,"radius",.01,"band","G");
+        var terms=Map.of("start",100,"seconds",10,"alt",50,"az",0,"band","G");
         var request=Map.of("type","request","site",owner+"/1","terms",terms);
         String first=send(low,request),second=send(high,request);
         send(owner,Map.of("type","action","action",Map.of("type","observation","thought","相邻时段","reason","独立预约",
-                "siteId",1,"t",110,"exposureSeconds",5,"radius",.01)));
+                "siteId",1,"t",110,"exposureSeconds",5)));
         pass(low);pass(high);pass(owner);ready(owner);
         String firstQuote=send(owner,Map.of("type","quote","lease",first,"price",5,"priority",1));
         String secondQuote=send(owner,Map.of("type","quote","lease",second,"price",5,"priority",2));
@@ -132,7 +134,7 @@ class PvpMatchTest {
         String a=join("甲"),b=join("乙",second.id());
         match.start(game,creator);
         for(String run:List.of(a,b)){
-            send(run,Map.of("type","action","action",Map.of("type","observation","thought","记录星空","reason","测量","radius",.01,"exposureSeconds",1)));
+            send(run,Map.of("type","action","action",Map.of("type","observation","thought","记录星空","reason","测量","exposureSeconds",1)));
             pass(run);
         }
         ready(a);ready(b);
@@ -201,10 +203,10 @@ class PvpMatchTest {
         room();
         var g=worlds.runWorld(worlds.room(game,false).owner());
         var host=sky.stars.keys.get(g.world().hostKey());
-        var capture=new RunProtocol.Event(1,"observation","","","",3,0,0,0,45,1,8,1,List.of(),"","",true,null,
-                CatalogDetector.Band.G,BigDecimal.ONE,null,null);
+        var capture=new RunProtocol.Event(1,"observation","","","",3,0,0,0,45,1,8d,1,List.of(),"","",true,null,
+                CatalogDetector.Band.G,BigDecimal.ONE,null,null,null);
         var ref=new RunProtocol.Reference(1,new CatalogNumber(1,1),"star:key","目标",0,45,3,List.of("#1.1"));
-        var report=new RunProtocol.Event(2,"note","","","引用 #1.1",4,0,0,0,45,1,8,0,List.of(ref),"","",true,null,null,null,null,null);
+        var report=new RunProtocol.Event(2,"note","","","引用 #1.1",4,0,0,0,45,1,8d,0,List.of(ref),"","",true,null,null,null,null,null,null);
         var events=List.of(capture,report);var globe=SiteFilm.build(g,host,events);
         var a=new MatchReplay.Member(new PvpStore.Seat("A",1,1),"同名","工具","模型甲",null,events,globe);
         var b=new MatchReplay.Member(new PvpStore.Seat("B",2,2),"同名","工具","模型乙",null,events,globe);
@@ -229,7 +231,7 @@ class PvpMatchTest {
         assertThrows(ResponseStatusException.class,()->match.start(game,new Accounts.User(2,"其他人",false)));
         match.start(game,creator);
         assertThrows(ResponseStatusException.class,()->join("迟到者"));
-        var exposure=Map.of("type","action","action",Map.of("type","observation","thought","勘测","reason","选址","exposureSeconds",1,"radius",.01,"move",Map.of("bearingDeg",0,"distanceKm",10)));
+        var exposure=Map.of("type","action","action",Map.of("type","observation","thought","勘测","reason","选址","exposureSeconds",1,"move",Map.of("bearingDeg",0,"distanceKm",10)));
         var cmd=command(a,exposure);var receipt=match.submit(a,"192.0.2.1","one",cmd);
         assertEquals(receipt,match.submit(a,"192.0.2.1","one",cmd));
         send(a,Map.of("type","private","to",b,"text","已开始勘测"));
@@ -242,6 +244,7 @@ class PvpMatchTest {
         assertThrows(ResponseStatusException.class,()->send(c,Map.of("type","broadcast","text","越权")));
         ready(a);assertEquals(1d,match.read(a,0).get("time"));assertEquals(0d,match.read(c,0).get("time"));
         assertEquals(1,journal.latest(a).round());
+        assertEquals(60d,journal.latest(a).fieldWidthDeg());
         send(a,Map.of("type","action","action",Map.of("type","build_site","thought","建站","reason","视宁度","telescope","wide","surveyStep",1)));
         pass(a);ready(b);
         var site=a+"/1";
@@ -250,7 +253,7 @@ class PvpMatchTest {
         assertEquals("1:观测站a",market.path("label").asString());
         assertEquals(2,json.valueToTree(match.watch(game,creator,0)).at("/players/1/playerNumber").asInt());
         var request=send(b,Map.of("type","request","site",site));pass(b);ready(a);
-        var terms=Map.of("start",1000,"seconds",30,"alt",50,"az",0,"radius",.01,"band","V");
+        var terms=Map.of("start",1000,"seconds",30,"alt",50,"az",0,"band","V");
         var quote=send(a,Map.of("type","quote","lease",request,"price",12,"priority",5,"terms",terms));
         pass(a);ready(b);
         send(b,Map.of("type","accept","lease",quote,"text","观测南天亮星"));
@@ -264,6 +267,7 @@ class PvpMatchTest {
         assertEquals(1030d,match.read(b,0).get("time"));
         assertEquals(1,journal.latest(b).round());
         assertEquals(1000d,journal.latest(b).t_seconds());
+        assertEquals(3d,journal.latest(b).fieldWidthDeg());
         amount("30",journal.cost(b).seconds());amount("27",journal.cost(b).spent());
         amount("12",((Map<?,?>)archives.archive(a).get("pvpFunds")).get("rentIncome"));
         assertEquals("rented_exposure",journal.savedReply(b,1).charge().activity());

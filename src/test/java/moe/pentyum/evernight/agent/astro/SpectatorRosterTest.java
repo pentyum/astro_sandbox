@@ -149,7 +149,7 @@ class SpectatorRosterTest {
         assertEquals("openai",initial.get("modelFamily"));assertNull(row(other).get("modelFamily"));
         assertEquals("runner A",initial.get("harness"));assertEquals("openai/gpt-4o",initial.get("model"));
         assertEquals(30,((Number)initial.get("lat")).doubleValue());assertNull(initial.get("lastType"));
-        var observation=Actions.create("observation","记录天区","更换经纬度",null,42d,-12.5,8.125,10d,45d,5d,2d,null,null,null,null);
+        var observation=Actions.create("observation","记录天区","更换经纬度",null,42d,-12.5,8.125,10d,45d,null,2d,null,null,null,null);
         var run=UUID.fromString(id);
         assertEquals(new SpectatorApi.LiveObservation(0,null),spectator.liveObservation(run,0));
         var reply=journal.submit(token,"2001:db8::5",null,observation);

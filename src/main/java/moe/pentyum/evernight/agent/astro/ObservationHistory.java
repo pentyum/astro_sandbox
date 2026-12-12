@@ -29,8 +29,8 @@ final class ObservationHistory {
         return rows.isEmpty()?null:json.readValue(rows.getFirst(),Event.class);
     }
 
-    ObservationEngine.Pointing pointing(String run,Action action,Event last,ObservationWorld.StationRule rule,
-                                         List<Reference> references,double fieldLimit){
+    Exposure.Pointing pointing(String run,Action action,Event last,ObservationWorld.StationRule rule,
+                                         List<Reference> references,String telescope){
         double az=last==null?0:last.az(),alt=last==null?0:last.alt();
         if(!references.isEmpty() && (action.az()==null||action.alt()==null)){
             var ref=references.getFirst();
@@ -41,13 +41,28 @@ final class ObservationHistory {
         }
         if(action.az()!=null)az=action.az();
         if(action.alt()!=null)alt=action.alt();
-        double radius=action.radius()==null?Math.min(fieldLimit,last==null?180:last.radius()):action.radius();
-        double mag=action.mag()==null?(last==null?CatalogDetector.QUERY_LIMIT:last.mag()):action.mag();
-        if(radius>fieldLimit && fieldLimit<180)throw Validation.bad("所选望远镜的视场半径上限为 "+fieldLimit+" 度");
-        Validation.angles(az,alt,radius,mag,CatalogDetector.QUERY_LIMIT);
+        var scope=telescope==null?null:rule.management().instrument(telescope);
+        Double width=scope!=null?scope.fieldWidthDeg():rule.management()!=null
+                ?rule.management().surveyFieldWidthDeg():rule.classicFieldWidthDeg();
+        if(StepKind.parse(action.type())!=StepKind.OBSERVATION)width=last==null?null:last.fieldWidthDeg();
+        double radius;
+        if(width!=null){
+            radius=width/2;
+            if(action.radius()!=null && action.radius()!=radius)
+                throw Validation.bad("本设备为固定方形视场，请省略 radius");
+        }else{
+            double fieldLimit=scope==null?180:scope.fieldRadiusDeg();
+            if(scope!=null)scope.validateRadius(action.radius());
+            radius=action.radius()==null?Math.min(fieldLimit,last==null?180:last.radius()):action.radius();
+        }
+        // A user filter on one new exposure must not constrain later, deeper exposures.
+        boolean legacy=ObservationWorld.legacyCatalogue(rule.management(),rule.classicFieldWidthDeg());
+        Double mag=action.mag();
+        if(legacy && mag==null)mag=last!=null && last.mag()!=null?last.mag():ObservationWorld.LEGACY_MAX_MAG;
+        Validation.angles(az,alt,radius,mag,legacy?ObservationWorld.LEGACY_MAX_MAG:Double.POSITIVE_INFINITY);
         // Do not round a measured direction by adding/subtracting a full turn.
         if(az<0 || az>=360)az=((az%360)+360)%360;
-        return new ObservationEngine.Pointing(az,alt,radius,mag);
+        return new Exposure.Pointing(az,alt,radius,mag,width);
     }
 
     byte[] zip(Object obj){

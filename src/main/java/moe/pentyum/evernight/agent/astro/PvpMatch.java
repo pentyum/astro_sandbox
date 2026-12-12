@@ -95,7 +95,8 @@ final class PvpMatch {
         if(r.now>=g.rule().management().matchDurationSeconds() && (kind.facility()||kind==StepKind.OBSERVATION))
             throw bad("比赛已到截止时刻，请提交笔记、结论或最终报告");
         if(kind==StepKind.OBSERVATION){
-            a=journal.freezePointing(actor,a,r.now,g.rule(),a.siteId()==null?180:g.rule().management().instrument(journal.businessState(actor,g.rule()).site(a.siteId()).telescope()).fieldRadiusDeg());
+            String telescope=a.siteId()==null?null:journal.businessState(actor,g.rule()).site(a.siteId()).telescope();
+            a=journal.freezePointing(actor,a,r.now,g.rule(),telescope);
             market.reserve(r,g,o,a,actor,BigDecimal.ZERO,null);return;
         }
         Plan plan=null;
@@ -109,7 +110,7 @@ final class PvpMatch {
             if(base.time()>r.now)throw bad("台址尚未就绪");
             var next=base.next();
             plan=new Plan(new State(r.now,next.surveyLocation(),next.surveyHidden(),next.surveyAvailableAt(),next.surveyStep(),next.sites()),
-                    charge(base,p,BigDecimal.ZERO,g.rule().management(),false),base.location(),base.hidden(),r.now,null,base.maxRadius(),base.lightFactor(),base.noiseFactor());
+                    charge(base,p,BigDecimal.ZERO,g.rule().management(),false),base.location(),base.hidden(),r.now,null,base.lightFactor(),base.noiseFactor());
         }
         if(kind==StepKind.FINAL && r.bookings.stream().anyMatch(b->b.actor().equals(actor)||b.owner().equals(actor)))throw bad("须先完成已成交机时或撤销自己的未开始预约");
         var prepared=journal.matchStep(actor,o.ip(),a,plan,r.now).get();
@@ -214,7 +215,7 @@ final class PvpMatch {
             var g=game(r);var cfg=g.rule().management();
             for(Booking b:r.bookings)if(b.end()<=r.now){
                 Plan base=b.plan();var plan=new Plan(base.next(),charge(base,r.players.get(b.actor()),b.rent(),cfg,b.lease()!=null),base.location(),base.hidden(),
-                        base.time(),base.exposure(),base.maxRadius(),base.lightFactor(),base.noiseFactor());
+                        base.time(),base.exposure(),base.lightFactor(),base.noiseFactor());
                 return new Work(b.id(),b.actor(),journal.matchStep(b.actor(),b.ip(),b.action(),plan,r.now));
             }
             arrived(r,cfg);store.save(r);return null;

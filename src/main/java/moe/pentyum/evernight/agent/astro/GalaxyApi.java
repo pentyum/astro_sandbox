@@ -12,8 +12,9 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 final class GalaxyApi {
     private final Stars stars;private final WorldStore sessions;
     private final TargetIndex targets;
+    private final GaiaCatalogue gaia;
     private final PreviewCapacity capacity;
-    GalaxyApi(Stars stars,WorldStore sessions,TargetIndex targets,PreviewCapacity capacity){this.capacity=capacity;this.stars=stars;this.sessions=sessions;this.targets=targets;}
+    GalaxyApi(Stars stars,WorldStore sessions,TargetIndex targets,PreviewCapacity capacity,GaiaCatalogue gaia){this.gaia=gaia;this.capacity=capacity;this.stars=stars;this.sessions=sessions;this.targets=targets;}
     record GalacticRow(String id,String display_name,String designation,String searchTerms,Double radial_velocity_kms,double l_deg,double b_deg,double mag_g,Double mag_bp,Double mag_rp,Double mag_v,double angular_diameter_arcsec,String spectral_type,
                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String starLabel){}
     @GetMapping("/api/explorer/galactic") Object galactic(@RequestHeader(value="X-Owner-Key",required=false) String owner,@RequestParam(defaultValue="0") double x,@RequestParam(defaultValue="0") double y,
@@ -28,7 +29,7 @@ final class GalaxyApi {
     }
     @GetMapping("/api/watch/galactic/target")
     TargetAstrometry target(@RequestParam String id,@RequestParam double x,@RequestParam double y,@RequestParam double z,@RequestParam double t){
-        var star=stars.keys.get(id);
+        var star=gaia.find(id);
         if(star==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"恒星不存在");
         return stars.astrometry(star,eye(x,y,z,t),t);
     }

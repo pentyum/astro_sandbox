@@ -5,7 +5,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const degrees=value=>Number.isFinite(value)?value.toFixed(3)+'°':'缺测';
 const velocityText=rv=>Number.isFinite(rv)?(rv>0?'+':'')+rv.toFixed(3)+' km/s':'缺测';
 const v3=o=>new THREE.Vector3(o.x,o.y,o.z);
-import {drawSky,prepareSkyRows} from './sky-canvas.js';
+import {drawSky,prepareSkyRows,replayCamera} from './sky-canvas.js';
 export {archiveRows,replayCamera} from './sky-canvas.js';
 export class Viewer {
  constructor(stage,canvas,layer,labels,events){
@@ -16,7 +16,7 @@ export class Viewer {
   stage.addEventListener('pointermove',e=>{let last=held.get(e.pointerId);if(!last)return;let dx=e.clientX-last[0],dy=e.clientY-last[1];held.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
    if(this.mode==='orbit'&&this.renderer)return;
    if(held.size===2){let [a,b]=[...held.values()],dist=Math.hypot(a[0]-b[0],a[1]-b[1]);if(lastPinch)this.zoom(lastPinch/dist);lastPinch=dist;return;}
-   this.az=(this.az-dx*this.fov/stage.clientWidth+360)%360;this.alt=clamp(this.alt+dy*this.fov/stage.clientWidth,-89,89);this.draw();
+   this.az=(this.az-dx*this.fov/stage.clientWidth+360)%360;this.alt=clamp(this.alt+dy*this.fov/stage.clientWidth,-90,90);this.draw();
   });
   const end=e=>{if(!held.has(e.pointerId))return;held.delete(e.pointerId);lastPinch=0;if(moved<5&&e.type==='pointerup')this.pick(e);};
   stage.addEventListener('pointerup',end);stage.addEventListener('pointercancel',end);
@@ -42,7 +42,8 @@ export class Viewer {
   this.draw();
  }
  reset(){this.az=this.mode==='galaxy'?0:178;this.alt=this.mode==='galaxy'?5:16;this.fov=84;this.focusOrbZoom=1;this.refit=true;this.draw();}
- pointAt(lon,lat){this.az=(lon%360+360)%360;this.alt=clamp(lat,-89,89);this.draw();}
+ observationCamera(field){return replayCamera(field,this.stage.clientWidth/Math.max(1,this.stage.clientHeight));}
+ pointAt(lon,lat){this.az=(lon%360+360)%360;this.alt=clamp(lat,-90,90);this.draw();}
  zoom(factor){if(this.mode==='orbit'&&this.renderer){this.camera.zoom=clamp(this.camera.zoom/factor,.05,300);this.camera.updateProjectionMatrix();}
   else if(this.mode==='orbit')this.focusOrbZoom=clamp(this.focusOrbZoom/factor,.05,300);else this.fov=clamp(this.fov*factor,.5,150);this.draw();}
  fit(c){const w=this.stage.clientWidth,h=this.stage.clientHeight,d=Math.min(2,devicePixelRatio||1);if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d);}const ctx=c.getContext('2d');ctx.setTransform(d,0,0,d,0,0);return [ctx,w,h];}

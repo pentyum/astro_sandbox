@@ -48,7 +48,7 @@ final class PvpMarket {
         if(t.seconds()!=null){Exposure.duration(t.seconds());if(t.start()!=null)within(shutterEnd(t.start(),t.seconds()),t.start(),cfg);}
         if(t.az()!=null)Validation.finite(t.az(),"方位角");
         if(t.alt()!=null)Validation.range(t.alt(),-90,90,"高度角");
-        if(t.radius()!=null)Validation.range(t.radius(),.001,scope.fieldRadiusDeg(),"天区半径");
+        scope.validateRadius(t.radius());
     }
     void trade(Room r,ObservationWorld.Game g,Order o,Set<String> next){
         Command c=o.command();String actor=o.actor(),type=c.type();Config cfg=g.rule().management();
@@ -86,7 +86,8 @@ final class PvpMarket {
             if(!old.state().equals("quoted")||r.now>=old.expires())throw bad("需要有效报价");
             if(!scope.id().equals(old.telescope()))throw bad("设备已更换，请索取新报价");
             if(!Objects.equals(terms.start(),old.terms().start())||terms.seconds().compareTo(old.terms().seconds())!=0)throw bad("接受报价时不能更改机时");
-            if(terms.az()==null||terms.alt()==null||terms.radius()==null||terms.band()==null)throw bad("成交前须补齐方位角、高度角、视场半径和波段");
+            if(terms.az()==null||terms.alt()==null||terms.band()==null)throw bad("成交前须补齐方位角、高度角和波段");
+            if(scope.fieldWidthDeg()==null && terms.radius()==null)throw bad("成交前须补齐视场半径");
             if(c.terms()!=null && ((old.terms().az()!=null&&!old.terms().az().equals(terms.az()))||
                     (old.terms().alt()!=null&&!old.terms().alt().equals(terms.alt()))||
                     (old.terms().radius()!=null&&!old.terms().radius().equals(terms.radius()))||

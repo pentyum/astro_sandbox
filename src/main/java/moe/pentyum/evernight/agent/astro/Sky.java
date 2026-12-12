@@ -11,7 +11,8 @@ import static moe.pentyum.evernight.agent.astro.Photometry.*;
 final class Sky {
     static final double PHASE_LIMIT=1; // arcseconds
     final Stars stars;
-    Sky(Stars stars){this.stars=stars;}
+    final GaiaCatalogue gaia;
+    Sky(Stars stars,GaiaCatalogue gaia){this.stars=stars;this.gaia=gaia;}
     record Row(String id,double az_deg,double alt_deg,double mag_g,Double mag_bp,Double mag_rp,Double mag_v,double angular_diameter_arcsec,Double illuminated_fraction,String spectral_type,Double radial_velocity_kms){}
     record Snapshot(String frame,double t_seconds,double station_lat_deg,double station_lon_deg,int count,List<Row> sources){}
     static Vec enu(Vec ray,Site site){return new Vec(ray.dot(site.north()),ray.dot(site.east()),ray.dot(site.up()));}
@@ -75,10 +76,10 @@ final class Sky {
         return c;
     }
     Snapshot catalogue(Observation c,double t,double lat,double lon,double az,double alt,double radius,double mag,Map<String,String> refs){
-        Vec aim=pointing(c.site,az,alt);double edge=cos(radius*RAD);
+        var field=cone(c.site,az,alt,radius);
         List<Row> rows=new ArrayList<>();
-        background(c,aim,edge,mag,refs,rows::add);
-        local(c,aim,edge,mag,refs,rows::add);
+        background(c,stars.all,field,mag,refs,rows::add);
+        local(c,field,mag,refs,rows::add);
         rows.sort(Comparator.comparingDouble(Row::mag_g));
         return new Snapshot("horizontal",t,lat,lon,rows.size(),rows);
     }
@@ -86,23 +87,34 @@ final class Sky {
         Vec h=polar(az*RAD,alt*RAD);
         return site.north().mul(h.x()).add(site.east().mul(h.y())).add(site.up().mul(h.z()));
     }
-    void background(Observation c,Vec aim,double edge,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
-        background(c,stars.all,aim,edge,mag,refs,accept);
+    static Stars.Filter cone(Site site,double az,double alt,double radius){
+        Vec aim=pointing(site,az,alt);
+        double edge=cos(radius*RAD);
+        return ray->ray.dot(aim)>=edge-1e-14;
     }
-    void background(Observation c,Iterable<Stars.Star> candidates,Vec aim,double edge,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
+    // Gnomonic projection. The axes are fixed at shutter open, including at the zenith.
+    static Stars.Filter square(Site site,double az,double alt,double width){
+        Vec aim=pointing(site,az,alt),right=pointing(site,az+90,0),up=pointing(site,az,alt+90);
+        double slope=tan(width*RAD/2);
+        return ray->{
+            double depth=ray.dot(aim);
+            return depth>0 && max(abs(ray.dot(right)),abs(ray.dot(up)))<=depth*slope+1e-14;
+        };
+    }
+    void background(Observation c,Iterable<Stars.Star> candidates,Stars.Filter field,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
         Set<String> excluded=new HashSet<>(c.world.backgroundExclusions());
         var horizon=Occultation.Horizon.at(c.site.up(),c.site.state().v());
         for(Stars.Light light:stars.observe(candidates,c.eye,c.time,mag,
-                ray->ray.dot(aim)>=edge-1e-14,excluded,Occultation.Horizon.at(c.site.up(),c.eye.v()))){
+                field,excluded,Occultation.Horizon.at(c.site.up(),c.eye.v()))){
             Row row=backgroundRow(c,light,mag,horizon);
             if(row!=null){accept.accept(row);if(refs!=null)refs.put(row.id,"star:"+light.source().key);}
         }
     }
-    void local(Observation c,Vec aim,double edge,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
+    void local(Observation c,Stars.Filter field,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
         for(ObjectAt target:c.foreground){
             if(target.body()==c.station)continue;
             Vec direction=localDirection(c,target);
-            if(direction.dot(aim)<edge-1e-14)continue;
+            if(!field.accept(direction))continue;
             Row row=localRow(c,target,enu(direction,c.site),mag);
             if(row!=null){accept.accept(row);if(refs!=null)refs.put(row.id,"body:"+target.body().key());}
         }
@@ -145,7 +157,7 @@ final class Sky {
     }
     TargetAstrometry astrometry(Observation c,String ref){
         if(ref.startsWith("star:")){
-            var s=stars.keys.get(ref.substring(5));
+            var s=gaia.find(ref.substring(5));
             if(s==null||c.world.backgroundExclusions().contains(s.key))throw Validation.bad("本局没有这个恒星目标");
             return stars.astrometry(s,c.eye,c.time);
         }
@@ -159,7 +171,7 @@ final class Sky {
     Direction locate(Observation c,String ref){
         Vec dir;Row row;String id,spectrum=null;
         if(ref.startsWith("star:")){
-            Stars.Star s=stars.keys.get(ref.substring(5));
+            Stars.Star s=gaia.find(ref.substring(5));
             if(s==null||c.world.backgroundExclusions().contains(s.key))throw Validation.bad("本局没有这个恒星目标");
             var matches=stars.observe(List.of(s),c.eye,c.time,Double.POSITIVE_INFINITY,v->true,Set.of());
             spectrum=s.spec;
@@ -178,7 +190,7 @@ final class Sky {
         }
         Vec h=enu(dir,c.site);
         String state=h.z()<0 && row==null?"地平线下":
-                row==null?"被遮掩或无可见光":row.mag_g()>Stars.LIMIT?"低于亮度阈值":"可观测";
+                row==null?"被遮掩或无可见光":row.mag_g()>Stars.LIMIT?"超出全天预览亮度范围":"可观测";
         return new Direction(id,hypot(h.x(),h.y())<1e-12?null:h.lon(),h.lat(),dir.lon(),dir.lat(),state,
                 row==null?null:row.mag_g(),row==null?null:row.mag_bp(),row==null?null:row.mag_rp(),row==null?null:row.mag_v(),spectrum);
     }

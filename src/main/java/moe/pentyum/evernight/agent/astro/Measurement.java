@@ -18,10 +18,11 @@ final class Measurement {
         }
     }
     record Capture(String frame,int step,double t_seconds,Double station_lat_deg,Double station_lon_deg,
-                   double az,double alt,double radius,double mag,int count,List<Numbered> sources,
+                   double az,double alt,double radius,Double mag,int count,List<Numbered> sources,
                    ObservationWorld.Movement movement_mode,Band band,BigDecimal exposureSeconds,Double limitingMag,
                    @JsonInclude(JsonInclude.Include.NON_NULL) Integer round, @JsonInclude(JsonInclude.Include.NON_NULL) Double positionSigmaArcsec,
-                   @JsonInclude(JsonInclude.Include.NON_NULL) Double seeingArcsec){
+                   @JsonInclude(JsonInclude.Include.NON_NULL) Double seeingArcsec,
+                   @JsonInclude(JsonInclude.Include.NON_NULL) Double fieldWidthDeg){
 
     }
     record Details(Double mag_bp,Double mag_rp,Double mag_v,String spectral_type,Double radial_velocity_kms,

@@ -76,3 +76,52 @@ test('resolved limbs follow the local tangent directions away from the centre of
     for(let i=0;i<2;i++)assert(Math.abs((plus[i]-minus[i])/(2*d)-camera.f/centre[2]*tangent[i])<1e-5);
   }
 });
+
+test('portable survey frame is a projected square, while past cones remain round',async()=>{
+  const {drawSky}=await sky;
+  const ctx=drawing([]),paths=[];
+  let dashed=false;
+  ctx.setLineDash=()=>{dashed=true;};
+  ctx.restore=()=>{dashed=false;};
+  ctx.moveTo=ctx.lineTo=(x,y)=>{if(dashed)paths.push([x,y]);};
+  function frame(field){
+    paths.length=0;
+    drawSky(ctx,600,600,{az:359,alt:64,fov:90,mode:'sky',stars:[],names:{},
+      queryCone:{az:359,alt:64,radius:30,...field}});
+    return paths.map(([x,y])=>[Math.abs(x-300),Math.abs(y-300)]);
+  }
+  const half=300*Math.tan(Math.PI/6);
+  const box=frame({fieldWidthDeg:60});
+  assert.ok(box.length>4);
+  assert.ok(box.every(([x,y])=>Math.abs(Math.max(x,y)-half)<1e-8));
+  assert.ok(box.some(([x,y])=>Math.min(x,y)>half-1e-8));
+  assert.ok(frame({}).every(([x,y])=>Math.abs(Math.hypot(x,y)-half)<1e-8));
+});
+
+test('auto framing keeps each side of the 60 degree survey inside wide and tall viewports',async()=>{
+  const {replayCamera}=await sky;
+  for(const aspect of [9/16,1,16/9,2]){
+    const {fov}=replayCamera({fieldWidthDeg:60,radius:30,az:0,alt:40},aspect);
+    const fraction=Math.tan(Math.PI/6)/Math.tan(fov*Math.PI/360);
+    assert.ok(fraction<1 && fraction*aspect<1);
+    assert.ok(Math.max(fraction,fraction*aspect)>.85);
+    assert.equal(replayCamera({az:0,alt:40,radius:30},aspect).fov,78);
+  }
+});
+
+test('the one-degree deep field remains centred at the zenith and nadir',async()=>{
+  const {drawSky,replayCamera}=await sky;
+  for(const alt of [-90,90]){
+    const queryCone={az:113,alt,radius:.5,fieldWidthDeg:1};
+    const camera=replayCamera(queryCone,16/9);
+    assert.equal(camera.alt,alt);
+    const ctx=drawing([]),edge=[];
+    let dashed=false;
+    ctx.setLineDash=()=>{dashed=true;};
+    ctx.restore=()=>{dashed=false;};
+    ctx.moveTo=ctx.lineTo=(x,y)=>{if(dashed)edge.push([x,y]);};
+    drawSky(ctx,1600,900,{...camera,mode:'sky',stars:[],names:{},queryCone});
+    assert.ok(edge.length>4);
+    assert.ok(edge.every(([x,y])=>x>0&&x<1600&&y>0&&y<900));
+  }
+});

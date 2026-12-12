@@ -112,7 +112,9 @@ class SpectatorApi {
         var site=game.rule().resolve(lat,lon);
         double width=Seeing.widthFactor(Seeing.at(game,site),1);
         var detector=new CatalogDetector(game.rule().photometricNoise(),game.rule().fluxNoisePercent(),CatalogDetector.REFERENCE_SECONDS,width);
-        double limit=detector.limitingMagnitude();
+        double depth=detector.limitingMagnitude();
+        boolean legacy=ObservationWorld.legacyCatalogue(game.rule().management(),game.rule().classicFieldWidthDeg());
+        double limit=legacy?Math.min(ObservationWorld.LEGACY_MAX_MAG,depth):depth;
         double cutoff=detector.candidateGLimit(band,limit);
         var key=new PreviewCapacity.Field(game.world().salt(),game.world().stationKey(),time,site.lat(),site.lon(),cutoff);
         var field=capacity.field(key,()->{
@@ -164,7 +166,7 @@ class SpectatorApi {
         var siteWorld=new World(world.salt(),world.hostKey(),world.title(),station,world.solar(),world.backgroundExclusions(),world.bodies());
         var rule=base.rule();
         var browseRule=new ObservationWorld.StationRule(ObservationWorld.Movement.coordinates,rule.lat(),rule.lon(),false,
-                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope(),rule.astrometricNoise(),rule.astrometrySigmaArcsec(),rule.management(),rule.seeing(),rule.daylightThreshold());
+                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope(),rule.astrometricNoise(),rule.astrometrySigmaArcsec(),rule.management(),rule.seeing(),rule.daylightThreshold(),rule.classicFieldWidthDeg());
         return new ObservationWorld.Game(siteWorld,browseRule,base.gameVersion(),base.referenceTemperaturesK());
     }
     private Map<String,Object> snapshot(ObservationWorld.Game game,double t,double lat,double lon,Measurement.Truth[] stars){

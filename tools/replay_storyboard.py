@@ -55,6 +55,12 @@ class Sky:
     frame: FrameRef | tuple
 
     @property
+    def field_extent(self):
+        if self.meta.get("fieldWidthDeg") is not None:
+            return "方形边长", self.meta["fieldWidthDeg"]
+        return "查询半径", self.radius
+
+    @property
     def stars(self):
         return (self.frame.values() if isinstance(self.frame, FrameRef) else self.frame)[0]
 
@@ -223,9 +229,13 @@ def telescope_catalogue(management):
     survey_keys = ("surveyMaxSeconds", "surveyNoiseFactor", "surveyPerSecond")
     if not all(management.get(key) is not None for key in survey_keys):
         return installed
-    portable = {"name": "便携望远镜", "apertureMm": management["surveyApertureMm"], "fieldRadiusDeg": 180,
+    portable = {"name": "便携望远镜", "apertureMm": management["surveyApertureMm"],
                 "price": 0, "perSecond": management["surveyPerSecond"],
                 "surveyMaxSeconds": management["surveyMaxSeconds"], "surveyNoiseFactor": management["surveyNoiseFactor"]}
+    if (width := management.get("surveyFieldWidthDeg")) is not None:
+        portable["fieldWidthDeg"] = width
+    else:
+        portable["fieldRadiusDeg"] = 180
     return [portable, *installed]
 
 
@@ -233,14 +243,16 @@ def telescope_introduction(scopes, index):
     scope = scopes[index]
     name = " ".join(scope["name"].split())
     aperture = telescope_number(scope["apertureMm"])
-    radius = telescope_number(scope["fieldRadiusDeg"])
+    width = scope.get("fieldWidthDeg")
+    extent = (f"方形视场边长{telescope_number(width)}度" if width is not None
+              else f"视场半径{telescope_number(scope['fieldRadiusDeg'])}度")
     price = telescope_number(scope["price"])
     rate = telescope_number(scope["perSecond"])
     if "surveyMaxSeconds" in scope:
         limit = telescope_number(scope["surveyMaxSeconds"])
         noise = telescope_number(scope["surveyNoiseFactor"])
         return (f"开局自带一台{aperture}毫米口径的便携望远镜，用于勘测候选台址。仅用G波段，"
-                f"查询半径最大{radius}度。单次最多曝光{limit}秒，每秒花费{rate}经费，勘测误差倍率为{noise}。")
+                f"{extent}。单次最多曝光{limit}秒，每秒花费{rate}经费，勘测误差倍率为{noise}。")
     first = int("surveyMaxSeconds" in scopes[0])
     count, number = len(scopes)-first, index-first+1
     if count == 1:
@@ -252,10 +264,12 @@ def telescope_introduction(scopes, index):
         lead = f"最后一款是{name}。"
     else:
         lead = f"第{number}款是{name}。"
-    description = (f"{lead}口径{aperture}毫米，视场半径{radius}度。"
+    description = (f"{lead}口径{aperture}毫米，{extent}。"
                    f"购置需要{price}经费，曝光每秒花费{rate}。")
     others = [other for i, other in enumerate(scopes) if i != index and "surveyMaxSeconds" not in other]
-    if others and all(scope["fieldRadiusDeg"] > other["fieldRadiusDeg"] for other in others):
+    def span(item):
+        return item["fieldWidthDeg"] if "fieldWidthDeg" in item else 2*item["fieldRadiusDeg"]
+    if others and all(span(scope) > span(other) for other in others):
         description += "它是本局视场最宽的台址望远镜，适合搜索大范围天区。"
     if others and all(scope["apertureMm"] > other["apertureMm"] for other in others):
         description += "它是本局口径最大的台址望远镜，适合追踪较暗的目标。"
@@ -518,7 +532,7 @@ def step_pages(row, step, index, kind, last_sky, skies, movement=None, dispatch=
         if content := field(row, key):
             add_pages(heading, content)
     if not pages:
-        content = (f"方位角 {fmt(last_sky.az)}°，高度角 {fmt(last_sky.alt)}°，查询半径 {fmt(last_sky.radius)}°。"
+        content = (f"方位角 {fmt(last_sky.az)}°，高度角 {fmt(last_sky.alt)}°，{last_sky.field_extent[0]} {fmt(last_sky.field_extent[1])}°。"
                    if kind == "observation" else "这一步没有文字记录。")
         add_pages(title, content)
     if dispatch:

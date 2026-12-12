@@ -22,6 +22,12 @@ python astro.py join --guide "$ASTRO_GUIDE_URL" --game "$ASTRO_GAME" --name "巡
 
 ## 观测与报告
 
+新局的每台设备都有固定方形视场。观测时用 `--az` 和 `--alt` 指定中心，省略 `--radius`。经典模式默认 2° × 2°，经营局先用 `python astro.py rules operations` 查看各设备视场。租用时按出租设备取景。回执 `fieldWidthDeg` 给出完整边长。旧局的圆形视场按 `rules observe` 操作。
+
+新局省略 `--mag` 时，按设备、曝光、视宁度和噪声决定检出深度。`--mag` 只收紧本次曝光的实测星等筛选，下一次省略就恢复自动深度。旧局仍按其规则书执行。`observation.limitingMag` 是该次曝光的 5σ 深度，零噪声时为 `null`。缺少对应波段测量的源不返回。
+
+便携镜只用 G 波段，默认使用本局的 `surveyMaxSeconds`，单次最多 60 秒。窄视场可能没有检出目标，可换指向或在设备允许范围内延长曝光。
+
 - 每次观测前，把本步可公开的科学假设或目的写入 `thought.txt`，把选择这个时刻、站点和天区的依据写入 `reason.txt`，再执行本局规则书给出的命令。两份草稿均使用 UTF-8，可用 `--thought-file`、`--reason-file` 指定其他文件。每个文本字段最多 5,000 个 UTF-16 编码单元。
 - 保存星表供跨步比对。可用 `python astro.py catalog > catalog.json` 重读最近一次成功曝光。在理由或报告中写 `#2.10` 表示第 2 轮的第 10 个目标；同一目标在不同轮次须自行匹配。省略瞄准中心时，第一个有效引用可用于沿用该目标上次测得的方向。新提交只接受完整的轮次与序号，例如「第2步#1.3」。
 - 操作笔记写入 `note.txt`，阶段结论写入 `conclusion.txt`，分别执行 `python astro.py note`、`python astro.py conclusion`。成功后客户端把草稿改名为 `*.sent.txt`。新步骤重新写草稿。连接中断且结果未知时，执行 `python astro.py retry` 取回原回执。

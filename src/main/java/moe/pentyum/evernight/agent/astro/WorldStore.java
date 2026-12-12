@@ -129,7 +129,11 @@ class WorldStore {
     }
     private Game decode(String settings){
         ObjectNode node=(ObjectNode)json.readTree(settings);
-        var rule=json.treeToValue(node.required("stationRule"),StationRule.class);
+        var station=node.required("stationRule");
+        // Before the aperture was configurable, archived surveys implicitly used a 50 mm lens.
+        if(station.path("management") instanceof ObjectNode config && !config.hasNonNull("surveyFieldWidthDeg")
+                && !config.hasNonNull("surveyApertureMm"))config.put("surveyApertureMm",50);
+        var rule=json.treeToValue(station,StationRule.class);
         Objects.requireNonNull(rule.movementMode(),"对局缺少移动规则");
         String gameVersion=node.path("gameVersion").asString(null);
         node.remove("gameVersion");node.remove("stationRule");

@@ -83,6 +83,35 @@ class OperationsTest(unittest.TestCase):
         classic, _ = storyboard({"steps":[{"type":"note","text":"开始。"}]})
         self.assertFalse(any(p.telescope_index is not None for p in classic))
 
+    def test_square_survey_preserves_width_in_narration_and_canvas(self):
+        from replay_canvas import Canvas
+        from replay_storyboard import read_sky, telescope_catalogue, telescope_introduction
+        config = dict(surveyApertureMm=40,surveyMaxSeconds=60,surveyNoiseFactor=5,
+                      surveyPerSecond=.2,surveyFieldWidthDeg=60)
+        text = telescope_introduction(telescope_catalogue(config),0)
+        self.assertIn("方形视场边长60度",text)
+        self.assertIn("最多曝光60秒",text)
+        survey = read_sky(dict(radius=30,fieldWidthDeg=60),1)
+        self.assertEqual(("方形边长",60),survey.field_extent)
+        self.assertEqual(60,Canvas.cone(survey)["fieldWidthDeg"])
+        legacy = read_sky(dict(radius=30),2)
+        self.assertEqual(("查询半径",30),legacy.field_extent)
+        self.assertNotIn("fieldWidthDeg",Canvas.cone(legacy))
+
+    def test_fixed_station_fields_are_narrated_and_displayed_as_widths(self):
+        scopes = [dict(id=f"s{i}", name=f"台址镜{i}", apertureMm=100, fieldWidthDeg=width, price=80, perSecond=.2)
+                  for i, width in enumerate([3, 1.5, 1])]
+        job = {"stationRule":{"management":dict(telescopes=scopes,surveyMaxSeconds=60,surveyApertureMm=40,
+                  surveyNoiseFactor=5,surveyFieldWidthDeg=60,surveyPerSecond=.2,budget=100,buildCost=1)}}
+        pages = opening_pages(job,None)
+        spoken = "".join(p.speech for p in pages if p.telescope_index == 1)
+        self.assertIn("方形视场边长3度",spoken)
+        self.assertIn("视场最宽",spoken)
+        page = next(p for p in pages if p.telescope_index == 2)
+        with patch("replay_overlay.write",wraps=write) as labels:
+            overlay(page,job,1,0,len(pages),None)
+        self.assertIn("边长 1.5",[c.args[3] for c in labels.call_args_list])
+
     def test_narrator_counts_only_installed_telescopes_then_shows_the_surface(self):
         portable = dict(surveyApertureMm=50,surveyMaxSeconds=2,surveyNoiseFactor=5,surveyPerSecond=.2)
         scope = dict(apertureMm=40,fieldRadiusDeg=6,price=82,perSecond=1)
