@@ -20,14 +20,22 @@ final class Exposure {
 
     static Field integrate(Sky sky,ObservationWorld.Game game,double t,ObservationWorld.Coordinates station,
                            double seconds,Pointing pointing,CatalogDetector.Band band,double limit){
+        return integrate(sky,game,t,station,seconds,pointing,band,limit,null);
+    }
+    static Field integrate(Sky sky,ObservationWorld.Game game,double t,ObservationWorld.Coordinates station,
+                           double seconds,Pointing pointing,CatalogDetector.Band band,double limit,ImageDetector image){
         if(!Double.isFinite(t+seconds)||t+seconds<=t)throw Validation.bad("该时刻无法表示曝光区间");
         var w=game.world();
         double lat=station.lat(),lon=station.lon();
         boolean daylight=game.rule().allowDaylightObservation();
         var start=sky.observingSite(w,t,lat,lon,daylight,game.rule().daylightThreshold());
-        var field=pointing.fieldWidthDeg()==null
-                ?Sky.cone(start.site(),pointing.az(),pointing.alt(),pointing.radius())
-                :Sky.square(start.site(),pointing.az(),pointing.alt(),pointing.fieldWidthDeg());
+        var square=pointing.fieldWidthDeg()==null?null:Sky.square(start.site(),pointing.az(),pointing.alt(),pointing.fieldWidthDeg());
+        Stars.Filter field=square==null?Sky.cone(start.site(),pointing.az(),pointing.alt(),pointing.radius()):square;
+        if(image!=null){
+            image.open(square);
+            double edge=tan(image.searchWidth()*RAD/2);
+            field=ray->square.contains(ray,edge);
+        }
         var refs=new HashMap<String,String>();
         var sums=new LinkedHashMap<String,Integral>();
         var unknownLocalV=new HashSet<String>();
@@ -39,12 +47,14 @@ final class Exposure {
         // Form the union before summing so that dimmer samples of an admitted star still contribute.
         boolean scatter=game.rule().photometricNoise() && game.rule().fluxNoisePercent()>0;
         var sources=sky.stars.all;
-        if(pointing.fieldWidthDeg()!=null){
-            Vec aim=Sky.pointing(start.site(),pointing.az(),pointing.alt());
-            sources=sky.gaia.candidates(start.eye(),aim,pointing.fieldWidthDeg(),t,seconds,band,limit,scatter);
+        if(square!=null){
+            // A faint source contributes to pixels even if it cannot be detected on its own.
+            sources=sky.gaia.candidates(start.eye(),square.aim(),image==null?pointing.fieldWidthDeg():image.searchWidth(),t,seconds,
+                    band,image==null?limit:image.sourceDepth(),scatter||image!=null);
         }
+        var tracked=image==null?null:Stars.tracked(sources,start.eye(),square.aim(),image.searchWidth(),t,seconds);
         Iterable<Stars.Star> candidates=sources;
-        if(!scatter){
+        if(!scatter&&image==null){
             var possible=new LinkedHashSet<Stars.Star>();
             var excluded=Set.copyOf(w.backgroundExclusions());
             for(int j=0;j<=coarseSteps;j++){
@@ -58,6 +68,8 @@ final class Exposure {
             }
             candidates=possible;
         }
+        // The limb of a nearby body may fall inside the frame even if its centre is outside.
+        Stars.Filter localField=image==null?field:ray->square.aim().dot(ray)>0;
         List<Sky.Row> midSky=null;
         for(int i=0;i<=steps;i++){
             double epoch=t+seconds*i/steps;
@@ -65,15 +77,19 @@ final class Exposure {
             if(i==steps/2)midSky=sky.catalogue(c,epoch,lat,lon,0,0,180,Stars.LIMIT,refs).sources();
             double fromMiddle=abs(i-steps*.5);
             double localWeight=weight(i,steps);
-            sky.local(c,field,Double.POSITIVE_INFINITY,refs,
-                    row->{
-                        if(band==CatalogDetector.Band.V && row.mag_v()==null)unknownLocalV.add(row.id());
+            sky.localSamples(c,localField,Double.POSITIVE_INFINITY,image==null?refs:null,
+                    (row,reflection)->{
+                        if(image!=null)image.sample(c.site(),row,localWeight,reflection);
+                        else if(band==CatalogDetector.Band.V && row.mag_v()==null)unknownLocalV.add(row.id());
                         else add(sums,row,band,localWeight,fromMiddle);
                     });
             if(i%finePerCoarse==0){
                 double starWeight=weight(i/finePerCoarse,coarseSteps);
-                sky.background(c,candidates,field,Double.POSITIVE_INFINITY,refs,
-                        row->add(sums,row,band,starWeight,fromMiddle));
+                sky.background(c,tracked==null?candidates:tracked.at(c.eye()),field,Double.POSITIVE_INFINITY,image==null?refs:null,
+                        row->{
+                            if(image!=null)image.sample(c.site(),row,starWeight);
+                            else add(sums,row,band,starWeight,fromMiddle);
+                        });
             }
         }
         sums.keySet().removeAll(unknownLocalV);

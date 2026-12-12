@@ -58,6 +58,7 @@ final class ObservationHistory {
         // A user filter on one new exposure must not constrain later, deeper exposures.
         boolean legacy=ObservationWorld.legacyCatalogue(rule.management(),rule.classicFieldWidthDeg());
         Double mag=action.mag();
+        if(rule.imaging()&&mag!=null)throw Validation.bad("图像局不支持 mag 筛选，请在下载后自行测光");
         if(legacy && mag==null)mag=last!=null && last.mag()!=null?last.mag():ObservationWorld.LEGACY_MAX_MAG;
         Validation.angles(az,alt,radius,mag,legacy?ObservationWorld.LEGACY_MAX_MAG:Double.POSITIVE_INFINITY);
         // Do not round a measured direction by adding/subtracting a full turn.

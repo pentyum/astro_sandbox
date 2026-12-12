@@ -95,6 +95,12 @@ final class AgentRunApi {
         return url==null?reply:new FinalReceipt(reply,url,Map.of("method","PUT","path","code-audit","maxBytes",CodeAuditFiles.MAX_BYTES,"required",true));
     }
     @GetMapping("/api/agent/catalog") Object read(@RequestHeader("Authorization") String auth,HttpServletRequest req){
+        var capture=observation(auth,req);
+        if(capture.image()!=null)throw Validation.bad("图像局不提供星表，请用 image 下载 FITS");
+        return capture;
+    }
+    @GetMapping("/api/agent/observation")
+    Measurement.Capture observation(@RequestHeader("Authorization") String auth,HttpServletRequest req){
         String run=runId(auth,req);
         if(req.getParameterMap().isEmpty())return journal.latest(run);
         if(req.getParameterMap().size()==1 && req.getParameter("step")!=null){

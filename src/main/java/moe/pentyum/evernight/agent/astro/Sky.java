@@ -93,13 +93,15 @@ final class Sky {
         return ray->ray.dot(aim)>=edge-1e-14;
     }
     // Gnomonic projection. The axes are fixed at shutter open, including at the zenith.
-    static Stars.Filter square(Site site,double az,double alt,double width){
-        Vec aim=pointing(site,az,alt),right=pointing(site,az+90,0),up=pointing(site,az,alt+90);
-        double slope=tan(width*RAD/2);
-        return ray->{
+    record Square(Vec aim,Vec right,Vec up,double slope) implements Stars.Filter {
+        public boolean accept(Vec ray){return contains(ray,slope);}
+        boolean contains(Vec ray,double edge){
             double depth=ray.dot(aim);
-            return depth>0 && max(abs(ray.dot(right)),abs(ray.dot(up)))<=depth*slope+1e-14;
-        };
+            return depth>0 && max(abs(ray.dot(right)),abs(ray.dot(up)))<=depth*edge+1e-14;
+        }
+    }
+    static Square square(Site site,double az,double alt,double width){
+        return new Square(pointing(site,az,alt),pointing(site,az+90,0),pointing(site,az,alt+90),tan(width*RAD/2));
     }
     void background(Observation c,Iterable<Stars.Star> candidates,Stars.Filter field,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
         Set<String> excluded=new HashSet<>(c.world.backgroundExclusions());
@@ -111,12 +113,19 @@ final class Sky {
         }
     }
     void local(Observation c,Stars.Filter field,double mag,Map<String,String> refs,java.util.function.Consumer<Row> accept){
+        localSamples(c,field,mag,refs,(row,reflection)->accept.accept(row));
+    }
+    void localSamples(Observation c,Stars.Filter field,double mag,Map<String,String> refs,
+                      java.util.function.BiConsumer<Row,Reflection> accept){
         for(ObjectAt target:c.foreground){
             if(target.body()==c.station)continue;
             Vec direction=localDirection(c,target);
             if(!field.accept(direction))continue;
-            Row row=localRow(c,target,enu(direction,c.site),mag);
-            if(row!=null){accept.accept(row);if(refs!=null)refs.put(row.id,"body:"+target.body().key());}
+            var sample=localSample(c,target,enu(direction,c.site),mag);
+            if(sample!=null){
+                accept.accept(sample.row,sample.reflection);
+                if(refs!=null)refs.put(sample.row.id,"body:"+target.body().key());
+            }
         }
     }
     private Row backgroundRow(Observation c,Stars.Light light,double mag,Occultation.Horizon horizon){
@@ -134,7 +143,9 @@ final class Sky {
         var light=c.stellarLight.get(target.body().key());
         return light!=null?light.dir():aberrate(target.p().sub(c.obs).unit(),c.site.state().v());
     }
-    private Row localRow(Observation c,ObjectAt target,Vec h,double mag){
+    // Never serialize lamp positions or a private body's shape in the public row.
+    private record LocalSample(Row row,Reflection reflection){}
+    private LocalSample localSample(Observation c,ObjectAt target,Vec h,double mag){
         Body b=target.body();Vec ray=target.p().sub(c.obs);double distance=ray.len();
         double diskRadius=target.diskRadius(ray);
         if(distance<=target.boundRadius() && LimbProjection.Figure.of(c.obs,target).scaled(ray).len()<=1)return null;
@@ -146,14 +157,15 @@ final class Sky {
             if(open<=0)return null;
             double dm=Bands.mag(open);
             if(light.g()+dm>mag)return null;
-            return stellarRow(Digests.opaque(c.world.salt(),"local/"+b.key()),light,h,dm);
+            return new LocalSample(stellarRow(Digests.opaque(c.world.salt(),"local/"+b.key()),light,h,dm),null);
         }
-        Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
-        f=lit.flux();if(diam>=PHASE_LIMIT)phase=lit.phase();
+        var reflection=Photometry.reflection(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
+        f=reflection.total().flux();if(diam>=PHASE_LIMIT)phase=reflection.total().phase();
         if(f[0]<=0)return null;
         double g=Bands.mag(f[0]);if(g>mag)return null;
         double rv=target.v().sub(c.site.state().v()).dot(ray.unit());
-        return new Row(Digests.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,null,rv);
+        Row row=new Row(Digests.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,null,rv);
+        return new LocalSample(row,reflection);
     }
     TargetAstrometry astrometry(Observation c,String ref){
         if(ref.startsWith("star:")){
@@ -186,7 +198,9 @@ final class Sky {
                 return new Direction(id,null,-90d,dir.lon(),dir.lat(),"当前落点 · 体心在天底",null,null,null,null,null);
             }
             var star=stars.keys.get(b.body().starKey());if(star!=null)spectrum=star.spec;
-            dir=localDirection(c,b);row=localRow(c,b,enu(dir,c.site),Double.POSITIVE_INFINITY);
+            dir=localDirection(c,b);
+            var sample=localSample(c,b,enu(dir,c.site),Double.POSITIVE_INFINITY);
+            row=sample==null?null:sample.row;
         }
         Vec h=enu(dir,c.site);
         String state=h.z()<0 && row==null?"地平线下":

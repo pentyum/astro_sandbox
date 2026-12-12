@@ -13,6 +13,7 @@ final class ObservationWorld {
         return management==null?classicWidth==null:management.surveyFieldWidthDeg()==null;
     }
     record Coordinates(double lat, double lon) {}
+    enum Mode { catalog, image }
     enum Movement { fixed, surface, coordinates }
     record SurfaceMove(Double bearingDeg, Double distanceKm) {
         Coordinates destination(Coordinates from,Ellipsoid shape){
@@ -29,7 +30,7 @@ final class ObservationWorld {
                      boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch,
                      boolean revealLandingScope,@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                      Landings.LandingScope landingScope, boolean astrometricNoise,double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Seeing.Config seeing,Double daylightThreshold,
-                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double classicFieldWidthDeg){
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double classicFieldWidthDeg, Mode observationMode){
         @com.fasterxml.jackson.annotation.JsonProperty public String gameMode(){return management==null?"classic":"management";}
         @com.fasterxml.jackson.annotation.JsonProperty
         public Double limitingMag(){
@@ -40,13 +41,17 @@ final class ObservationWorld {
     record StationRule(Movement movementMode,double lat,double lon,boolean timeForwardOnly,boolean revealStartCoordinates,
                        boolean allowDaylightObservation,boolean photometricNoise,double fluxNoisePercent,boolean allowWebSearch,boolean revealLandingScope,Landings.LandingScope landingScope,
                        boolean astrometricNoise,double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Seeing.Config seeing,Double daylightThreshold,
-                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double classicFieldWidthDeg) {
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Double classicFieldWidthDeg, Mode observationMode) {
+        StationRule {
+            if(observationMode==null)observationMode=Mode.catalog;
+        }
+        boolean imaging(){return observationMode==Mode.image;}
         @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
         public String gameMode(){return management==null?"classic":"management";}
         StationRule(Movement mode,double lat,double lon,boolean forward,boolean reveal,boolean daylight,boolean noise,double sigma,
                     boolean web,boolean disclose,Landings.LandingScope scope,boolean astrometric,double positionSigma,
                     ObservatoryBusiness.Config management,Seeing.Config seeing){
-            this(mode,lat,lon,forward,reveal,daylight,noise,sigma,web,disclose,scope,astrometric,positionSigma,management,seeing,SurfaceDaylight.THRESHOLD,management==null?CLASSIC_FIELD_WIDTH_DEG:null);
+            this(mode,lat,lon,forward,reveal,daylight,noise,sigma,web,disclose,scope,astrometric,positionSigma,management,seeing,SurfaceDaylight.THRESHOLD,management==null?CLASSIC_FIELD_WIDTH_DEG:null,Mode.catalog);
         }
         StationRule(Movement mode,double lat,double lon,boolean forward,boolean reveal,boolean daylight,boolean noise,double sigma){
             this(mode,lat,lon,forward,reveal,daylight,noise,sigma,true,false,null,false,0,null,null);
@@ -65,12 +70,12 @@ final class ObservationWorld {
             if(management==null && model==seeing && daylightThreshold!=null && classicFieldWidthDeg!=null)return this;
             return new StationRule(management==null?movementMode:Movement.surface,lat,lon,management!=null||timeForwardOnly,
                     management==null&&revealStartCoordinates,management==null&&allowDaylightObservation,photometricNoise,fluxNoisePercent,
-                    allowWebSearch,revealLandingScope,landingScope,astrometricNoise,astrometrySigmaArcsec,management==null?null:management.forNewMatch(),model);
+                    allowWebSearch,revealLandingScope,landingScope,astrometricNoise,astrometrySigmaArcsec,management==null?null:management.forNewMatch(),model,SurfaceDaylight.THRESHOLD,management==null?CLASSIC_FIELD_WIDTH_DEG:null,observationMode);
         }
         AgentRule forAgent(){
             return new AgentRule(movementMode,revealStartCoordinates,revealStartCoordinates?lat:null,revealStartCoordinates?lon:null,
                     timeForwardOnly,allowDaylightObservation,photometricNoise,fluxNoisePercent,allowWebSearch,
-                    revealLandingScope && landingScope!=null,revealLandingScope?landingScope:null,astrometricNoise,astrometrySigmaArcsec,management,seeing,daylightThreshold,classicFieldWidthDeg);
+                    revealLandingScope && landingScope!=null,revealLandingScope?landingScope:null,astrometricNoise,astrometrySigmaArcsec,management,seeing,daylightThreshold,classicFieldWidthDeg,observationMode);
         }
         StationRule forRevisedWorld(World revised){
             if(landingScope==null)return this;
@@ -79,7 +84,7 @@ final class ObservationWorld {
             var scope=applies?new Landings.LandingScope(landingScope.area(),landingScope.target(),landingScope.realOnly()):
                     new Landings.LandingScope(null,null,false);
             return new StationRule(movementMode,lat,lon,timeForwardOnly,revealStartCoordinates,allowDaylightObservation,
-                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,scope,astrometricNoise,astrometrySigmaArcsec,management,seeing,daylightThreshold,classicFieldWidthDeg);
+                    photometricNoise,fluxNoisePercent,allowWebSearch,revealLandingScope,scope,astrometricNoise,astrometrySigmaArcsec,management,seeing,daylightThreshold,classicFieldWidthDeg,observationMode);
         }
         Coordinates nextSite(Coordinates previous,boolean hidden,Double latitude,Double longitude,SurfaceMove move,Ellipsoid shape){
             if(move!=null){

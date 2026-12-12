@@ -8,7 +8,10 @@ import java.util.HexFormat;
 final class Digests {
     private Digests(){}
     static byte[] hash(String s){
-        try{return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));}
+        return hash(s.getBytes(StandardCharsets.UTF_8));
+    }
+    static byte[] hash(byte[] bytes){
+        try{return MessageDigest.getInstance("SHA-256").digest(bytes);}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
     static String opaque(long seed,String id){

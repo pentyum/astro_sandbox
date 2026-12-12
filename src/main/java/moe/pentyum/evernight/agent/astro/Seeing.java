@@ -20,7 +20,7 @@ final class Seeing {
             new Gas("N₂","氮气",28.0134),new Gas("O₂","氧气",31.9988),new Gas("CO₂","二氧化碳",44.0095));
     record GasResult(Gas gas,Double lambda,double escapeFluxPpm,boolean retained){}
     private static final int MODES=96;
-    private static final double REFERENCE_FWHM_ARCSEC=toDegrees(1.028*500e-9/.1)*3600; // 100 mm
+    static final double REFERENCE_FWHM_ARCSEC=toDegrees(1.028*500e-9/.1)*3600; // 100 mm
 
     private record Mode(Vec wave,double cosine,double sine){}
     private record Field(double median,double scatter,double frequency,Mode[] modes,Ellipsoid shape){

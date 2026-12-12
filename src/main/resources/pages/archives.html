@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
   <script defer src="/protocol.js"></script>
+  <script defer src="/fits-viewer.js"></script>
   <script defer src="/sky-clock.js"></script>
   <script defer src="/search-picker.js"></script>
   <script defer src="/site-globe.js"></script>
@@ -220,6 +221,7 @@
           <canvas class="sky-canvas" x-ref="sky"></canvas>
           <div class="three-layer" x-ref="three"></div>
           <canvas class="orbit-labels" x-ref="labels"></canvas>
+          <fits-viewer hidden x-effect="$el.load(tab==='replay' && imageStep && !playing ? {url:imagePath,step:current.runStep??current.step} : null)"></fits-viewer>
           <section data-target-hud></section>
           <div class="view-tags" x-show="!hudName" x-text="caption"></div>
           <div class="hud-right" x-text="hud"></div>
@@ -255,7 +257,7 @@
             </div>
 
             <div x-show="current?.type==='observation'">
-              <a class="view-link" :href="base+framePath(current?.step,'steps')" download>下载本步原始星表 JSON ↓</a>
+              <a class="view-link" :href="imageStep?imagePath:'/api/archives'+framePath(current?.step,'steps')" download x-text="imageStep?'下载本步 FITS ↓':'下载本步原始星表 JSON ↓'"></a>
             </div>
           </div>
 

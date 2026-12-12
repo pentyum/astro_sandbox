@@ -15,11 +15,10 @@ final class SurfaceDaylight {
     private final ObjectAt station;
     private final Axes axes;
     private final List<ObjectAt> apparent;
-    private final List<Sun> suns=new ArrayList<>();
+    private final List<SurfaceLight> suns=new ArrayList<>();
     private List<Reflector> mirrors;
     private double[] remainingCeilings;
 
-    private record Sun(ObjectAt body,double power,List<ObjectAt> masks){}
     private record Reflector(ObjectAt body,List<ObjectAt> scene,Illumination lighting,double ceiling){}
     SurfaceDaylight(World world,Stars.Star host,double t){
         this.world=world;this.host=host;
@@ -28,13 +27,8 @@ final class SurfaceDaylight {
         axes=bodyAxes(station.body(),t,poleFrame(station.body(),t,host));
         apparent=incidentScene(station,now);
         for(var source:apparent)if(source.body().star() && source.body().luminosity()>0 && source.body()!=station.body()){
-            var line=source.p().sub(station.p());double d=line.len(),radius=source.boundRadius();
-            double sinRadius=min(1,radius/d),cosRadius=sqrt(1-sinRadius*sinRadius);
-            // A ray to the disk from anywhere on the support passes within one support radius of the central cone.
-            var masks=apparent.stream().filter(o->o.body()!=source.body() && o.body()!=station.body()
-                    && Occultation.candidate(o.p().sub(station.p()),line.unit(),d+radius+station.boundRadius(),
-                    sinRadius,cosRadius,o.boundRadius()+station.boundRadius())).toList();
-            suns.add(new Sun(source,Bands.flux(source.body().absG()-4.67)*AU_KM*AU_KM,masks));
+            suns.add(SurfaceLight.from(station,source,source.boundRadius(),
+                    Bands.flux(source.body().absG()-4.67)*AU_KM*AU_KM,apparent));
         }
     }
     private void prepareReflection(){
@@ -53,24 +47,11 @@ final class SurfaceDaylight {
         remainingCeilings=new double[mirrors.size()+1];
         for(int i=mirrors.size()-1;i>=0;i--)remainingCeilings[i]=remainingCeilings[i+1]+mirrors.get(i).ceiling;
     }
-    private static double sunlight(Sun sun,Vec eye,Vec up){
-        var ray=sun.body.p().sub(eye);double d=ray.len(),mu=up.dot(ray)/d,sinRadius=sun.body.boundRadius()/d;
-        if(mu<=-sinRadius)return 0;
-        double flux=sun.power/(d*d);
-        if(mu>=sinRadius && sun.masks.isEmpty())return flux*mu;
-        var region=Occultation.region(eye,sun.body.p(),sun.body.boundRadius(),sun.masks,sun.body.body(),null,new Occultation.Horizon(up,0));
-        if(region==Occultation.Uniform.FULL)return flux*max(0,mu);
-        if(region==Occultation.Uniform.DARK)return 0;
-        var clipped=(Occultation.Coverage)region;
-        double[] cosine={0};
-        clipped.integrate((offset,normal,weight)->cosine[0]+=weight*max(0,up.dot(ray.add(offset).unit())));
-        return flux*cosine[0];
-    }
     boolean isDay(Vec fixedNormal,double threshold){
         var up=axes.apply(fixedNormal);
         var eye=station.p().add(axes.apply(station.body().surface().position(fixedNormal)));
         double sum=0;
-        for(var sun:suns){sum+=sunlight(sun,eye,up);if(sum>=threshold)return true;}
+        for(var sun:suns){sum+=sun.irradiance(eye,up);if(sum>=threshold)return true;}
         if(mirrors==null)prepareReflection();
         for(int i=0;i<mirrors.size();i++){
             if(sum+remainingCeilings[i]<threshold)return false;

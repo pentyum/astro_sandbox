@@ -207,7 +207,7 @@ final class RunJournal {
         }
     }
     private record Submission(Entry run,java.util.function.Supplier<PreparedStep> prepare,Reply replay){}
-    record PreparedStep(Event event,Reply reply,byte[] response,byte[] sky,String business){}
+    record PreparedStep(Event event,Reply reply,byte[] response,byte[] sky,String business,byte[] fits){}
     private Reply previousReply(String run,String retry,byte[] input){
         if(retry==null)return null;
         var rows=db.queryForList("SELECT input_hash,response FROM observatory_step WHERE run_id=? AND retry_key=?",run,retry);
@@ -263,10 +263,10 @@ final class RunJournal {
             var result=observing?exposures.observe(game,station,time,pointing,siteHidden,band,a.exposureSeconds(),operation,step,round):null;
             var capture=result==null?null:result.capture();
             var event=new Event(step,type,thought,reason,statement,time,station.lat(),station.lon(),pointing.az(),pointing.alt(),pointing.radius(),pointing.mag(),
-                    capture==null?0:capture.count(),refs,Instant.now().toString(),sourceIp,siteHidden,a.move(),observing?band:null,
+                    capture==null||capture.count()==null?0:capture.count(),refs,Instant.now().toString(),sourceIp,siteHidden,a.move(),observing?band:null,
                     capture==null?null:capture.exposureSeconds(),operation==null?null:operation.charge(),capture==null?null:capture.seeingArcsec(),pointing.fieldWidthDeg());
             return prepare(event,kind==StepKind.FINAL,capture,previousCost,result==null?null:history.zip(result.truth()),
-                    operation==null?null:json.writeValueAsString(operation.next()));
+                    operation==null?null:json.writeValueAsString(operation.next()),result==null?null:result.fits());
         };
     }
     java.util.function.Supplier<PreparedStep> matchStep(String run,String ip,Action action,ObservatoryBusiness.Plan operation,double now){
@@ -291,18 +291,19 @@ final class RunJournal {
                 target.az(),target.alt(),target.radius(),target.mag(),
                 a.references(),a.move(),a.band(),a.exposureSeconds(),a.siteId(),a.telescope(),a.surveyStep());
     }
-    private PreparedStep prepare(Event event,boolean finished,Capture capture,Cost previous,byte[] sky,String business){
+    private PreparedStep prepare(Event event,boolean finished,Capture capture,Cost previous,byte[] sky,String business,byte[] fits){
         BigDecimal total=previous.seconds.add(capture==null?BigDecimal.ZERO:capture.exposureSeconds()).stripTrailingZeros();
         Double elapsed=previous.elapsed;
         if(elapsed!=null && capture!=null)elapsed=Math.max(elapsed,event.t());
         var spent=event.charge()==null?previous.spent:event.charge().spent();
         var reply=new Reply(event.step(),event.type(),finished?"finished":"active",capture,total,elapsed,event.charge(),spent);
-        return new PreparedStep(event,reply,history.zip(reply),sky,business);
+        return new PreparedStep(event,reply,history.zip(reply),sky,business,fits);
     }
     private void persist(String runId,PreparedStep prepared,String retry,byte[] input){
         var event=prepared.event();
         db.update("INSERT INTO observatory_step(run_id,step_no,kind,retry_key,input_hash,event,response,sky) VALUES(?,?,?,?,?,?,?,?)",
                 runId,event.step(),event.type(),retry,input,json.writeValueAsString(event),prepared.response(),prepared.sky());
+        if(prepared.fits()!=null)ImageStore.save(db,runId,event.step(),prepared.fits());
         var reply=prepared.reply();
         var capture=reply.observation();
         if(capture!=null){
@@ -339,7 +340,7 @@ final class RunJournal {
                 var end=new Event(count+1,"game_end","","",message,competition==null?(last==null?0:last.t()):competition.now,last==null?rule.lat():last.lat(),
                         last==null?rule.lon():last.lon(),last==null?0:last.az(),last==null?0:last.alt(),last==null?180:last.radius(),
                         last==null?null:last.mag(),0,List.of(),Instant.now().toString(),sourceIp,last==null?!rule.revealStartCoordinates():Boolean.TRUE.equals(last.siteHidden()),null,null,null,null,null,last==null?null:last.fieldWidthDeg());
-                persist(runId,prepare(end,true,null,cost(runId),null,null),null,null);
+                persist(runId,prepare(end,true,null,cost(runId),null,null,null),null,null);
             }
             db.update("UPDATE observatory_game SET closed_at=CURRENT_TIMESTAMP(6) WHERE id=?",id);
     }

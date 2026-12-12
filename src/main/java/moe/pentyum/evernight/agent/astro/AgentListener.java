@@ -14,16 +14,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 class AgentListener {
     private static final String UUID_PATH="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/daylight|/frames/[0-9]+|/steps/[0-9]+/response|/video|/movie|/voices|/code-audit|/pvp)?");
+    private static final Pattern ARCHIVE=Pattern.compile("/api/archives/("+UUID_PATH+")(/daylight|/frames/[0-9]+|/steps/[0-9]+/(?:response|image)|/video|/movie|/voices|/code-audit|/pvp)?");
     private static final Pattern CANCEL_VIDEO=Pattern.compile("/api/video-queue/"+UUID_PATH);
     private static final Pattern KEY_ACTION=Pattern.compile("/api/account/keys/"+UUID_PATH+"(?:/secret|/default)?");
     private static final Pattern MODEL_ICON=Pattern.compile("/vendor/model-icons/[a-z]+\\.png");
     private static final Pattern GAME_RUNS=Pattern.compile("/api/watch/games/"+UUID_PATH+"/runs");
     private static final Pattern PVP_VIEW=Pattern.compile("/api/watch/games/"+UUID_PATH+"/pvp");
     private static final Pattern GAME_ACTION=Pattern.compile("/api/watch/games/"+UUID_PATH+"/(?:invite|close|start)");
-    private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream|/observation)?");
+    private static final Pattern LIVE=Pattern.compile("/api/watch/runs/"+UUID_PATH+"(?:/stream|/observation|/images/[0-9]+)?");
     private static final Set<String> PUBLIC_READ=Set.of("/login","/signup.js","/observe","/api/account/session",
-        "/api/observe/earth","/api/observe/endpoint","/protocol.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js","/sky-canvas.js",
+        "/api/observe/earth","/api/observe/endpoint","/protocol.js","/fits-viewer.js","/observer.js","/watch.js","/station-facts.js","/sky-page.js","/sky-clock.js","/sky-layout.js","/style.css","/viewer.js","/sky-canvas.js",
         "/vendor/alpine/cdn.min.js","/vendor/three/OrbitControls.js","/vendor/three/three.module.js","/vendor/three/three.core.js");
     private static final Set<String> SPECTATOR_READ=Set.of("/watch","/api/watch/rule-definitions","/api/watch/management-defaults","/api/watch/landings","/api/watch/games","/api/watch/earth","/api/watch/galactic","/api/watch/galactic/target","/api/watch/preview","/api/watch/sky","/api/watch/target");
     @Bean org.springframework.boot.tomcat.TomcatContextCustomizer sessionTransport(ProxySource source){
@@ -47,7 +47,7 @@ class AgentListener {
                 String path=req.getRequestURI(),method=req.getMethod();
                 boolean get="GET".equals(method),read=get||"HEAD".equals(method),post="POST".equals(method);
                 boolean agentRoute=(read&&Set.of("/api/agent/AGENT.md","/api/agent/astro.py","/api/agent/manifest").contains(path))
-                    ||(get&&Set.of("/api/agent/pvp","/api/agent/catalog","/api/agent/run","/api/agent/rules","/api/agent/code-audit").contains(path))
+                    ||(get&&Set.of("/api/agent/pvp","/api/agent/catalog","/api/agent/image","/api/agent/observation","/api/agent/run","/api/agent/rules","/api/agent/code-audit").contains(path))
                     ||("PUT".equals(method)&&path.equals("/api/agent/code-audit"))
                     ||(post&&Set.of("/api/agent/pvp","/api/agent/runs","/api/agent/steps").contains(path));
                 res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","same-origin");res.setHeader("X-Content-Type-Options","nosniff");

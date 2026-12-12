@@ -25,7 +25,8 @@ final class GameLobbyApi {
     }
     @GetMapping(BASE) Object games(){
         return db.queryForList("""
-            SELECT g.id,w.settings->>'$.title' AS systemName,COALESCE(w.settings->>'$.stationRule.gameMode','classic') AS gameMode,p.stage AS pvpStage,
+            SELECT g.id,w.settings->>'$.title' AS systemName,COALESCE(w.settings->>'$.stationRule.gameMode','classic') AS gameMode,
+                   COALESCE(w.settings->>'$.stationRule.observationMode','catalog') AS observationMode,p.stage AS pvpStage,
                    (SELECT COUNT(*) FROM observatory_run r WHERE r.owner_hash=g.owner_hash AND NOT r.finished) AS activeRuns
             FROM observatory_game g JOIN observatory_world w ON w.owner_hash=g.owner_hash LEFT JOIN observatory_pvp p ON p.game_id=g.id
             WHERE g.closed_at IS NULL AND (g.listed OR EXISTS(SELECT 1 FROM observatory_run a

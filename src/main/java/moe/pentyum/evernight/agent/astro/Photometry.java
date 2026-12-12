@@ -80,12 +80,20 @@ final class Photometry {
         return reflected(o,obs,ZERO,support,scene,scene,null);
     }
     static Result reflected(ObjectAt o,Vec obs,Vec observerVelocity,Body support,List<ObjectAt> scene,List<ObjectAt> foreground,Occultation.Horizon horizon){
-        Vec line=obs.sub(o.p);double dist=line.len();Vec view=line.mul(1/dist);
-        double radius=o.diskRadius(view);
-        var region=Occultation.region(obs,o.p,radius,foreground,o.body,support,horizon);
+        return reflection(o,obs,observerVelocity,support,scene,foreground,horizon).total();
+    }
+
+    // A single retarded scene and the same visibility solution feed both instruments.
+    record Reflection(ObjectAt target,Vec observer,List<ObjectAt> scene,Occultation.Region region,
+                      Illumination lighting,Result total){}
+    static Reflection reflection(ObjectAt o,Vec obs,Vec observerVelocity,Body support,List<ObjectAt> scene,
+                                 List<ObjectAt> foreground,Occultation.Horizon horizon){
+        Vec view=obs.sub(o.p).unit();
+        var region=Occultation.region(obs,o.p,o.diskRadius(view),foreground,o.body,support,horizon);
         double transmission=region.fraction();
-        if(transmission==0)return new Result(new double[Bands.COUNT],0);
-        return reflectedDisk(o,obs,scene,region,transmission,illumination(o,scene,view,observerVelocity),null);
+        if(transmission==0)return new Reflection(o,obs,scene,region,new Illumination(List.of(),0,false),new Result(new double[Bands.COUNT],0));
+        var lighting=illumination(o,scene,view,observerVelocity);
+        return new Reflection(o,obs,scene,region,lighting,reflectedDisk(o,obs,scene,region,transmission,lighting,null));
     }
 
     record Illumination(List<Lamp> lamps,int stellarCount,boolean nearShadow){}

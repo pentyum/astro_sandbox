@@ -253,7 +253,7 @@ final class PvpMatch {
                     var owner=r.players.get(b.owner());owner.income=owner.income.add(b.rent());owner.leasedSeconds=owner.leasedSeconds.add(b.plan().exposure());
                     store.event(r,"paid",b.actor(),b.owner(),b.id(),Map.of("rent",b.rent(),"instrumentCost",b.plan().charge().cost(),"seconds",b.plan().exposure()));
                 }
-                store.event(r,"catalog",b.actor(),b.actor(),b.id(),Map.of("step",ready.event().step(),"round",ready.reply().observation().round()));
+                store.event(r,ready.reply().observation().image()==null?"catalog":"image",b.actor(),b.actor(),b.id(),Map.of("step",ready.event().step(),"round",ready.reply().observation().round()));
             }else store.event(r,"failed",b.actor(),b.owner(),b.id(),Map.of("reason",failure));
             wake(r,p);store.save(r);
         });

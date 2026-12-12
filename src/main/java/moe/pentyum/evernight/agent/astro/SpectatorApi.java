@@ -101,6 +101,7 @@ class SpectatorApi {
             @RequestParam(required=false) Double t,@RequestParam(required=false) Double lat,
             @RequestParam(required=false) Double lon,@RequestParam(defaultValue="G") CatalogDetector.Band band){
         var game=browseSite(browseGame(gameId),body);
+        if(game.rule().imaging())throw Validation.bad("图像局请跟随一次已完成的观测查看 FITS，无法免费预览星表");
         if(!game.rule().revealStartCoordinates() && (lat==null)!=(lon==null))throw Validation.bad("请同时指定经纬度");
         return preview(game,browseTime(t,gameId,body),lat,lon,band);
     }
@@ -166,7 +167,7 @@ class SpectatorApi {
         var siteWorld=new World(world.salt(),world.hostKey(),world.title(),station,world.solar(),world.backgroundExclusions(),world.bodies());
         var rule=base.rule();
         var browseRule=new ObservationWorld.StationRule(ObservationWorld.Movement.coordinates,rule.lat(),rule.lon(),false,
-                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope(),rule.astrometricNoise(),rule.astrometrySigmaArcsec(),rule.management(),rule.seeing(),rule.daylightThreshold(),rule.classicFieldWidthDeg());
+                rule.revealStartCoordinates(),rule.allowDaylightObservation(),rule.photometricNoise(),rule.fluxNoisePercent(),rule.allowWebSearch(),rule.revealLandingScope(),rule.landingScope(),rule.astrometricNoise(),rule.astrometrySigmaArcsec(),rule.management(),rule.seeing(),rule.daylightThreshold(),rule.classicFieldWidthDeg(),rule.observationMode());
         return new ObservationWorld.Game(siteWorld,browseRule,base.gameVersion(),base.referenceTemperaturesK());
     }
     private Map<String,Object> snapshot(ObservationWorld.Game game,double t,double lat,double lon,Measurement.Truth[] stars){

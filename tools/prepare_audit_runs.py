@@ -190,10 +190,10 @@ def collect(args):
     management = (world.get("stationRule") or {}).get("management")
     payments = []
     if management and management.get("pvp"):
-        # A payment and its catalog share an order ID and commit in the same transaction.
+        # A payment and its observation share an order ID and commit in the same transaction.
         last = int(cohort[0]["logEnd"])
         rows = read(f"""SELECT HEX(event) FROM observatory_pvp_log
-                       WHERE game_id='{game}' AND id<={last} AND event->>'$.type' IN ('paid','catalog')
+                       WHERE game_id='{game}' AND id<={last} AND event->>'$.type' IN ('paid','catalog','image')
                        ORDER BY id""")
         paid = {}
         for line in rows:
@@ -206,7 +206,7 @@ def collect(args):
                 payments.append({"tenant":payment["sender"], "owner":payment["recipient"],
                                  "rent":payment["data"]["rent"], "step":event["data"]["step"]})
         if paid:
-            raise ValueError("存在未匹配到星表的租金记录")
+            raise ValueError("存在未匹配到观测结果的租金记录")
     for row in cohort:
         row.pop("logEnd")
         reserved = row.pop("reserved")

@@ -25,6 +25,8 @@ class ClientTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.pvp = False
+        self.fits = None
+        self.corrupt = False
         self.actions = []
         self.replies = {}
         self.reject = False
@@ -69,6 +71,9 @@ class ClientTest(unittest.TestCase):
                         test.replies[key] = {"orderId": key, "type": action["type"], "status": "queued"}
                     else:
                         test.replies[key] = {"step": len(test.replies) + 1, "type": action["type"]}
+                        if test.fits:
+                            test.replies[key]["observation"] = {"image": {
+                                "sha256": hashlib.sha256(test.fits).hexdigest(), "bytes": len(test.fits)}}
                 if test.disconnect:
                     test.disconnect = False
                     self.close_connection = True
@@ -86,6 +91,17 @@ class ClientTest(unittest.TestCase):
 
             def do_GET(self):
                 test.assertEqual(test.guide,self.headers.get("X-Astro-Guide-URL"))
+                if self.path.startswith("/api/agent/image") and test.fits:
+                    test.assertEqual("Bearer demo-key", self.headers["Authorization"])
+                    test.assertEqual("demo-run", self.headers["X-Astro-Run"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/fits")
+                    self.send_header("Content-Length", str(len(test.fits)))
+                    self.send_header("X-Observation-Step", "1")
+                    self.send_header("X-Image-SHA256", hashlib.sha256(test.fits).hexdigest())
+                    self.end_headers()
+                    self.wfile.write(test.fits[:-1] + b"!" if test.corrupt else test.fits)
+                    return
                 if self.path.startswith("/api/agent/pvp?"):
                     self.answer(200, {"stage": "active", "turn": "turn-7", "cursor": 5, "events": []})
                     return
@@ -124,6 +140,24 @@ class ClientTest(unittest.TestCase):
                              "--harness", "test", "--model", "model")
         self.assertEqual("demo-run", joined["runId"])
         self.assertEqual("/archives?run=demo-run", joined["replayUrl"])
+
+    def test_image_download_and_retry_do_not_reexpose_or_overwrite(self):
+        self.join()
+        self.fits = b"SIMPLE  =".ljust(2880)
+        for name in ("thought", "reason"):
+            (self.work / (name+".txt")).write_text("测光", encoding="utf-8")
+        self.corrupt = True
+        result = self.invoke("observe")
+        self.assertIn("image --step 1", result["downloadError"])
+        self.assertFalse((self.work / "observation-1.fits").exists())
+        self.corrupt = False
+        self.assertEqual("observation-1.fits", self.invoke("image", "--step", "1")["file"])
+        self.assertEqual(self.fits, (self.work / "observation-1.fits").read_bytes())
+        self.assertEqual(1, self.invoke("image")["step"])
+        self.assertIn("已存在", self.invoke("image", "--output", "reason.sent.txt", ok=False))
+        self.assertEqual("测光", (self.work / "reason.sent.txt").read_text(encoding="utf-8"))
+        self.assertEqual(len(self.actions), 1)
+        self.assertNotIn("pending", json.loads((self.work / ".astro-run.json").read_text()))
 
     def test_pvp_uses_sealed_actions_and_recovers_a_lost_receipt(self):
         self.pvp = True

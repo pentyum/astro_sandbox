@@ -41,7 +41,7 @@ function spectatorSky(){
    this.cancelGalaxy();this.clearInvitation();active=false;listVersion++;rosterVersion++;ticket++;clearTimeout(poll);
    this.stopBrowsing();stream?.close();stream=null;this.dialog='';
   },
-  gameLabel(g){return g.systemName+' · '+(g.pvpStage?'经营 PvP · '+matchStage(g.pvpStage):g.gameMode==='management'?'天文台经营':'经典')+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
+  gameLabel(g){return g.systemName+' · '+(g.pvpStage?'经营 PvP · '+matchStage(g.pvpStage):g.gameMode==='management'?'天文台经营':'经典')+(g.observationMode==='image'?' · FITS':'')+' · '+g.id.slice(0,8)+' · '+g.activeRuns+' 位 Agent';},
   async refreshList(preferred){
    clearTimeout(poll);const v=++listVersion;
    try{

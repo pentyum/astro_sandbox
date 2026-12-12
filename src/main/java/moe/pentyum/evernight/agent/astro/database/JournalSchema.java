@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 final class JournalSchema {
-    private static final int CURRENT=6;
+    private static final int CURRENT=7;
     JournalSchema(JdbcTemplate database,org.springframework.core.env.Environment env) {
         if(!env.getProperty("ASTRO_MIGRATE",Boolean.class,true)){
             if(!Integer.valueOf(CURRENT).equals(database.queryForObject(
@@ -76,6 +76,15 @@ final class JournalSchema {
                 if(db.queryForObject("SELECT COUNT(*) FROM observatory_journal_schema WHERE version=6",Integer.class)==0){
                     upgradeV6(db);
                     db.update("INSERT INTO observatory_journal_schema(version) VALUES(6)");
+                }
+                if(db.queryForObject("SELECT COUNT(*) FROM observatory_journal_schema WHERE version=7",Integer.class)==0){
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS observatory_image (
+                            run_id CHAR(36) CHARACTER SET ascii NOT NULL, step_no INT NOT NULL, part INT NOT NULL,
+                            data MEDIUMBLOB NOT NULL, PRIMARY KEY(run_id,step_no,part),
+                            FOREIGN KEY(run_id,step_no) REFERENCES observatory_step(run_id,step_no) ON DELETE CASCADE
+                        ) ENGINE=InnoDB""");
+                    db.update("INSERT INTO observatory_journal_schema(version) VALUES(7)");
                 }
             }
             finally { db.queryForObject("SELECT RELEASE_LOCK(?)", Integer.class, lock); }

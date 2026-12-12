@@ -126,6 +126,8 @@ document.addEventListener('alpine:init',()=>{
    }catch(e){if(version===openVersion)this.error=e.message;}
    if(version===openVersion&&!this.data.finished)progressTimer=setTimeout(()=>this.refreshMatchReplay(id,version),5000);
   },
+  get imageStep(){return this.data?.stationRule?.observationMode==='image'&&this.current?.type==='observation';},
+  get imagePath(){return this.imageStep?'/api/archives'+this.framePath(this.current.step,'steps').replace('/response','/image'):'';},
   framePath(step,kind,extra={}){
    const e=this.data?.steps.find(s=>s.step===step),params=new URLSearchParams(extra);
    if(this.data?.matchReplay && e?.runId)params.set('participant',e.runId);
@@ -173,7 +175,7 @@ document.addEventListener('alpine:init',()=>{
      if(scene){
       if(!await this.frame(scene.step,v))return;
       viewer.selectedId=null;viewer.queryCone=scene;this.hudName='';
-      this.caption='第 '+scene.step+' 步 '+(scene.band?scene.band+' 波段　':'观测天区　')+(scene.exposureSeconds!=null?scene.exposureSeconds+' 秒　':'')+scene.count+' 个源';
+      this.caption='第 '+scene.step+' 步 '+(scene.band?scene.band+' 波段　':'观测天区　')+(scene.exposureSeconds!=null?scene.exposureSeconds+' 秒　':'')+(this.data.stationRule?.observationMode==='image'?'FITS 图像':scene.count+' 个源');
       const camera=viewer.observationCamera(scene);
       await slew(viewer,camera.az,camera.alt,camera.fov,v);
      }else{viewer.selectedId=null;viewer.queryCone=null;viewer.set('sky',[],null,null,true,'bary');this.caption='尚无观测';}

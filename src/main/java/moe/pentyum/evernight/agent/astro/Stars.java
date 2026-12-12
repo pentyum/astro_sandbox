@@ -193,6 +193,34 @@ final class Stars {
         COLUMN.setRelease(cached,s.index,delta);
         return delta;
     }
+    // Preselect once before a long image integration. Inertial field tracking removes the
+    // site rotation. A 1 degree guard covers aberration below 0.005 c (less than 0.29 deg)
+    // and parallax over 1e-5 pc at 0.1 pc. Keep binaries, close neighbours and fast movers.
+    record TrackedField(Vec origin,List<Star> selected,List<Star> all){
+        List<Star> at(Eye eye){
+            return eye.p.sub(origin).len()<=1e-5 && eye.v.len()<=.005*C?selected:all;
+        }
+    }
+
+    static TrackedField tracked(List<Star> sources,Eye start,Vec aim,double width,double t,double seconds){
+        double edge=cos(atan(sqrt(2)*tan(width*RAD/2))+RAD);
+        var selected=new ArrayList<Star>();
+        for(Star s:sources){
+            if(s.track==null){
+                Vec ray;
+                if(Double.isFinite(s.d)){
+                    ray=emission(s,start,t).offsetPc();
+                    if(ray.len()>=.1 && s.v.len()<.1*C && ray.dot(aim)<edge*ray.len())continue;
+                }else{
+                    ray=s.u.add(s.proper.mul(t+(2000-s.epoch)*YEAR));
+                    if(s.proper.len()*seconds<.001 && ray.dot(aim)<edge*ray.len())continue;
+                }
+            }
+            selected.add(s);
+        }
+        return new TrackedField(start.p,selected,sources);
+    }
+
     interface Filter {boolean accept(Vec apparent);}
     List<Light> observe(Eye eye,double t,double limit,Filter field,Set<String> exclude){
         return observe(all,eye,t,limit,field,exclude);

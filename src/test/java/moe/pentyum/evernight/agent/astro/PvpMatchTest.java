@@ -28,11 +28,13 @@ class PvpMatchTest {
     private String game;
     private final Accounts.User creator=new Accounts.User(1,"创建者",false);
 
-    private void room(){
+    private void room(){room("catalog");}
+    private void room(String mode){
         var input=json.createObjectNode().put("gameMode","management").put("area","solar").put("target","planet").put("realOnly",true);
         var config=json.valueToTree(ObservatoryBusiness.DEFAULT).deepCopy();
         ((tools.jackson.databind.node.ObjectNode)config).put("pvp",true).put("matchDurationSeconds",3000);
         input.set("management",config);
+        input.put("observationMode",mode);
         var options=json.treeToValue(input,GameOptions.class);
         var solar=population.draw(options);
         var mars=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"mars",true,solar.backgroundExclusions(),solar.bodies());
@@ -62,6 +64,39 @@ class PvpMatchTest {
     }
     private List<PvpStore.Log> events(String actor){return pvp.events(game,actor,0,100);}
     private void amount(String expected,Object value){assertEquals(0,new BigDecimal(expected).compareTo((BigDecimal)value));}
+
+    @Test void imageBookingsReleaseOnlyTheParticipantsFitsAfterTheShutterCloses(){
+        room("image");
+        var guest=accounts.signup("image_guest","test-image-password",accounts.issueInvite(new Accounts.User(1,"admin",true)));
+        String a=join("A"),b=join("B",guest.id());
+        match.start(game,creator);
+        send(a,Map.of("type","action","action",Map.of("type","observation","thought","勘测","reason","选址","exposureSeconds",1)));
+        pass(a);send(b,Map.of("type","yield","wakeAt",5));
+        match.tick(game);
+        assertThrows(ResponseStatusException.class,()->journal.latest(a));
+        ready(a);
+        var image=journal.latest(a);
+        assertEquals(60d,image.fieldWidthDeg());
+        assertEquals(2048,image.image().width());
+        assertNull(image.sources());
+        assertTrue(events(a).stream().anyMatch(e->e.type().equals("image")));
+        assertFalse(events(a).stream().anyMatch(e->e.type().equals("catalog")));
+        assertFalse(events(b).stream().anyMatch(e->e.type().equals("image")));
+        var replay=json.valueToTree(archives.match(game,creator,null)).path("steps");
+        int delivered=0;
+        for(var step:replay){
+            assertNotEquals("image",step.path("type").asString());
+            if(step.path("type").asString().equals("observation")){
+                delivered++;
+                assertEquals(a,step.path("runId").asString());
+                assertEquals(1,step.path("runStep").asInt());
+            }
+        }
+        assertEquals(1,delivered);
+        assertFalse(RunAccess.canReadLive(journal,guest,a));
+        assertThrows(ResponseStatusException.class,()->archives.frameRun(game,a,guest));
+        amount("0.2",journal.cost(a).spent());
+    }
 
     @Test void reservationsAreSealedAndTimeoutReleasesTheClock(){
         room();String a=join("A"),b=join("B");

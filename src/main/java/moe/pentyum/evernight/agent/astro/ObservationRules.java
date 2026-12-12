@@ -36,6 +36,8 @@ final class ObservationRules {
     static final List<Control> CONTROLS = List.of(
         new Control("对局模式",Field.choice("gameMode","classic",List.of("classic","management")),
                 Map.of("classic","经典模式","management","天文台经营模式"),"",null),
+        new Control("观测数据",Field.choice("observationMode","catalog",List.of("catalog","image")),
+                Map.of("catalog","星表","image","图像 · FITS"),"图像局仅交付 2048 × 2048 的单波段定标图像，整局固定。",null),
         new Control("观测站移动方式",Field.choice("movementMode","coordinates",List.of("fixed","surface","coordinates")),
                 Map.of("fixed","禁止移动","surface","按地表距离移动","coordinates","移动至任意经纬度"),"",null),
         flag("revealLandingScope","告知开局限定范围",true,"向 Agent 公开恒星系范围、落点类型和是否仅限真实天体。指定的天体名称与编号保密。"),
@@ -71,6 +73,7 @@ final class ObservationRules {
             input.put("photometricNoise",opts.photometricNoise());
             input.put("astrometricNoise",opts.astrometricNoise());
             input.put("seeingEnabled",opts.seeingEnabled());
+            input.put("observationMode",Validation.valid(opts.observationMode(),"catalog","catalog","image"));
             input.put("gameMode",Validation.valid(opts.gameMode(),"classic","classic","management"));
         }
         var rules=SCHEMA.snapshot(input);
@@ -87,6 +90,8 @@ final class ObservationRules {
                 rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),rules.enabled("allowDaylightObservation"),
                 rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()),rules.enabled("allowWebSearch"),
                 rules.enabled("revealLandingScope"),Landings.LandingScope.from(opts),rules.enabled("astrometricNoise"),
-                POSITION_SIGMA.resolve(opts==null?null:opts.astrometrySigmaArcsec()),config,seeing).forNewMatch();
+                POSITION_SIGMA.resolve(opts==null?null:opts.astrometrySigmaArcsec()),config,seeing,
+                SurfaceDaylight.THRESHOLD,operating?null:ObservationWorld.CLASSIC_FIELD_WIDTH_DEG,
+                ObservationWorld.Mode.valueOf((String)rules.values().get("observationMode"))).forNewMatch();
     }
 }

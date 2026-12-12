@@ -16,7 +16,7 @@ final class ObservationEngine {
 
     ObservationEngine(Sky sky,TargetIndex names){this.sky=sky;this.names=names;}
 
-    record Result(Capture capture,List<Truth> truth){}
+    record Result(Capture capture,List<Truth> truth,byte[] fits){}
     Result observe(ObservationWorld.Game game,ObservationWorld.Coordinates station,double t,Exposure.Pointing pointing,
                    boolean hidden,Band band,BigDecimal requestedExposure,ObservatoryBusiness.Plan plan,int step,int round){
         var rule=game.rule();
@@ -35,7 +35,10 @@ final class ObservationEngine {
         var detector=new CatalogDetector(rule.photometricNoise(),percent,effective,width);
         double depth=detector.limitingMagnitude();
         double limit=mag==null?depth:min(mag,depth);
-        var field=Exposure.integrate(sky,game,t,station,seconds,pointing,band,limit);
+        var image=rule.imaging()?new ImageDetector(ImageDetector.Camera.of(pointing,band,t,seconds,area,seeing,
+                rule.photometricNoise(),percent,factor),positionSigma,new SplittableRandom(random.nextLong())):null;
+        var field=Exposure.integrate(sky,game,t,station,seconds,pointing,band,limit,image);
+        var product=image==null?null:image.finish();
         var ordered=new ArrayList<>(field.rows());
         Collections.shuffle(ordered,random);
         var numbers=new HashMap<String,CatalogNumber>();
@@ -55,8 +58,10 @@ final class ObservationEngine {
             String ref=field.refs().get(row.id());
             all.add(Truth.from(row,names.observationName(game.world(),ref),ref,numbers.get(row.id())));
         }
-        var capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,publicRows.size(),publicRows,rule.movementMode(),band,exposure,
-                CatalogDetector.reportedDepth(depth,pointing.fieldWidthDeg()==null),round,positionSigma,seeing,pointing.fieldWidthDeg());
-        return new Result(capture,all);
+        var capture=new Capture("horizontal",step,t,hidden?null:station.lat(),hidden?null:station.lon(),az,alt,radius,mag,
+                image==null?publicRows.size():null,image==null?publicRows:null,rule.movementMode(),band,exposure,
+                CatalogDetector.reportedDepth(depth,pointing.fieldWidthDeg()==null),round,positionSigma,seeing,pointing.fieldWidthDeg(),
+                product==null?null:product.info());
+        return new Result(capture,all,product==null?null:product.fits());
     }
 }

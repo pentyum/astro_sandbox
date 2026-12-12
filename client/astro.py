@@ -94,6 +94,50 @@ def call(api, path, token, body=None, key=None, *, game=None, run=None):
         return json.load(response)
 
 
+def download_image(state, step=None, output=None, expected=None):
+    """Download one immutable exposure without holding a complete FITS file in RAM."""
+    api = state["api"]
+    check_transport(api)
+    if step is not None and step < 1:
+        raise ValueError("请指定正整数步号")
+    req = request.Request(api + "/image" + ("?step=" + str(step) if step is not None else ""))
+    req.add_unredirected_header("Authorization", "Bearer " + state["apiKey"])
+    req.add_unredirected_header("X-Astro-Run", state["runId"])
+    req.add_unredirected_header("X-Astro-Guide-URL", api + "/AGENT.md")
+    with request.urlopen(req, timeout=600) as response:
+        actual = int(response.headers.get("X-Observation-Step", "0"))
+        size = int(response.headers.get("Content-Length", "0"))
+        digest = response.headers.get("X-Image-SHA256", "")
+        if (actual < 1 or (step is not None and actual != step) or size <= 0 or size > 64 * 1024**2
+                or size % 2880 or response.headers.get_content_type() != "application/fits"
+                or (expected and (expected["sha256"] != digest or expected["bytes"] != size))):
+            raise ValueError("图像回执与下载信息不一致")
+        target = Path(output or f"observation-{actual}.fits")
+        tmp = tempfile.NamedTemporaryFile(dir=target.parent, prefix=".astro-run-", delete=False)
+        try:
+            count, sha = 0, hashlib.sha256()
+            with tmp:
+                for block in iter(lambda: response.read(128 * 1024), b""):
+                    if count + len(block) > size or (not count and not block.startswith(b"SIMPLE  =")):
+                        raise ValueError("FITS 文件格式或长度无效")
+                    sha.update(block)
+                    tmp.write(block)
+                    count += len(block)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            if count != size or sha.hexdigest() != digest:
+                raise ValueError("FITS 完整性校验失败")
+            try:
+                os.link(tmp.name, target)
+            except FileExistsError:
+                if (target.is_symlink() or not target.is_file() or target.stat().st_size != size
+                        or hashlib.sha256(target.read_bytes()).hexdigest() != digest):
+                    raise ValueError(f"{target} 已存在，请用 image --step {actual} --output 另一个文件名 下载")
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    return {"step": actual, "file": str(target), "bytes": size, "sha256": digest}
+
+
 AUDIT_LIMIT = 100 * 1024**2
 
 
@@ -312,6 +356,13 @@ def submit(state, args):
     archive(pending["files"])
     state.pop("pending")
     save(state)
+    info = (reply.get("observation") or {}).get("image")
+    if info:
+        try:
+            reply["download"] = download_image(state, reply["step"], expected=info)
+        except (OSError, HTTPException, ValueError, KeyError) as exc:
+            # The server already committed this step. A download retry must never expose again.
+            reply["downloadError"] = f"曝光已保存，下载失败（{exc}）。请用 python astro.py image --step {reply['step']} 重新下载。"
     return reply
 
 
@@ -356,6 +407,8 @@ def run(args):
                 raise ValueError("当前运行未开启 PvP")
             if args.operation == "inbox":
                 return pvp_read(state, args.wait, args.after)
+        if args.command == "image":
+            return download_image(state, args.step, args.output)
         if args.command == "catalog" and getattr(args, "step", None) is not None:
             return call(state["api"], "catalog?step=" + str(args.step), state["apiKey"], run=state["runId"])
         if args.command in ("status", "catalog"):
@@ -421,6 +474,9 @@ def arguments():
     commands.add_parser("status", help="查看本次运行的状态和规则")
     rules = commands.add_parser("rules", help="读取本局规则总览或指定主题")
     rules.add_argument("topic", nargs="?", default="overview", help="省略以查看本局可查询的主题")
+    image = commands.add_parser("image", help="下载已完成的 FITS 图像")
+    image.add_argument("--step", type=int, help="操作步号，默认最近一次曝光")
+    image.add_argument("--output", help="文件路径，默认 observation-步号.fits")
     commands.add_parser("catalog", help="重读已完成的星表").add_argument("--step", type=int, help="指定操作步骤，默认最近一次")
     pvp = commands.add_parser("pvp", help="经营对抗赛通信、租赁与回合交接")
     ops = pvp.add_subparsers(dest="operation", required=True)

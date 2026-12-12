@@ -26,7 +26,7 @@ final class MatchReplay {
             var data=json.valueToTree(entry.data());
             if(entry.type().equals("reserved"))bookingOwners.put(entry.orderId(),seatByRun.get(entry.recipient()));
             String kind=switch(entry.type()){
-                case "catalog" -> "observation";
+                case "catalog","image" -> "observation";
                 case "finished" -> "final";
                 case "note","conclusion","build_site","equip" -> entry.type();
                 default -> null;

@@ -212,7 +212,7 @@ function matchLeaseText(order){
 function matchEventText(event,players=[]){
  const names=id=>players.find(player=>player.id===id)?.name||id?.slice(0,8)||'系统';
  const kinds={joined:'入场',started:'开赛',private:'私信',broadcast:'广播',request:'申请租用',quote:'报价',accept:'成交',reject:'拒绝租用',
-  last_turn:'截止报告回合',expired:'报价到期',reserved:'机时已预约',paid:'租金到账',catalog:'星表已交付',failed:'曝光失败',cancelled:'预约撤销',yield:'结束行动',
+  last_turn:'截止报告回合',expired:'报价到期',reserved:'机时已预约',paid:'租金到账',catalog:'星表已交付',image:'图像已交付',failed:'曝光失败',cancelled:'预约撤销',yield:'结束行动',
   rejected:'指令未执行',build_site:'建站',equip:'换机',finished:'提交最终报告',ended:'对局结束',note:'笔记',conclusion:'阶段结论'};
  const d=event.data||{}, route=names(event.sender)+(event.recipient&&event.sender!==event.recipient?' → '+names(event.recipient):'');
  const detail=[d.text,d.reason,d.step!=null?'第 '+d.step+' 步':'',d.start!=null?'机时 '+d.start+'–'+d.end+' s':'',
