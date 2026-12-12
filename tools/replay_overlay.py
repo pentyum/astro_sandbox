@@ -296,7 +296,79 @@ def telescope_panel(draw, scopes, active):
     write(draw,left+18,bottom-16,note,15,MUTED)
 
 
+def exposure_readings(draw, page, job, left, right):
+    sky = page.sky
+    row = page.image_row
+    actor = (job.get("participants") or {}).get(page.actor, job)
+    name = field(actor, "agentName") or "观测者"
+    if row.get("runStep"):
+        name = f"玩家 {actor['playerNumber']}  /  个人第 {row['runStep']} 步  /  {name}"
+    write(draw, left, 207, name, 20, MUTED, width=right-left)
+    values = [("波段", row["band"]), ("曝光时间", telescope_number(row["exposureSeconds"])+" s"),
+              ("中心方位角", fmt(sky.az, 2)+"°"), ("中心高度角", fmt(sky.alt, 2)+"°"),
+              ("视场边长", telescope_number(row["fieldWidthDeg"])+"°"),
+              ("饱和像素", f"{row['image']['saturatedPixels']:,}")]
+    for i, (label, value) in enumerate(values):
+        x, y = left+248*(i%2), 258+81*(i//2)
+        write(draw, x, y, label, 16, MUTED)
+        write(draw, x, y+37, value, 30, SIGNAL if i < 2 else WHITE, "bold")
+
+
+def exposure_panel(page, job, steps, serial, total):
+    """Keep the entire detector square clear of labels, captions and sky annotations."""
+    im = Image.new("RGB", SIZE, PAPER)
+    draw = ImageDraw.Draw(im)
+    row = page.image_row
+    info = row["image"]
+    side = SIZE[1]
+    with Image.open(BytesIO(info["png"].read())) as frame:
+        if frame.size != (side, side) or frame.mode != "L":
+            raise ValueError("视频观测图像格式不匹配")
+        im.paste(frame, (0, 0))
+
+    left, right = side+40, SIZE[0]-40
+    mark = observatory_mark()
+    im.paste(mark, (left, 32), mark)
+    write(draw, left+62, 49, "// PROTOSTAR OBSERVATORY", 13, MUTED, "label")
+    write(draw, left+62, 79, "长夜月 / 原星观测台", 22, WHITE, "bold")
+    opening = page.kind == "opening"
+    write(draw, right, 75, "INTRO" if opening else f"STEP  {page.step:02d}", 17, SIGNAL, "label", align="right")
+    draw.line((left, 104, right, 104), fill=RULE)
+    write(draw, left, 165, page.heading, 41, WHITE, "bold")
+    write(draw, right, 162, f"{info['size']} × {info['size']}  FITS", 19, MUTED, align="right")
+    if opening:
+        caption = (f"本局首帧示例　{row['band']} 波段　曝光 {telescope_number(row['exposureSeconds'])} s"
+                   f"　视场边长 {telescope_number(row['fieldWidthDeg'])}°")
+        write(draw, left, 211, caption, 18, SIGNAL, width=right-left)
+        for i, line in enumerate(page.lines):
+            write(draw, left, 270+i*37, line, 23)
+    else:
+        exposure_readings(draw, page, job, left, right)
+    draw.line((left, 486, right, 486), fill=RULE)
+    write(draw, left, 527, "对数灰度", 21, WHITE, "bold")
+    write(draw, right, 527, "Jy / 像素", 17, MUTED, align="right")
+    low, high = info["blackJy"], info["whiteJy"]
+    if high > low:
+        for x in range(left, right+1):
+            level = round(255*(x-left)/(right-left))
+            draw.line((x, 547, x, 569), fill=(level,)*3)
+        for i, value in enumerate((low, math.sqrt(low*high), high)):
+            write(draw, left+i*(right-left)//2, 598, f"{value:.3g}", 17, WHITE,
+                  align=("left", "center", "right")[i])
+    else:
+        write(draw, left, 575, "没有高于显示下限的像素", 19, MUTED)
+    write(draw, left, 630, "通量越高越亮，低值和无效值显示为黑色。", 17, MUTED)
+    write(draw, left, 672, "开场" if opening else "回放进度", 15, MUTED)
+    progress = f"{page.page_no:02d} / {page.pages:02d} 页" if opening else f"{page.index:02d} / {steps:02d} 步"
+    write(draw, right, 672, progress, 17, WHITE, "bold", align="right")
+    draw.rectangle((left, 688, right, 694), fill=RULE)
+    draw.rectangle((left, 688, left+round((right-left)*(serial+1)/total), 694), fill=SIGNAL)
+    return im
+
+
 def overlay(page, job, steps, serial, total, sky_canvas, site=None):
+    if page.image_row is not None:
+        return exposure_panel(page, job, steps, serial, total)
     im = Image.new("RGB", SIZE, PAPER)
     draw = ImageDraw.Draw(im)
     x0, y0 = ORIGIN

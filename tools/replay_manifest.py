@@ -1,5 +1,6 @@
 """Read replay metadata sequentially and keep at most three decoded star frames resident."""
 from collections import OrderedDict
+import base64
 from dataclasses import dataclass
 import json
 import math
@@ -23,6 +24,17 @@ def frame_values(rows, station=False):
             if value is not None and str(value).strip():
                 indexed[key, str(value).strip()] = row
     return stars, indexed
+
+
+@dataclass(frozen=True)
+class ImageRef:
+    stream: object
+    offset: int
+    length: int
+
+    def read(self):
+        self.stream.seek(self.offset)
+        return self.stream.read(self.length)
 
 
 @dataclass(frozen=True)
@@ -150,8 +162,17 @@ def read_manifest(source, storage):
             return stream.value()
         return stream.object({"samples": lambda: stream.array(sample)})
 
+    def image():
+        info = stream.value()
+        if info is not None:
+            data = base64.b64decode(info.pop("png"), validate=True)
+            offset = storage.seek(0, 2)
+            storage.write(data)
+            info["png"] = ImageRef(storage, offset, len(data))
+        return info
+
     def step():
-        return stream.object({"stars": lambda: store.save(stream.value(), False), "journey": journey})
+        return stream.object({"stars": lambda: store.save(stream.value(), False), "journey": journey, "image": image})
 
     job = stream.object({"openingSky": station, "steps": lambda: stream.array(step)})
     if stream.peek():

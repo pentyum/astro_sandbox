@@ -234,7 +234,9 @@ def render_job(job, output_file, fps):
                 # The movie and concatenated PCM track use the same exact integer frame clock.
                 append_audio(voice, track, slot, fps)
                 frames, movie_frame = slot.frames, slot.first
-                if page.journey:
+                if page.image_row is not None:
+                    shots = [(frames, 0, page)]
+                elif page.journey:
                     camera = previous.camera if previous else canvas.camera(page.journey.origin)
                     shots = [(frames, 0, replace(page, camera=camera))]
                 else:
@@ -245,7 +247,8 @@ def render_job(job, output_file, fps):
                                       transition, encoder, part, slot.movement, movie_frame, slot.spin_offset)
                     movie_frame += length
                     clips.extend([f"file '{path.name}'", f"duration {length / fps:.9f}"])
-                    previous = state
+                    if state.image_row is None:
+                        previous = state
                 progress.report("video", i + 1)
                 label = "开场旁白" if page.kind == "opening" else f"第 {page.step} 步"
                 print(f"片段 {i + 1}/{len(pages)}：{label}", flush=True)

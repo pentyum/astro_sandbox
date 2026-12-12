@@ -28,6 +28,7 @@ class ImageApiTest {
     @Autowired RunJournal journal;
     @Autowired AgentRunApi agent;
     @Autowired ImageApi images;
+    @Autowired ReplayVideo videos;
     @Autowired WorldStore worlds;
     @Autowired Population population;
     @Autowired Sky sky;
@@ -72,7 +73,7 @@ class ImageApiTest {
         }
     }
 
-    @Test void fitsIsPrivateAtomicAndStableAcrossRetryAndReplay()throws Exception{
+    @Test void fitsIsPrivateAtomicAndStableAcrossRetryAndReplay(@org.junit.jupiter.api.io.TempDir Path dir)throws Exception{
         var api=MockMvcBuilders.standaloneSetup(agent,images).setControllerAdvice(new ApiErrors())
                 .addFilters(permissions.isolateAgent(env,journal)).build();
         var options=json.readValue("""
@@ -114,6 +115,13 @@ class ImageApiTest {
             assertEquals(digest,sha);
         }
         assertEquals(60,journal.cost(run).seconds().doubleValue());
+        var manifest=dir.resolve("replay.json");
+        videos.writeManifest(run,manifest);
+        var steps=json.readTree(manifest.toFile()).path("steps");
+        assertEquals(1,steps.size());
+        var image=steps.get(0).path("image");
+        assertEquals(2048,image.path("size").asInt());
+        assertTrue(image.path("whiteJy").asDouble()>image.path("blackJy").asDouble());
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM observatory_step WHERE run_id=?",Integer.class,run));
         api.perform(get("/api/agent/catalog").headers(headers)).andExpect(status().isUnprocessableEntity());
         api.perform(get("/api/agent/observation").headers(headers)).andExpect(jsonPath("$.image.sha256").value(digest));
@@ -131,6 +139,8 @@ class ImageApiTest {
             byte[] data=response.getContentAsByteArray();
             assertEquals(digest,HexFormat.of().formatHex(Digests.hash(data)));
             assertEquals(data.length,response.getContentLength());
+            if(url.equals(archive))
+                assertArrayEquals(ReplayImage.from(journal.latest(run).image(),data).png(),image.path("png").binaryValue());
             if(url.equals(archive)&&System.getenv("ASTRO_TEST_FITS")!=null)
                 Files.write(Path.of(System.getenv("ASTRO_TEST_FITS")),data);
         }

@@ -65,7 +65,8 @@ class PvpMatchTest {
     private List<PvpStore.Log> events(String actor){return pvp.events(game,actor,0,100);}
     private void amount(String expected,Object value){assertEquals(0,new BigDecimal(expected).compareTo((BigDecimal)value));}
 
-    @Test void imageBookingsReleaseOnlyTheParticipantsFitsAfterTheShutterCloses(){
+    @Test void imageBookingsReleaseOnlyTheParticipantsFitsAfterTheShutterCloses(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception{
         room("image");
         var guest=accounts.signup("image_guest","test-image-password",accounts.issueInvite(new Accounts.User(1,"admin",true)));
         String a=join("A"),b=join("B",guest.id());
@@ -96,6 +97,19 @@ class PvpMatchTest {
         assertFalse(RunAccess.canReadLive(journal,guest,a));
         assertThrows(ResponseStatusException.class,()->archives.frameRun(game,a,guest));
         amount("0.2",journal.cost(a).spent());
+        journal.closeGame(game,creator,"test");
+        var manifest=dir.resolve("match.json");
+        videos.writeManifest(game,manifest);
+        int photos=0;
+        for(var row:json.readTree(manifest.toFile()).path("steps")){
+            if(!row.has("image"))continue;
+            assertEquals("observation",row.path("type").asString());
+            assertEquals(a,row.path("runId").asString());
+            assertEquals(1,row.path("runStep").asInt());
+            assertEquals(2048,row.path("image").path("size").asInt());
+            photos++;
+        }
+        assertEquals(1,photos);
     }
 
     @Test void reservationsAreSealedAndTimeoutReleasesTheClock(){

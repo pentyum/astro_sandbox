@@ -391,6 +391,11 @@ final class ReplayVideo {
                     int local=node.path(match?"runStep":"step").asInt();
                     var journey=film.journeys().get(node.path("step").asInt());
                     if(journey!=null)writeJourney(out,game,node.path("t").asDouble(),journey,opening,task);
+                    if(game.rule().imaging()){
+                        var info=journal.savedReply(run,local).observation().image();
+                        if(info==null)throw new IOException("第 "+local+" 步缺少存档图像");
+                        out.writePOJOProperty("image",ReplayImage.from(info,ImageStore.read(db,run,local,info)));
+                    }
                     out.writePOJOProperty("stars",archives.frame(run,local,game.world()));
                 }
                 out.writeEndObject();

@@ -1,6 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import static java.lang.Math.*;
@@ -54,6 +55,18 @@ final class FitsImage {
     }
     int saturated(){return saturated;}
     byte[] bytes(){return data.array();}
+
+    /** Read the calibrated primary plane of our own verified float32 product, excluding the DQ extension. */
+    static FloatBuffer science(byte[] fits){
+        int length=ImageDetector.SIZE*ImageDetector.SIZE*Float.BYTES;
+        for(int card=0;card+80<=fits.length-length;card+=80){
+            if(fits[card]=='E' && new String(fits,card,8,StandardCharsets.US_ASCII).equals("END     ")){
+                int offset=padded(card+80);
+                return ByteBuffer.wrap(fits,offset,length).asFloatBuffer().asReadOnlyBuffer();
+            }
+        }
+        throw new IllegalArgumentException("无效的观测图像主数组");
+    }
 
     private static final class Header {
         private final StringBuilder text=new StringBuilder();

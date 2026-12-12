@@ -52,7 +52,7 @@ def audio_timeline(pages, voices, fps, transition_seconds):
             frames = spoken_frames + (turn_frames+1 if last_page else 0)
         else:
             lead = LEAD_SAMPLES
-            seconds = max((samples+lead)/HZ+.33, 2.2, sum(len(s) for s in page.lines)/15)
+            seconds = max((samples+lead)/HZ+.33, 4 if page.kind == "image" else 2.2, sum(len(s) for s in page.lines)/15)
             frames = math.ceil(seconds*fps)
         slots.append(AudioSlot(first_frame,frames,lead,samples,spin_offset))
         if page.journey and last_page:

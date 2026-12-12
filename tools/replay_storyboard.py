@@ -173,10 +173,11 @@ class Page:
     seeing_map: bool = False
     actor: str = ""
     previous_board_step: int = 0
+    image_row: dict | None = None
 
     @property
     def uses_sky(self):
-        return self.telescope_index is None and not self.seeing_map
+        return self.image_row is None and self.telescope_index is None and not self.seeing_map
 
 
 def rule_narration(rule):
@@ -193,7 +194,7 @@ def rule_narration(rule):
     if scope:
         area = {"solar": "太阳系内", "extra": "太阳系外", "any": "所有恒星系"}[scope["area"]]
         kind = {"any": "行星或卫星", "planet": "行星", "moon": "卫星"}[scope["target"]]
-        sources = "仅限真实天体" if scope["realOnly"] else "可以包含随机生成的" + kind
+        sources = "仅限真实天体" if scope["realOnly"] or scope["area"] == "solar" else "可以包含随机生成的" + kind
         sentences.append(f"开局范围为{area}的{kind}，{sources}。")
         if scope.get("catalogueStarsOnly"):
             sentences.append("恒星均来自观测星表。")
@@ -298,6 +299,19 @@ def seeing_introduction(surface, config):
     return text
 
 
+def image_introduction(rule, sky, example):
+    lines = ["图像模式下，每次只提供一张单波段图像。", "观测者需自行找星和测光。", "星点会扩散，亮星可能过曝。"]
+    if rule.get("photometricNoise") and (rule.get("fluxNoisePercent") or 0) > 0:
+        lines.append("光子噪声和读出噪声可能淹没暗星。")
+    lines.extend(["反照率和相位影响行星和卫星的亮度，", "扁率和视角影响它们的轮廓。"])
+    speech = "".join(lines)
+    if example:
+        speech += "回放采用对数灰度，通量越高，画面越亮。"
+    else:
+        lines = paginate(speech, font(23))[0].lines
+    return Page(0, 0, "opening", "图像观测原理", lines, speech, sky, speaker="narrator", image_row=example)
+
+
 def opening_pages(job, sky):
     harness = " ".join(field(job, "harness").split())
     model = " ".join(field(job, "model").split())
@@ -312,13 +326,17 @@ def opening_pages(job, sky):
     if actors := job.get("participants"):
         names = "；".join(f"{a['agentName']}，运行在{a['harness']}中的{a['model']}" for a in actors.values())
         introduction = "本场天文台经营对抗赛的参赛者为"+names+"。"
+    rule = job.get("stationRule") or {}
     sections = [("观测者介绍", "欢迎收看长夜月原星观测台，" + introduction),
-                ("本局规则", rule_narration(job.get("stationRule")))]
+                ("本局规则", rule_narration(rule))]
     pages = []
     for heading, text in sections:
         for block in paginate(text, font(23)):
             pages.append(Page(0, 0, "opening", heading, block.lines, block.text, sky, speaker="narrator"))
-    management = (job.get("stationRule") or {}).get("management") or {}
+    if rule.get("observationMode") == "image":
+        example = next((row for row in job.get("steps", ()) if row.get("image") is not None), None)
+        pages.append(image_introduction(rule, sky, example))
+    management = rule.get("management") or {}
     scopes = telescope_catalogue(management)
     for index in range(len(scopes)):
         for block in paginate(telescope_introduction(scopes, index), font(23)):
@@ -541,6 +559,9 @@ def step_pages(row, step, index, kind, last_sky, skies, movement=None, dispatch=
     if movement:
         pages[:0] = [Page(step, index, kind, "观测站移动", block.lines, block.text, last_sky, speaker="narrator")
                      for block in paginate(movement, font(23))]
+    if kind == "observation" and row.get("image") is not None:
+        speech = f"{row['band']} 波段，曝光{telescope_number(row['exposureSeconds'])}秒。"
+        pages.append(Page(step, index, "image", "观测图像", [], speech, last_sky, speaker="narrator", image_row=row))
     for n, page in enumerate(pages, 1):
         page.page_no, page.pages = n, len(pages)
     return pages
