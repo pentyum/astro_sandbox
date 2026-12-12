@@ -2,7 +2,9 @@ import unittest
 from prepare_audit_runs import business_summary
 from unittest.mock import patch
 from PIL import Image, ImageColor
-from render_replay import MAP, SIGNAL, Page, opening_pages, overlay, station_sky, storyboard, write
+from replay_overlay import MAP, overlay
+from replay_style import SIGNAL, write
+from replay_storyboard import Page, opening_pages, station_sky, storyboard
 from replay_seeing import EqualAreaSurface, equator_scale, mollweide, project_field, scale_intervals
 import math
 from PIL import ImageDraw
@@ -32,7 +34,7 @@ class OperationsTest(unittest.TestCase):
         def positions(job, step):
             sky = station_sky({"site":{"lat":34,"lon":121},"t":0,"sources":[]},0)
             page = Page(step,step,"opening" if not step else "observation","开局",[],"",sky,board_step=step)
-            with patch("render_replay.write", wraps=write) as labels:
+            with patch("replay_overlay.write", wraps=write) as labels:
                 overlay(page,job,2,step,2,Image.new("RGB",MAP))
             return {call.args[3]:call.args[2] for call in labels.call_args_list}
         opening = positions({"siteFilm":film},0)
@@ -68,7 +70,7 @@ class OperationsTest(unittest.TestCase):
                 expected = (scopes[i]["name"],f"{100+i}毫米",f"{5+i}度",str(870+i),"0.17")
             for value in expected:
                 self.assertIn(value,spoken)
-            with patch("render_replay.write",wraps=write) as fields:
+            with patch("replay_overlay.write",wraps=write) as fields:
                 frame = overlay(blocks[0],job,steps,0,len(pages),None)
             labels = [c.args[3] for c in fields.call_args_list]
             start = index//5*5
@@ -221,3 +223,16 @@ class OperationsTest(unittest.TestCase):
         self.assertEqual(summary["parallelSeconds"],"6")
         self.assertEqual(summary["totalSpent"],"1.17")
         self.assertIsNone(summary["balance"])
+
+    def test_rental_costs_are_separate_from_the_tenants_own_station_numbers(self):
+        cfg = {"pvp": True, "budget": 100}
+        paid = [{"tenant": "A", "owner": "B", "rent": "3.50", "step": 1}]
+        events = [{"step": 1, "event": {"charge": {"activity": "rented_exposure", "cost": "5.00", "siteId": 1},
+                                         "t": 10, "exposureSeconds": 3}}]
+        a = business_summary(events, cfg, run="A", payments=paid, reserved=7)
+        self.assertEqual(("3.50", "1.50", "88.00"), (a["rentPaid"], a["instrumentAndFacilityCost"], a["available"]))
+        self.assertEqual(1, a["exposureCount"])
+        self.assertEqual("B", a["rentedExposures"][0]["owner"])
+        self.assertEqual([], a["sites"])
+        b = business_summary([], cfg, run="B", payments=paid)
+        self.assertEqual("103.50", b["balance"])

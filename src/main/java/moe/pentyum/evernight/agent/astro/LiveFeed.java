@@ -12,11 +12,11 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Component
 final class LiveFeed {
-    record Update(String run,RunJournal.Event event){}
+    record Update(String run,RunProtocol.Event event){}
     private final SpectatorStream<String> spectators=new SpectatorStream<>(()->new SseEmitter(300_000L),32,256,15_000);
     private final JsonMapper json;
     LiveFeed(JsonMapper json){this.json=json;}
-    ObjectNode visible(RunJournal.Event event){
+    ObjectNode visible(RunProtocol.Event event){
         ObjectNode view=json.valueToTree(event);view.remove("sourceIp");return view;
     }
     @TransactionalEventListener

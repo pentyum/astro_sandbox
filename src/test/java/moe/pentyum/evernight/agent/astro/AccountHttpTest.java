@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIfEnvironmentVariable(named="ASTRO_DB_TESTS",matches="1")
 @Transactional
 class AccountHttpTest {
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @Autowired RunArchives archives;
     @Autowired Accounts accounts;
     @Autowired PlayerAccess login;
@@ -107,7 +108,7 @@ class AccountHttpTest {
         var isolated=new org.springframework.mock.env.MockEnvironment().withProperty("ASTRO_TTS_LIBRARY",dir.toString());
         var speech=new ReplaySpeechApi(new ReplaySpeech(isolated,json));
         var auditRoot=dir.resolve("code_audit");
-        var auditFiles=new CodeAuditFiles(isolated.withProperty("ASTRO_CODE_AUDIT_ROOT",auditRoot.toString()));
+        var auditFiles=new CodeAuditFiles(isolated.withProperty("ASTRO_CODE_AUDIT_ROOT",auditRoot.toString()),db);
         var audit=new CodeAuditApi(accounts,journal,auditFiles);
         var archiveApi=new JournalApi(journal,archives,videos,auditFiles);
         MockMvc api=MockMvcBuilders.standaloneSetup(login,new AgentRunApi(journal,new ProxySource(env),accounts,json),archiveApi,lobby,speech,audit).setControllerAdvice(new ApiErrors())
@@ -119,8 +120,8 @@ class AccountHttpTest {
                 "username","member-"+UUID.randomUUID(),"password","a valid password","invite",voucher)))).andExpect(status().isOk()).andReturn();
         var owner=(MockHttpSession)registration.getRequest().getSession(false);long uid=Accounts.current(owner).id();
         var key=accounts.createKey(uid,"Agent");
-        var game=worlds.open(population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false)),
-                new WorldStore.StationRule(true,30,120,true),Accounts.INITIAL_ADMIN);
+        var game=worlds.open(population.draw(new GameOptions("solar","planet",true,null,ObservationWorld.Movement.coordinates,false)),
+                new ObservationWorld.StationRule(true,30,120,true),Accounts.INITIAL_ADMIN);
         String secret=json.readTree(api.perform(post("/api/watch/games/"+game.gameId()+"/invite").session(owner).contentType("application/json")
                 .content(json.writeValueAsBytes(java.util.Map.of("keyId",key.id())))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray()).get("apiKey").asString();
         var joined=api.perform(post("/api/agent/runs").header("Authorization","Bearer "+secret).header("X-Astro-Game",game.gameId())
@@ -151,10 +152,28 @@ class AccountHttpTest {
                 .content("{\"type\":\"final\",\"text\":\"done\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.type").value("final"))
                 .andExpect(jsonPath("$.codeAudit.required").value(true));
         api.perform(get(auditUrl).headers(headers)).andExpect(jsonPath("$.uploaded").value(false));
+        var limited=new CodeAuditFiles(isolated.withProperty("ASTRO_AUDIT_ACCOUNT_BYTES","1"),db);
+        var limitRequest=new MockHttpServletRequest();
+        limitRequest.setContent(bytes.toByteArray());
+        var limit=assertThrows(org.springframework.web.server.ResponseStatusException.class,()->limited.save(id,uid,limitRequest));
+        assertEquals(507,limit.getStatusCode().value());
+        assertFalse(limited.available(id));
         api.perform(upload).andExpect(status().isOk()).andExpect(jsonPath("$.bytes").value(bytes.size()));
         api.perform(upload).andExpect(status().isOk());
         api.perform(put(auditUrl).headers(headers).contentType("application/zip").content("invalid")).andExpect(status().isUnprocessableEntity());
-        api.perform(get(auditUrl).headers(headers)).andExpect(jsonPath("$.uploaded").value(true));
+        var original=json.readTree(api.perform(get(auditUrl).headers(headers)).andExpect(jsonPath("$.uploaded").value(true))
+                .andReturn().getResponse().getContentAsByteArray()).get("sha256").asString();
+        var newZip=new java.io.ByteArrayOutputStream();
+        try(var zip=new java.util.zip.ZipOutputStream(newZip)){
+            zip.putNextEntry(new java.util.zip.ZipEntry("new.txt"));zip.write(1);
+        }
+        var replace=put(auditUrl).headers(headers).contentType("application/zip").content(newZip.toByteArray());
+        api.perform(replace).andExpect(status().isPreconditionFailed());
+        api.perform(replace.header("If-Match","\""+original+"\"")).andExpect(status().isOk());
+        var current=(String)auditFiles.status(id).get("sha256");
+        api.perform(replace).andExpect(status().isOk());
+        api.perform(put(auditUrl).headers(headers).header("If-Match","\""+current+"\"")
+                .contentType("application/zip").content(bytes.toByteArray())).andExpect(status().isOk());
         assertArrayEquals(bytes.toByteArray(),java.nio.file.Files.readAllBytes(auditRoot.resolve(id+".zip")));
         api.perform(get("/api/archives/"+id).session(owner)).andExpect(jsonPath("$.hasCodeAudit").value(true));
         for(var session:new MockHttpSession[]{owner,admin}){

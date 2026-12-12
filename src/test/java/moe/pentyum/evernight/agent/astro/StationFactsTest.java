@@ -41,10 +41,10 @@ class StationFactsTest {
         assertNull(facts(body("p","planet","bary",10,2,90,0)).meanSolarDayDays());
     }
     @Test void fixedCoordinatesAndEquivalentLongitudes(){
-        var rule=new WorldStore.StationRule(false,31.5,-31,false);
+        var rule=new ObservationWorld.StationRule(false,31.5,-31,false);
         assertEquals(rule.resolve(null,null),rule.resolve(31.5,329.0));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->rule.resolve(30.,null));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->rule.resolve(null,-30.));
-        assertEquals(10.,new WorldStore.StationRule(true,0,0,false).resolve(10.,20.).lat());
+        assertEquals(10.,new ObservationWorld.StationRule(true,0,0,false).resolve(10.,20.).lat());
     }
 }

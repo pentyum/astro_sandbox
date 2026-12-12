@@ -136,7 +136,7 @@ final class SystemModel {
                 flux+=star.luminosity*pow(AU_KM/distance,2);
             }
             double temperature=temp(flux,body.bond,body.greenhouse);
-            if(!Double.isFinite(temperature))throw WorldFactory.bad("开局星体间距无法计算参考表温");
+            if(!Double.isFinite(temperature))throw Validation.bad("开局星体间距无法计算参考表温");
             temperatures.put(body.key,temperature);
         }
         return Map.copyOf(temperatures);

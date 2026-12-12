@@ -3,7 +3,8 @@ from dataclasses import replace
 from io import BytesIO
 import unittest
 from PIL import Image,ImageChops
-from render_replay import MAP, PANEL, Page, overlay, portrait_layer
+from replay_overlay import MAP, PANEL, overlay, portrait_layer
+from replay_storyboard import Page
 
 
 class PortraitTest(unittest.TestCase):

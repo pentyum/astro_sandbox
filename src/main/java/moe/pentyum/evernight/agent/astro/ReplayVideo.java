@@ -46,9 +46,9 @@ final class ReplayVideo {
         Voice observer(){return new Voice(provider,preset,endpoint);}
         static final Settings DEFAULT=new Settings(1,30,0.85);
         void validate(){
-            if(!Double.isFinite(durationFactor)||durationFactor<0.5||durationFactor>2)throw WorldFactory.bad("配音时长倍率须在 0.5 至 2 倍之间");
-            if(!Set.of(15,20,30).contains(fps))throw WorldFactory.bad("帧率须为 15、20 或 30 fps");
-            if(!Double.isFinite(transitionSeconds)||transitionSeconds<0.25||transitionSeconds>2)throw WorldFactory.bad("转场时长须在 0.25 至 2 秒之间");
+            if(!Double.isFinite(durationFactor)||durationFactor<0.5||durationFactor>2)throw Validation.bad("配音时长倍率须在 0.5 至 2 倍之间");
+            if(!Set.of(15,20,30).contains(fps))throw Validation.bad("帧率须为 15、20 或 30 fps");
+            if(!Double.isFinite(transitionSeconds)||transitionSeconds<0.25||transitionSeconds>2)throw Validation.bad("转场时长须在 0.25 至 2 秒之间");
         }
     }
     private static final Set<String> PENDING=Set.of("queued","rendering","cancelling");
@@ -65,7 +65,7 @@ final class ReplayVideo {
             return new PublicJob(status,bytes,error,publicSettings,queuedAt,pending?taskId:null,progress);
         }
     }
-    private record Task(String runId,String id,long requester,boolean match){
+    record Task(String runId,String id,long requester,boolean match){
         String table(){return match?"observatory_match_video":"observatory_video";}
     }
     private final RunArchives archives;
@@ -75,9 +75,12 @@ final class ReplayVideo {
     private final ReplayFiles files;
     private final Path root,renderer,python;private final String version;
     private final long stallTimeoutNanos;
+    private final boolean workerEnabled;
+    private long nextCleanup;
     private final JdbcTemplate db;private final JsonMapper json;private final RunJournal journal;
     ReplayVideo(Environment env,ReplayFiles files,VisualIdentityLibrary portraits,JdbcTemplate db,JsonMapper json,RunJournal journal,BuildProperties build,ReplaySpeech speech,TransactionTemplate tx,RunArchives archives)throws IOException{
         this.archives=archives;
+        workerEnabled=env.getProperty("ASTRO_REPLAY_WORKER",Boolean.class,true);
         long stallSeconds=env.getProperty("ASTRO_REPLAY_STALL_SECONDS",Long.class,1800L);
         if(stallSeconds<=0)throw new IllegalArgumentException("ASTRO_REPLAY_STALL_SECONDS 须为正数");
         stallTimeoutNanos=TimeUnit.SECONDS.toNanos(stallSeconds);
@@ -90,9 +93,11 @@ final class ReplayVideo {
 
     }
     Job status(String id){
-        var jobs=db.query("SELECT state,bytes,error_text,render_settings,queued_at,task_id,billing_user FROM observatory_video_queue WHERE run_id=?",(r,n)->{
+        var jobs=db.query("""
+                SELECT v.*,p.task_id AS movieVersion FROM observatory_video_queue v
+                LEFT JOIN observatory_publication p ON p.run_id=v.run_id WHERE v.run_id=?""",(r,n)->{
             String settings=r.getString("render_settings");
-            return new Job(r.getString("state"),files.publishedBytes(id,r.getLong("bytes")),r.getString("error_text"),
+            return new Job(r.getString("state"),files.publishedBytes(id,r.getString("movieVersion"),r.getLong("bytes")),r.getString("error_text"),
                     json.readValue(settings,Settings.class),r.getTimestamp("queued_at").toInstant().toString(),r.getString("task_id"),r.getLong("billing_user"),
                     progress(id,r.getString("task_id"),r.getString("state")));
         },id);
@@ -102,14 +107,14 @@ final class ReplayVideo {
     Job queue(String id,boolean regenerate,Settings settings,long billingUser){
         if(settings!=null)settings.validate();
         boolean match=archives.isMatch(id);
-        if(!match && archives.matchOf(id)!=null)throw WorldFactory.bad("请在整局 PvP 存档中生成合片");
+        if(!match && archives.matchOf(id)!=null)throw Validation.bad("请在整局 PvP 存档中生成合片");
         String table=match?"observatory_match_video":"observatory_video";
         var done=match?List.of(archives.closed(id)):db.queryForList("SELECT finished FROM observatory_run WHERE id=?",Boolean.class,id);
         if(done.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"存档不存在");
-        if(!done.get(0))throw WorldFactory.bad(match?"整局 PvP 结束后可生成合片":"本次运行结束后可生成完整视频");
+        if(!done.get(0))throw Validation.bad(match?"整局 PvP 结束后可生成合片":"本次运行结束后可生成完整视频");
         if(match && !Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM observatory_game g JOIN observatory_run r USING(owner_hash) WHERE g.id=?)""",Boolean.class,id)))
-            throw WorldFactory.bad("本局没有可生成视频的参赛记录");
+            throw Validation.bad("本局没有可生成视频的参赛记录");
         Job previous=status(id);
         if(PENDING.contains(previous.status())||previous.status().equals("ready")&&!regenerate)return previous;
         String values;
@@ -167,20 +172,31 @@ final class ReplayVideo {
         }
     }
     Path movie(String id){
-        if(status(id).bytes()==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"视频尚未就绪");
-        Path file=files.movie(id);
+        var published=db.query("""
+                SELECT p.task_id FROM observatory_video_queue v
+                LEFT JOIN observatory_publication p ON p.run_id=v.run_id WHERE v.run_id=? AND v.bytes>0""",
+                (rs,n)->files.movie(id,rs.getString(1)),id);
+        if(published.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"视频尚未就绪");
+        Path file=published.getFirst();
         if(!Files.isRegularFile(file))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"视频文件不存在");
         return file;
     }
     @Scheduled(fixedDelay=3000)
     void renderNext() throws IOException{
+        if(!workerEnabled)return;
         try(var ch=FileChannel.open(root.resolve("worker.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=ch.tryLock()){
             if(lock==null)return;
             var tasks=db.query("""
                 SELECT run_id,task_id,billing_user,match_video FROM observatory_video_queue WHERE state IN ('queued','rendering','cancelling')
                 ORDER BY (state='queued'),queued_at,run_id LIMIT 1
                 """,(r,n)->new Task(r.getString(1),r.getString(2),r.getLong(3),r.getBoolean(4)));
-            if(tasks.isEmpty())return;
+            if(tasks.isEmpty()){
+                if(System.currentTimeMillis()>=nextCleanup){
+                    nextCleanup=System.currentTimeMillis()+TimeUnit.HOURS.toMillis(1);
+                    files.cleanVersions(db.queryForList("SELECT task_id FROM observatory_publication",String.class));
+                }
+                return;
+            }
             var task=tasks.getFirst();
             if(task.id()==null)return;
             Path dir=workDir(task.runId(),task.id());
@@ -209,13 +225,23 @@ final class ReplayVideo {
     private void render(Task task,Path dir)throws IOException,InterruptedException{
         Path manifest=dir.resolve("replay.json"),partial=dir.resolve("render.mp4");
         var profile=speech.forUser(task.requester());
-        writeManifest(task.runId(),manifest,profile,task);
+        var preparation=java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
+        try{
+            var prepared=preparation.submit(()->{writeManifest(task.runId(),manifest,profile,task);return true;});
+            try{
+                prepared.get(stallTimeoutNanos,TimeUnit.NANOSECONDS);
+            }catch(java.util.concurrent.TimeoutException e){
+                throw new IOException("视频清单准备超时",e);
+            }catch(java.util.concurrent.ExecutionException e){
+                throw new IOException("视频清单准备失败",e.getCause());
+            }finally{prepared.cancel(true);}
+        }finally{preparation.shutdownNow();}
         if(!rendering(task))return;
         var command=new ArrayList<String>();
         boolean processGroup=Files.isExecutable(Path.of("/usr/bin/setsid"))&&Files.isExecutable(Path.of("/bin/kill"));
         if(processGroup)command.add("/usr/bin/setsid");
         command.addAll(List.of(python.toString(),renderer.toString(),manifest.toString(),partial.toString()));
-        var builder=new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(dir.getParent().resolve("render.log").toFile());
+        var builder=WorkerProcess.create(command).redirectErrorStream(true).redirectOutput(dir.getParent().resolve("render.log").toFile());
         Path canvasModule=dir.resolve("sky-canvas.js");
         try(var in=ReplayVideo.class.getResourceAsStream("/static/sky-canvas.js")){
             Files.copy(Objects.requireNonNull(in,"Missing web sky renderer"),canvasModule);
@@ -237,20 +263,33 @@ final class ReplayVideo {
                 watchdog.check(progress(task.runId(),task.id(),"rendering"),System.nanoTime());
             }
             if(process.exitValue()!=0||!Files.isRegularFile(partial)||Files.size(partial)<1024)throw new IOException("视频编码失败，详见任务日志");
-            long size=Files.size(partial);
-            tx.executeWithoutResult(txStatus->{
-                var states=db.queryForList("SELECT state FROM "+task.table()+" WHERE task_id=? FOR UPDATE",String.class,task.id());
-                if(states.isEmpty()||!states.getFirst().equals("rendering"))return;
-                try{moe.pentyum.evernight.agent.media.ReplayEncoder.publish(partial,files.movie(task.runId()));}
-                catch(IOException e){throw new UncheckedIOException(e);}
-                db.update("UPDATE "+task.table()+" SET state='ready',bytes=?,error_text='' WHERE task_id=?",size,task.id());
-            });
+            publish(task,partial);
         }finally{if(process.isAlive())stopRender(process,processGroup);}
     }
+    void publish(Task task,Path partial)throws IOException{
+        long size=Files.size(partial);
+        tx.executeWithoutResult(txStatus->{
+            var states=db.queryForList("SELECT state FROM "+task.table()+" WHERE task_id=? AND run_id=? FOR UPDATE",
+                    String.class,task.id(),task.runId());
+            if(states.isEmpty()||!states.getFirst().equals("rendering"))return;
+            // Keep the old file readable. A rollback leaves only an unreferenced candidate.
+            Path candidate=files.movie(task.runId(),task.id());
+            try{
+                Files.createDirectories(candidate.getParent());
+                moe.pentyum.evernight.agent.media.ReplayEncoder.publish(partial,candidate);
+            }
+            catch(IOException e){throw new UncheckedIOException(e);}
+            db.update("""
+                    INSERT INTO observatory_publication(run_id,task_id) VALUES(?,?) AS fresh
+                    ON DUPLICATE KEY UPDATE task_id=fresh.task_id,published_at=CURRENT_TIMESTAMP(6)""",task.runId(),task.id());
+            db.update("UPDATE "+task.table()+" SET state='ready',bytes=?,error_text='' WHERE task_id=?",size,task.id());
+        });
+    }
+
     private static void stopRender(Process process,boolean group)throws IOException,InterruptedException{
         var children=process.descendants().toList();
         try{
-            if(group)new ProcessBuilder("/bin/kill","-KILL","--","-"+process.pid()).start().waitFor();
+            if(group)WorkerProcess.create("/bin/kill","-KILL","--","-"+process.pid()).start().waitFor();
         }finally{
             children.forEach(ProcessHandle::destroyForcibly);process.destroyForcibly();
         }
@@ -263,8 +302,8 @@ final class ReplayVideo {
             return List.of(java,"-cp",cp,main);
         return List.of(java,"-Dloader.main="+main,"-cp",cp,"org.springframework.boot.loader.launch.PropertiesLauncher");
     }
-    record StationFrame(double t,WorldStore.Coordinates site,List<Object[]> sources){}
-    private StationFrame stationFrame(WorldStore.Game game,double t,WorldStore.Coordinates site){
+    record StationFrame(double t,ObservationWorld.Coordinates site,List<Object[]> sources){}
+    private StationFrame stationFrame(ObservationWorld.Game game,double t,ObservationWorld.Coordinates site){
         var stars=archives.stationSky(game,t,site.lat(),site.lon());
         var sources=new ArrayList<Object[]>(stars.length);
         for(var star:stars){
@@ -293,7 +332,7 @@ final class ReplayVideo {
         @SuppressWarnings("unchecked")
         Map<String,Map<String,Object>> participants=match?(Map<String,Map<String,Object>>)archive.get("participants"):Map.of();
         var game=journal.gameForRun(match?participants.keySet().iterator().next():id);
-        var start=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
+        var start=new ObservationWorld.Coordinates(game.rule().lat(),game.rule().lon());
         var film=(SiteFilm)archive.get("siteFilm");
         try(var out=json.createGenerator(file,tools.jackson.core.JsonEncoding.UTF8)){
             out.writeStartObject();
@@ -313,7 +352,7 @@ final class ReplayVideo {
                     var epochs=new LinkedHashSet<Double>();
                     for(var moment:film.moments())epochs.add(moment.illumination().brightnessEpoch());
                     for(double epoch:epochs){
-                        if(task!=null&&!rendering(task))throw new java.util.concurrent.CancellationException();
+                        if(task!=null&&(Thread.currentThread().isInterrupted()||!rendering(task)))throw new java.util.concurrent.CancellationException();
                         out.writePOJOProperty(Double.toString(epoch),archives.daylightMap(game,epoch));
                     }
                     out.writeEndObject();
@@ -338,6 +377,7 @@ final class ReplayVideo {
             out.writeArrayPropertyStart("steps");
             long lastCheck=System.nanoTime();
             for(var row:(List<?>)archive.get("steps")){
+                if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
                 if(task!=null&&System.nanoTime()-lastCheck>=TimeUnit.MILLISECONDS.toNanos(500)){
                     if(!rendering(task))throw new java.util.concurrent.CancellationException();
                     lastCheck=System.nanoTime();
@@ -366,7 +406,7 @@ final class ReplayVideo {
             out.writeStringProperty("observerPortraitRef",ref);out.writePOJOProperty("observerPortrait",portrait.getContentAsByteArray());
         }
     }
-    private void writeJourney(tools.jackson.core.JsonGenerator out,WorldStore.Game game,double t,ReplayJourney journey,
+    private void writeJourney(tools.jackson.core.JsonGenerator out,ObservationWorld.Game game,double t,ReplayJourney journey,
                               StationFrame opening,Task task){
         out.writeName("journey").writeStartObject();
         out.writeNumberProperty("angle",journey.travelAngle());
@@ -375,7 +415,7 @@ final class ReplayVideo {
         if(!journey.track().shape().spherical())out.writePOJOProperty("surfaceTrack",journey.track());
         out.writeArrayPropertyStart("samples");
         for(double phase:journey.phases()){
-            if(task!=null&&!rendering(task))throw new java.util.concurrent.CancellationException();
+            if(task!=null&&(Thread.currentThread().isInterrupted()||!rendering(task)))throw new java.util.concurrent.CancellationException();
             var at=journey.site(phase);
             var frame=t==0&&at.equals(opening.site())?opening:stationFrame(game,t,at);
             out.writeStartObject().writeNumberProperty("phase",phase).writePOJOProperty("sky",frame).writeEndObject();

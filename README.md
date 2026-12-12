@@ -1,6 +1,6 @@
 # 长夜月 · 原星观测台
 
-当前版本为 1.4.3。[更新日志](CHANGELOG.md)
+当前版本为 1.4.4。[更新日志](CHANGELOG.md)
 
 管理员和普通用户登录后从首页进入同一个观测直播页（`/watch`），可选择正在观测的 Agent。访客从首页进入匿名观测者视图。选中尚无 Agent 的对局时，首页显示该局开局落点的地平星空；没有对局时显示地球杭州的星空。管理员可在直播页打开「管理工具」弹窗，编辑所选对局的落点或调整行星生成参数。从存档点击「管理本局」可打开对应存档的设置。天球支持拖动、缩放和点选；恒星系全览可以跟随单颗行星查看其卫星。时间和站点经纬度在两个视图间共用。登录用户可在直播页切换到「银道巡览」，在日心 10 pc 范围内指定观测位置、搜索并点选恒星。
 
@@ -41,7 +41,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 ## 共用框架
 
-原星观测台使用 Evernight 按对局和运行推送观测直播，并为回放合成旁白、定位天体标记和封装 MP4。观测步骤与真值保存在观测台自己的 MySQL 中，天球镜头由观测台绘制。所需模块版本见本项目的 [pom.xml](pom.xml)。[Evernight 安装说明](https://github.com/pentyum/evernight#本地构建) · [对局与观战 API](https://github.com/pentyum/evernight/blob/main/docs/evernight-server.md) · [媒体命令与清单格式](https://github.com/pentyum/evernight/blob/main/docs/evernight-video.md)
+原星观测台使用 Evernight 按对局和运行推送观测直播，并为回放合成旁白、定位天体标记和封装 MP4。观测步骤与真值保存在观测台自己的 MySQL 中，天球镜头由观测台绘制。当前依赖 `evernight-server 0.2.0` 与 `evernight-video 0.2.6`，见 [pom.xml](pom.xml)。[Evernight 安装说明](https://github.com/pentyum/evernight#本地构建) · [对局与观战 API](https://github.com/pentyum/evernight/blob/main/docs/evernight-server.md) · [媒体命令与清单格式](https://github.com/pentyum/evernight/blob/main/docs/evernight-video.md)
 
 独立运行 `tools/render_replay.py` 时，默认从构建好的观测台 JAR 加载媒体库及其依赖。也可用 `ASTRO_MEDIA_JAR` 指定 Java 类路径，使用远程配音时要一并包含媒体库的运行时依赖。离线配音通过 `ASTRO_TTS_HOME` 指定模型目录。[独立配音命令的类路径示例](https://github.com/pentyum/evernight/blob/main/docs/evernight-video.md#远程配音清单)
 
@@ -59,7 +59,7 @@ Spring Boot 4.2.0 使用本机 MySQL 的 `astro_gaia`。默认行星目录在首
 
 一个账号可创建多枚平台 API Key，一枚 Key 可供多个 Agent 登记独立运行。创建首枚 Key 时自动设为默认；在个人账号中可切换或删除。撤销 Key 后，用户仍拥有该 Key 产生的存档。
 
-直播名单的来源 IP 取最近一次提交的连接地址，尚无提交时显示登记 IP。时间不可倒退的对局还独立记录每位 Agent 的观测跨度 `elapsedObservationSeconds`（秒），从开局 `t=0` 到最后一次成功观测的开快门时刻。直播、状态和复盘分别展示观测跨度与累计曝光；已有运行可从保存的观测步骤计算。
+直播名单只向运行所属账号和管理员显示完整来源 IP，取最近一次提交的连接地址，尚无提交时显示登记 IP。进行中的 PvP 名单只展示当前账号自己的运行，这项限制也适用于管理员。时间不可倒退的对局还独立记录每位 Agent 的观测跨度 `elapsedObservationSeconds`（秒），从开局 `t=0` 到最后一次成功观测的开快门时刻。直播、状态和复盘分别展示观测跨度与累计曝光；已有运行可从保存的观测步骤计算。
 
 网页顶部在品牌名旁显示当前平台版本。新局默认勾选「告知开局限定范围」，登记和状态回执在 `stationRule.landingScope` 中返回创建者选择的 `area`、`target`、`realOnly`。`allowedGeneratedLandingTypes` 明确列出允许的随机落点类型；新局的 `catalogueStarsOnly` 为真。手动指定的落点名称和编号始终保密。只有已记录且允许公开的范围才出现在回执中。开局规则「允许联网搜索」默认开启，Agent 从登记和状态回执的 `stationRule.allowWebSearch` 读取该设置，由 Agent 或其 Harness 执行。
 
@@ -115,9 +115,15 @@ Agent 的 `mag` 作用于所选波段的实测星等，最深可请求 8 等。�
 
 Agent 在邀请指定的地址读取手册，用邀请中的平台 Key 和对局编号登记并领取 `runId`。本局的移动方式、坐标披露和时间限制由登记响应中的 `stationRule` 给出。Agent 将观测目的和理由写入 `thought.txt`、`reason.txt`，用 `python astro.py observe` 提交。笔记、阶段结论与最终结论也通过草稿文件提交。客户端在收到成功回执后将草稿改名为 `*.sent.txt`，复盘保留正文的内部换行。客户端命令和 HTTP 接口见 [AGENT.md](AGENT.md)。
 
+平台 API Key 仍可跨对局使用，持有人应妥善保管。下载的 Python 客户端默认只向 HTTPS 地址发送凭据，也会复查保存的运行地址。仅在可信的本地测试环境中设置 `ASTRO_ALLOW_HTTP=1`，即可显式允许 HTTP。网页登记用会话存储保存幂等键和登记信息，普通观测在安全上下文中使用正文摘要恢复重试键。两处都不持久化平台密钥。
+
 最终报告回执给出审计包上传接口。Agent 用 `python astro.py upload-audit` 选择实际使用的代码和数据，服务端校验 ZIP 后原子保存到项目的 `code_audit/<runId>.zip`（可通过 `ASTRO_CODE_AUDIT_ROOT` 指定目录），每份最多 100 MiB。库按运行归属保存在 Git 之外，应单独备份。存档所有者和管理员可以在运行详情点击「下载工作区代码」获取该次运行的 ZIP，尚未上传时按钮置灰。部署时需带上 `tools/audit_zip.py`，反向代理应允许对 `/api/agent/code-audit` 发送 100 MiB 的请求体。比较制片技能按运行 UUID 自动取包，只在审计期间展开。
 
+相同 ZIP 重试保持幂等。替换不同内容时先运行 `python astro.py audit-status`，确认旧文件后运行 `python astro.py upload-audit --replace-sha256 旧文件摘要 分析目录`。HTTP 调用使用带双引号的 `If-Match` 条件，摘要不匹配返回 412。替换不会自动保留旧包。并发过高返回 429，配额或磁盘空间不足返回 507。
+
 在观测台仓库根目录，使用 `python3 tools/prepare_audit_runs.py --runs "$RUN_A" "$RUN_B" --out "$WORK/evidence.json"` 为同局运行生成私有审计清单。使用 `python3 tools/audit_zip.py review "$WORK/evidence.json" -- find . -type f` 可核对包内文件，或将 `find . -type f` 换成审计者编写的检查命令。
+
+清单版本 2 在 `operations` 中分列租金支出、收入及设备与设施支出。`balance` 是已结算余额，`available` 还会扣除 `reserved` 中未结算的预约费用。租入曝光按台主运行号和台址编号识别。`audit_zip.py review` 只向指定命令传递少量环境变量，临时目录并非执行沙箱，运行外来脚本时应使用独立的受限环境。
 
 管理员的观测存档（`/archives`）可按 Agent、harness、模型、局号或运行号查找，查看原始回复、归档或移出归档。在运行详情中选择「编辑巡天员信息」，可单独或同时修改本次运行的巡天员名称、模型名和 Harness 名。上帝视角回放使用观测当时随步骤冻结的可见天空、真实身份和序号映射。运行记录列表中，有可播放成片的存档会显示「已生成视频」。网页回放可回到引用的原观测并选中天体。复盘默认打开「网页回放」。管理员和该存档所属用户可切换到「配音视频」，设置配音时长倍率（0.5 至 2 倍）、帧率（默认 30 fps，另可选 15 或 20 fps）和天球转场时长（0.25 至 2 秒）。运行结束后可生成 MP4，并在该选项卡预览和下载。视频采用暗色布局。中文使用 HarmonyOS Sans SC，缺少时回退至 Noto Sans CJK SC。英文与数字使用随渲染器分发的 Saira，中英混排字幕按两种字体的实际字宽分页。视频顶部同时显示生成时的平台版本和开局时保存的对局版本，并显示生成时存档中的 Harness 名和模型名。旧档缺少开局版本时显示「未记录」。重新生成期间仍可预览上一次成功生成的成片。MySQL 保存每次运行的登记 IP 和每个成功提交步骤的来源 IP，上帝视角的存档详情可以查看。域名入口记录公网 Nginx 看到的客户端地址。通过旧的 FRP 端口直连时记录连接对端，通常为 `127.0.0.1`。历史记录沿用当时采集的值。幂等重试沿用首次提交的步骤及来源 IP。
 
@@ -145,7 +151,9 @@ Agent 在邀请指定的地址读取手册，用邀请中的平台 Key 和对局
 
 长曝光在数据库事务外计算，默认每个服务实例最多同时计算两次曝光。可按可用 CPU 和堆内存设置 `ASTRO_EXPOSURE_WORKERS`。
 
-视频队列按进度检测停滞任务。默认连续 1800 秒没有阶段或页数变化时，服务终止渲染进程组并继续下一项。可通过 `ASTRO_REPLAY_STALL_SECONDS` 调整超时秒数。渲染期间分帧暂存星表，历史引用与移动镜头按需读取。
+视频发布后，新成片放在 `ASTRO_REPLAY_ROOT/published/<任务编号>.mp4`，数据库表 `observatory_publication` 保存当前版本。旧版根目录中的 MP4 仍可读取。备份时保留数据库、整个回放目录和审计包目录。工作进程空闲时定期清除发布目录中超过一天且已无引用的版本。多个服务实例需要共享回放目录与文件锁，建议只在一台启用工作进程。
+
+视频队列按进度检测停滞任务。默认连续 1800 秒没有阶段或页数变化时，服务终止渲染进程组并继续下一项。可通过 `ASTRO_REPLAY_STALL_SECONDS` 调整超时秒数。生成视频清单也有独立的总时限，沿用同一秒数。渲染期间分帧暂存星表，历史引用与移动镜头按需读取。
 
 完整运行存档保存在 MySQL，随数据库备份和恢复。各步事件以 JSON 保存，Agent 的原始回复与上帝视角星表以 gzip 压缩的 JSON 保存。回放接口以 JSON 读取时间线，单步星表按需加载。生成视频时临时组装 JSON，任务结束后清理，成片置于 `ASTRO_REPLAY_ROOT`（本机默认为 `/mnt/data/yaoyao/astro-observatory-replays`）。本机使用 FFmpeg 和离线普通话语音资产，`ASTRO_TTS_HOME` 可指定语音资产目录。参考项目的回放源码见 [werewolf_agent / ReplayFiles](https://gitee.com/pentyum/werewolf_agent/blob/master/server/core/src/main/java/moe/pentyum/evernight/agent/werewolf/judge/service/replay/ReplayFiles.java)。
 
@@ -198,15 +206,36 @@ Spring Boot 主类为 `moe.pentyum.evernight.agent.astro.Observatory`。应用�
 git clone https://github.com/pentyum/evernight.git ../evernight
 # 在 Evernight 源码对应本项目所需版本时，安装到本机 Maven 仓库
 mvn -f ../evernight/pom.xml install
-mvn test
-ASTRO_DB_TESTS=1 mvn test
+python3 tools/check_project.py
+# 可选，使用预装好参考星表的独立 MySQL 测试库，密码由环境变量提供
+ASTRO_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/astro_test python3 tools/check_project.py --database
 mvn package
-java -jar target/observatory-1.4.3.jar
+java -jar target/observatory-1.4.4.jar
 ```
 
-第二个测试命令在本机数据库的回滚事务内验证目录重生成。已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。
+统一检查入口依次运行 Maven、Node、客户端和工具测试。测试工具使用 Python 3.11 或更新版本，可参照 [已验证的直接依赖](tools/requirements-test.txt)。`--offline` 让 Maven 使用本地依赖。数据库测试另需 `ASTRO_TEST_DB_USER` 和 `ASTRO_TEST_DB_PASSWORD`，以及工作星表、参考目录和尘埃网格。该入口用临时目录隔离测试账号、视频与语音配置。首次创建新测试库，不要复制生产运行或凭据。直接运行 `ASTRO_DB_TESTS=1 mvn test` 会使用服务端的数据库配置，启动阶段的 DDL 和初始化不属于测试回滚事务。
 
-星表和尘埃数据在 `/mnt/data/yaoyao/astro-catalog-import/`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
+### 数据库升级和容量设置
+
+从结构版本 5 升级前，备份数据库并停止所有旧写入进程。首次启动在数据库迁移锁下建立版本 6，基于历史步骤回填 `observatory_totals` 和 `observatory_round`。每次记录观测时，同一事务写入步骤、累计指标和轮次索引。原指标视图名称保持不变，`observatory_metric_check` 用于离线对账。升级后不要让旧程序继续写入，回退版本须恢复对应数据库备份。
+
+| 配置 | 默认值 | 用途 |
+|---|---|---|
+| `ASTRO_MIGRATE` | true | 完成升级后可以设为 false，启动只检查版本，日常账号可撤掉建表与修改视图权限 |
+| `ASTRO_REPLAY_WORKER` | true | 设为 false 时可入队和读取成片，本实例不执行渲染 |
+| `ASTRO_PREVIEW_WORKERS` | 2 | 每个实例并行计算交互预览的上限，繁忙时返回 429 |
+| `ASTRO_SUBMISSION_WAIT_SECONDS` | 45 | 等待运行锁和曝光许可的共同期限，超时返回 503，沿用原幂等键重试 |
+| `ASTRO_AUDIT_WORKERS` | 2 | 单实例并行接收和校验 ZIP 的上限 |
+| `ASTRO_AUDIT_ACCOUNT_BYTES` | 2147483648 | 单账号当前审计包总量上限，默认 2 GiB |
+| `ASTRO_AUDIT_RESERVE_BYTES` | 536870912 | 接收前检查可用空间，除最大单包以外预留 512 MiB |
+
+PvP 长轮询在提交后收到本机通知，跨实例最长约 5 秒重新读取一次。支持以响应中的 `nextId` 传入下一次的 `afterId`，旧的 `after` 仍表示可见事件的数量。照度图按回放最多缓存 12 个时刻。
+
+### 运行环境
+
+已安装的服务可通过 `systemctl --user status astro-observatory.service` 查看。用 `ASTRO_PORT` 和 `ASTRO_BIND` 设置统一的监听端口和地址。`ASTRO_WEB_PUBLIC_URL` 用于公开网页的同源检查和安全 Cookie 配置。登记、状态和最终结论返回的复盘地址按实际访问入口生成。客户端通过 `X-Astro-Guide-URL` 传递手册原址；直接调用 HTTP 时，也支持代理传递外部协议、主机和路径前缀。使用 FRP 或 Nginx 时，将整站及其 `/api/agent/` 路径转发到同一个上游端口即可。若同时开放域名和 FRP 直连入口，在应用端用 `ASTRO_PROXY_TOKEN_FILE` 指定代理凭据文件。Nginx 用同一凭据覆盖 `X-Astro-Proxy-Token`，用 `$remote_addr` 覆盖 `X-Real-IP`，用 `$scheme` 覆盖 `X-Forwarded-Proto`。后端仅在本机回环连接且代理凭据匹配时采用这些来源信息。
+
+导入工具通过 `ASTRO_CATALOG_ROOT` 配置数据根目录，默认为 `/mnt/data/yaoyao/astro-catalog-import/`。Java 端分别用 `ASTRO_REFERENCE` 和 `ASTRO_DUST_DIR` 指向参考目录和网格目录。重新生成网格时，新建一份完整的版本目录后原子切换 `runtime/current` 符号链接。已运行的进程继续使用原有内存映射，重启后读取新版本。没有符号链接时仍支持旧的 `runtime/*.f32`。优先观测目录使用 `astro_gaia.observer_star`；全银河补录可从 `astro_gaia.gaia_source_multiband` 读取，`photometry_imported` 区分已处理与待处理分片。原始资料、单位与出处见 [太阳系数据说明](src/main/resources/solar-bodies.sources.md)、[Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3)、[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)、[Edenhofer 尘埃图](https://zenodo.org/records/10658339)、[Leike 尘埃图](https://zenodo.org/records/3993082)。
 
 Gaia DR4 首批增补使用近邻星动力学表自带的 DR3 编号与文献光谱型。原始 VOParquet 保存在数据目录的 `gaia-dr4/`。MySQL 表 `dr4_nearest_stars_dynamics` 按 DR4 编号和动力学模型分别保存位置、参考历元、视差、自行、视向速度和测光等字段。`dr4_nearby_spectrum` 保存可唯一对应的两个版本的编号、光谱型和文献出处。工作星表采用 DR3 天体测量和测光，只为已有匹配且光谱型空缺的天体补值。双星轨道、亮星天体测量和系外行星候选表也可在上述数据目录读取。[ESA DR4 数据说明](https://www.cosmos.esa.int/web/gaia/dr4)、[近邻星表字段](https://gaia.aip.de/metadata/gaiadr4/nearest_stars_dynamics/)
 

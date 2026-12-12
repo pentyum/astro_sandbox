@@ -24,7 +24,9 @@ def run_id(value):
 
 
 def db_reader(project):
-    env = os.environ.copy()
+    env = {k:v for k,v in os.environ.items() if k in (
+        "PATH","HOME","LANG","LC_ALL","ASTRO_DB_URL","ASTRO_DB_USER","ASTRO_DB_PASSWORD_FILE",
+        "ASTRO_DB_PASSWORD","MYSQL_PWD")}
     url = urlsplit(env.get("ASTRO_DB_URL", "jdbc:mysql://127.0.0.1:3306/astro_gaia").removeprefix("jdbc:"))
     if url.scheme != "mysql" or not url.hostname or not url.path.strip("/"):
         raise ValueError("ASTRO_DB_URL 需要指定 MySQL 主机和库名")
@@ -41,6 +43,10 @@ def db_reader(project):
     cmd = ["mysql", "--default-character-set=utf8mb4", "--batch", "--raw", "--skip-column-names",
            "--host", url.hostname, "--port", str(url.port or 3306), "--user", env.get("ASTRO_DB_USER", "astro"),
            "--database", url.path.strip("/")]
+
+    for key in list(env):
+        if key.startswith("ASTRO_"):
+            env.pop(key)
 
     def read(sql):
         result = subprocess.run(cmd, input="START TRANSACTION READ ONLY;\n" + sql + ";\nCOMMIT;\n",
@@ -77,8 +83,13 @@ def select(args, read):
     raw = read(f"""SELECT HEX(JSON_OBJECT('run',r.id,'game',g.id,'agent',r.agent_name,
         'model',i.model,'harness',i.harness,'finished',r.finished,'steps',r.step_count,
         'exposureSeconds',m.totalExposureSeconds,'spanSeconds',m.elapsedObservationSeconds,
-        'unmetered',m.unmeteredObservations))
+        'logEnd',(SELECT COALESCE(MAX(l.id),0) FROM observatory_pvp_log l WHERE l.game_id=g.id),
+        'reserved',COALESCE((SELECT SUM(b.cost+b.rent)
+           FROM JSON_TABLE(p.state,'$.bookings[*]' COLUMNS(
+               actor CHAR(36) PATH '$.actor',cost DECIMAL(32,2) PATH '$.plan.charge.cost',
+               rent DECIMAL(32,2) PATH '$.rent')) b WHERE b.actor=r.id),0)))
         FROM observatory_run r JOIN observatory_game g USING(owner_hash)
+        LEFT JOIN observatory_pvp p ON p.game_id=g.id
         LEFT JOIN observatory_run_identity i ON i.run_id=r.id
         LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id WHERE {clause}""")
     candidates = [json.loads(bytes.fromhex(row)) for row in raw]
@@ -95,10 +106,14 @@ def select(args, read):
     return cohort
 
 
-def business_summary(events, config):
+def business_summary(events, config, *, run=None, payments=(), reserved=0):
     """Use accepted charges and [start, end) bookings within this run's evidence snapshot."""
-    costs = {name: Decimal(0) for name in ("survey", "build_site", "equip", "exposure")}
+    costs = {name: Decimal(0) for name in ("survey", "build_site", "equip", "exposure", "rented_exposure")}
     sites, surveys, changes, boundaries = {}, {}, [], []
+    income = sum((Decimal(str(p["rent"])) for p in payments if p["owner"] == run), Decimal(0))
+    rentals = {p["step"]: p for p in payments if p["tenant"] == run}
+    rent_paid = Decimal(0)
+    rented = []
     exposures = 0
     for entry in events:
         e = entry["event"]
@@ -116,11 +131,20 @@ def business_summary(events, config):
             site = sites[c["siteId"]]
             changes.append({"step":step,"siteId":c["siteId"],"from":site["telescope"],"to":c["telescope"]})
             site["telescope"] = c["telescope"]
-        elif kind == "exposure":
+        elif kind in ("exposure", "rented_exposure"):
             start = Decimal(str(e["t"]))
             end = start + Decimal(str(e["exposureSeconds"]))
             boundaries.extend(((start, 1), (end, -1)))
-            sites[c["siteId"]]["exposures"] += 1
+            if kind == "rented_exposure":
+                payment = rentals.get(step)
+                if not payment:
+                    raise ValueError(f"第 {step} 步租入曝光缺少结算记录")
+                rent = Decimal(str(payment["rent"]))
+                rent_paid += rent
+                rented.append({"step": step, "owner": payment["owner"], "siteId": c["siteId"],
+                               "rent": str(rent), "instrumentCost": str(Decimal(str(c["cost"])) - rent)})
+            else:
+                sites[c["siteId"]]["exposures"] += 1
             exposures += 1
     active = peak = 0
     parallel = previous = Decimal(0)
@@ -132,8 +156,13 @@ def business_summary(events, config):
         previous = instant
     spent = sum(costs.values())
     limited = config.get("fundingMode", "finite") == "finite"
+    balance = Decimal(str(config["budget"])) + income - spent if limited else None
+    reserved = Decimal(str(reserved))
     return {"fundingMode":"finite" if limited else "unlimited", "totalSpent":str(spent),
-            "balance":str(Decimal(str(config["budget"])) - spent) if limited else None,
+            "balance":str(balance) if limited else None, "reserved":str(reserved),
+            "available":str(balance - reserved) if limited else None,
+            "rentPaid":str(rent_paid), "rentIncome":str(income), "rentedExposures":rented,
+            "instrumentAndFacilityCost":str(spent-rent_paid),
             "costByActivity":{k:str(v) for k,v in costs.items()}, "surveyCount":len(surveys),
             "exposureCount":exposures, "peakParallelSites":peak, "parallelSeconds":str(parallel),
             "surveys":list(surveys.values()), "sites":list(sites.values()), "equipmentChanges":changes}
@@ -159,9 +188,31 @@ def collect(args):
         raise ValueError("找不到该局唯一的世界设置")
     world = json.loads(bytes.fromhex(raw[0]))
     management = (world.get("stationRule") or {}).get("management")
-    if management:
-        for row in cohort:
-            row["operations"] = business_summary(row["events"], management)
+    payments = []
+    if management and management.get("pvp"):
+        # A payment and its catalog share an order ID and commit in the same transaction.
+        last = int(cohort[0]["logEnd"])
+        rows = read(f"""SELECT HEX(event) FROM observatory_pvp_log
+                       WHERE game_id='{game}' AND id<={last} AND event->>'$.type' IN ('paid','catalog')
+                       ORDER BY id""")
+        paid = {}
+        for line in rows:
+            event = json.loads(bytes.fromhex(line), parse_float=Decimal)
+            order = event["orderId"]
+            if event["type"] == "paid":
+                paid[order] = event
+            elif order in paid:
+                payment = paid.pop(order)
+                payments.append({"tenant":payment["sender"], "owner":payment["recipient"],
+                                 "rent":payment["data"]["rent"], "step":event["data"]["step"]})
+        if paid:
+            raise ValueError("存在未匹配到星表的租金记录")
+    for row in cohort:
+        row.pop("logEnd")
+        reserved = row.pop("reserved")
+        if management:
+            row["operations"] = business_summary(row["events"], management, run=row["run"],
+                                                 payments=payments, reserved=reserved)
     frames = []
     for ref in args.frame:
         source, number = ref.rsplit(":", 1)
@@ -175,7 +226,7 @@ def collect(args):
         def unpack(field):
             return None if field == "NULL" else json.loads(gzip.decompress(bytes.fromhex(field)))
         frames.append({"run": uid, "step": step, "response": unpack(values[0]), "sky": unpack(values[1])})
-    return {"game": game, "sources": sources, "runs": cohort, "world": world,
+    return {"schemaVersion": 2, "game": game, "sources": sources, "runs": cohort, "world": world,
             "frames": frames}
 
 

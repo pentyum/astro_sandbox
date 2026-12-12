@@ -1,5 +1,6 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.astro.catalog.CatalogueRows;
 import java.io.*;
 import java.text.Normalizer;
 import java.util.*;
@@ -34,7 +35,7 @@ final class TargetIndex {
         }
     }
     private static List<Map<String,String>> resource(String name)throws IOException{
-        return WorldFactory.tsv(new InputStreamReader(Objects.requireNonNull(TargetIndex.class.getResourceAsStream("/"+name)),java.nio.charset.StandardCharsets.UTF_8));
+        return CatalogueRows.tsv(new InputStreamReader(Objects.requireNonNull(TargetIndex.class.getResourceAsStream("/"+name)),java.nio.charset.StandardCharsets.UTF_8));
     }
     private static String norm(String s){return IGNORE.matcher(Normalizer.normalize(s,Normalizer.Form.NFKD)).replaceAll("").toLowerCase(Locale.ROOT);}
     private static Entry entry(Target t,double mag,String...aliases){
@@ -72,7 +73,7 @@ final class TargetIndex {
             Entry e=byKey.get(ref.substring(5));
             if(e!=null&&!w.backgroundExclusions().contains(ref.substring(5)))return e.target;
         }else for(Body b:w.bodies())if(ref.equals("body:"+b.key()))return body(w,b).target;
-        throw WorldFactory.bad("本局没有这个目标");
+        throw Validation.bad("本局没有这个目标");
     }
     private static final Comparator<Hit> ORDER=Comparator.comparingInt(Hit::rank).thenComparingDouble(Hit::magnitude).thenComparing(h->h.target.ref);
     private static void match(Entry e,String q,String prefix,String exact,PriorityQueue<Hit> out){

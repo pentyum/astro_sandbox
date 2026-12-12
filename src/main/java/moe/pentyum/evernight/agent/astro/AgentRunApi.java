@@ -34,7 +34,7 @@ final class AgentRunApi {
         }catch(tools.jackson.core.JacksonException invalid){
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请求体必须是有效的 JSON 对象",invalid);
         }
-        throw WorldFactory.bad("缺少 JSON 请求体");
+        throw Validation.bad("缺少 JSON 请求体");
     }
     private static ResponseStatusException tooLarge(){
         return new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Agent JSON 请求体上限为 128 KiB");
@@ -65,7 +65,7 @@ final class AgentRunApi {
             if(!Set.of("https","http").contains(Objects.toString(entry.getScheme(),""))||entry.getHost()==null||entry.getRawUserInfo()!=null)
                 throw new IllegalArgumentException();
             return entry.resolve("../../archives?run=").toASCIIString();
-        }catch(IllegalArgumentException e){throw WorldFactory.bad("请提供实际访问的 HTTP(S) 手册地址");}
+        }catch(IllegalArgumentException e){throw Validation.bad("请提供实际访问的 HTTP(S) 手册地址");}
     }
     private String runId(String auth,HttpServletRequest req){return journal.agentRun(accounts.agent(auth),req.getHeader("X-Astro-Run"));}
     @PostMapping(value="/api/agent/runs",consumes={MediaType.APPLICATION_JSON_VALUE,"application/*+json"}) Object register(@RequestHeader("Authorization") String auth,@RequestHeader("X-Astro-Game") UUID game,
@@ -80,7 +80,7 @@ final class AgentRunApi {
     @GetMapping("/api/agent/run") Object run(@RequestHeader("Authorization") String auth,HttpServletRequest req){
         String id=runId(auth,req);var result=journal.status(id);result.put("replayUrl",replayBase(req)+result.getOrDefault("archiveId",id));return result;
     }
-    record FinalReceipt(@JsonUnwrapped RunJournal.Reply reply,String replayUrl,Map<String,Object> codeAudit){}
+    record FinalReceipt(@JsonUnwrapped RunProtocol.Reply reply,String replayUrl,Map<String,Object> codeAudit){}
     @GetMapping("/api/agent/rules") AgentRulebook.Page rules(@RequestHeader("Authorization") String auth,
             @RequestParam(defaultValue="overview") String topic,HttpServletRequest req){
         var game=journal.gameForRun(runId(auth,req));
@@ -89,7 +89,7 @@ final class AgentRunApi {
     @PostMapping(value="/api/agent/steps",consumes={MediaType.APPLICATION_JSON_VALUE,"application/*+json"}) Object record(@RequestHeader("Authorization") String auth,
             @RequestHeader(value="Idempotency-Key",required=false) String retry,HttpServletRequest req)throws IOException{
         String id=runId(auth,req);
-        var action=read(json,req,RunJournal.Action.class);
+        var action=read(json,req,RunProtocol.Action.class);
         String url="final".equals(Objects.toString(action.type(),"").strip())?replayBase(req)+id:null;
         var reply=journal.submit(id,source.address(req),retry,action);
         return url==null?reply:new FinalReceipt(reply,url,Map.of("method","PUT","path","code-audit","maxBytes",CodeAuditFiles.MAX_BYTES,"required",true));
@@ -102,8 +102,8 @@ final class AgentRunApi {
                 var capture=journal.savedReply(run,Integer.parseInt(req.getParameter("step"))).observation();
                 if(capture!=null)return capture;
             }catch(NumberFormatException ignored){}
-            throw WorldFactory.bad("请选择已完成曝光的操作步号");
+            throw Validation.bad("请选择已完成曝光的操作步号");
         }
-        throw WorldFactory.bad("更换时刻或天区请提交观测步骤");
+        throw Validation.bad("更换时刻或天区请提交观测步骤");
     }
 }

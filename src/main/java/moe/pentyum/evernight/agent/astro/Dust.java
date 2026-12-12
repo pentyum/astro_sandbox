@@ -32,7 +32,13 @@ final class Dust {
     private Pair ready(){
         Pair value=grids;if(value!=null)return value;
         synchronized(this){
-            try{if(grids==null)grids=new Pair(load(dir.resolve("inner.f32"),145,1),load(dir.resolve("outer.f32"),251,10));}
+            try{
+                if(grids==null){
+                    Path pointer=dir.resolve("current");
+                    Path generation=Files.isSymbolicLink(pointer)?pointer.toRealPath():dir;
+                    grids=new Pair(load(generation.resolve("inner.f32"),145,1),load(generation.resolve("outer.f32"),251,10));
+                }
+            }
             catch(IOException e){throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"三维尘埃图尚未就绪",e);}
             return grids;
         }

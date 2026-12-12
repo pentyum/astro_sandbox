@@ -2,7 +2,6 @@ package moe.pentyum.evernight.agent.astro;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.security.NoSuchAlgorithmException;
 import java.util.Map;
 import org.springframework.web.bind.annotation.*;
@@ -22,17 +21,17 @@ final class CodeAuditApi {
 
     @GetMapping
     Map<String, Object> status(@RequestHeader("Authorization") String auth, @RequestHeader("X-Astro-Run") String id)
-            throws IOException {
+            throws IOException, NoSuchAlgorithmException {
         String run = journal.agentRun(accounts.agent(auth), id);
-        boolean present = files.available(run);
-        return Map.of("runId", run, "uploaded", present, "bytes", present ? Files.size(files.path(run)) : 0);
+        return files.status(run);
     }
 
     @PutMapping(consumes = "application/zip")
     Map<String, Object> upload(@RequestHeader("Authorization") String auth, @RequestHeader("X-Astro-Run") String id,
                                HttpServletRequest request) throws IOException, NoSuchAlgorithmException {
-        String run = journal.agentRun(accounts.agent(auth), id);
+        var agent=accounts.agent(auth);
+        String run = journal.agentRun(agent, id);
         journal.requireFinalReport(run);
-        return files.save(run, request);
+        return files.save(run, agent.userId(),request);
     }
 }

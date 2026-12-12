@@ -330,8 +330,11 @@
    const request=fetch('/api/archives/'+encodeURIComponent(archive)+'/daylight?'+params).then(r=>{
     if(!r.ok)throw Error('照度图读取失败');
     return r.json();
-   }).catch(e=>{cache.delete(t);throw e;});
+   }).catch(e=>{if(cache.get(t)===request)cache.delete(t);throw e;});
    cache.set(t,request);
+   if(cache.size>12)cache.delete(cache.keys().next().value);
+  }else{
+   const hit=cache.get(t);cache.delete(t);cache.set(t,hit);
   }
   return cache.get(t);
  }

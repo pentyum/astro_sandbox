@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from render_replay import select_hardware_encoder
+from replay_encoder import select_hardware_encoder
 
 
 class HardwareEncoderTest(unittest.TestCase):
@@ -19,14 +19,14 @@ class HardwareEncoderTest(unittest.TestCase):
             attempts.append((codec, device))
             return subprocess.CompletedProcess(command, 0 if codec == "h264_nvenc" else 1, stderr=b"device unavailable")
 
-        with patch.object(Path, "glob", return_value=devices), patch("render_replay.subprocess.run", side_effect=probe):
+        with patch.object(Path, "glob", return_value=devices), patch("replay_encoder.subprocess.run", side_effect=probe):
             self.assertEqual(select_hardware_encoder(30).codec, "h264_nvenc")
         self.assertEqual(attempts, [("h264_vaapi", str(d)) for d in devices] + [("h264_nvenc", None)])
 
     @patch.dict(os.environ, {"ASTRO_VIDEO_ENCODER": "h264_vaapi"})
     def test_reports_device_failure_when_requested_encoder_is_unusable(self):
         with patch.object(Path, "glob", return_value=[Path("/dev/dri/renderD129")]), patch(
-            "render_replay.subprocess.run", return_value=subprocess.CompletedProcess([], 1, stderr=b"permission denied")
+            "replay_encoder.subprocess.run", return_value=subprocess.CompletedProcess([], 1, stderr=b"permission denied")
         ) as probe:
             with self.assertRaisesRegex(RuntimeError, "renderD129.*permission denied"):
                 select_hardware_encoder(30)

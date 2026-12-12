@@ -1,0 +1,4 @@
+# Tested direct dependencies for the Python tool and replay suites.
+Pillow==12.1.1
+PyICU==2.16.1
+requests==2.32.5

@@ -68,9 +68,9 @@ function spectatorSky(){
    if(!active||v!==rosterVersion||id!==this.gameId)return;
    this.canClose=r.canClose;
    if(this.games.find(game=>game.id===id)?.pvpStage){
-    const m=await get('/api/watch/games/'+id+'/pvp?after='+this.matchCursor);
+    const m=await get('/api/watch/games/'+id+'/pvp?afterId='+this.matchCursor);
     if(!active||v!==rosterVersion||id!==this.gameId)return;
-    this.matchRoom=m.stage?m:null;this.matchCursor=m.cursor??0;
+    this.matchRoom=m.stage?m:null;this.matchCursor=m.nextId??0;
     this.matchEvents=[...this.matchEvents,...(m.events||[])].slice(-40);
    }
    const numbers=new Map(this.matchRoom?.players.map(p=>[p.id,p.playerNumber]));

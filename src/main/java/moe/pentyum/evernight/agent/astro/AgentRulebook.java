@@ -4,7 +4,7 @@ import java.util.*;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
-import static moe.pentyum.evernight.agent.astro.WorldStore.AgentRule;
+import static moe.pentyum.evernight.agent.astro.ObservationWorld.AgentRule;
 
 /** Only the public rule snapshot is available here, including for archived runs. */
 final class AgentRulebook {

@@ -11,15 +11,15 @@ final class Exposure {
     static BigDecimal duration(BigDecimal supplied){
         if(supplied==null)return DEFAULT;
         if(supplied.signum()<=0||supplied.compareTo(BigDecimal.valueOf(3600))>0||supplied.stripTrailingZeros().scale()>3)
-            throw WorldFactory.bad("曝光时间应为 0.001 至 3600 秒，精确到毫秒");
+            throw Validation.bad("曝光时间应为 0.001 至 3600 秒，精确到毫秒");
         return supplied.stripTrailingZeros();
     }
 
     record Field(List<Sky.Row> rows,List<Sky.Row> midSky,Map<String,String> refs){}
 
-    static Field integrate(Sky sky,WorldStore.Game game,double t,WorldStore.Coordinates station,
+    static Field integrate(Sky sky,ObservationWorld.Game game,double t,ObservationWorld.Coordinates station,
                            double seconds,double az,double alt,double radius,CatalogDetector.Band band,double limit){
-        if(!Double.isFinite(t+seconds)||t+seconds<=t)throw WorldFactory.bad("该时刻无法表示曝光区间");
+        if(!Double.isFinite(t+seconds)||t+seconds<=t)throw Validation.bad("该时刻无法表示曝光区间");
         var w=game.world();
         double lat=station.lat(),lon=station.lon();
         boolean daylight=game.rule().allowDaylightObservation();

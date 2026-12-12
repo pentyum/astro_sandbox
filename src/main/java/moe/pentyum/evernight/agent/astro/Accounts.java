@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
+@org.springframework.context.annotation.DependsOn("journalSchema")
 final class Accounts {
     record User(long id,String username,boolean admin) {}
     record Agent(long userId,String keyId) {}
@@ -36,20 +37,6 @@ final class Accounts {
         Path dir=Path.of(env.getProperty("ASTRO_ACCOUNT_HOME",Path.of(System.getProperty("user.home"),".config","astro-observatory","accounts").toString()));
         Files.createDirectories(dir,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         dummyHash=passwordHash(token());
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_account (
-            id BIGINT PRIMARY KEY AUTO_INCREMENT,username VARCHAR(64) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL UNIQUE,
-            password_hash VARCHAR(200) CHARACTER SET ascii NOT NULL,admin BOOLEAN NOT NULL DEFAULT FALSE,
-            default_key CHAR(36) CHARACTER SET ascii,created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB""");
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_api_key (
-            id CHAR(36) CHARACTER SET ascii PRIMARY KEY,user_id BIGINT NOT NULL,name VARCHAR(80) NOT NULL,
-            digest BINARY(32) NOT NULL UNIQUE,ciphertext VARBINARY(256) NOT NULL,created_at TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP(6),
-            FOREIGN KEY(user_id) REFERENCES observatory_account(id)) ENGINE=InnoDB""");
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_signup_invite (
-            digest BINARY(32) PRIMARY KEY,issuer BIGINT NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            used_by BIGINT,FOREIGN KEY(issuer) REFERENCES observatory_account(id),FOREIGN KEY(used_by) REFERENCES observatory_account(id)) ENGINE=InnoDB""");
         Path masterFile=dir.resolve("encryption-key");
         if(Files.notExists(masterFile)&&db.queryForObject("SELECT EXISTS(SELECT 1 FROM observatory_api_key)",Boolean.class))
             throw new IOException("已有平台密钥，请恢复账号目录中的 encryption-key");
@@ -106,15 +93,15 @@ final class Accounts {
         return new User(((Number)row.get("id")).longValue(),(String)row.get("username"),Boolean.TRUE.equals(row.get("admin"))||Integer.valueOf(1).equals(row.get("admin")));
     }
     User signup(String username,String password,String invite){
-        if(username==null||!username.matches("[A-Za-z0-9_.-]{2,64}"))throw WorldFactory.bad("用户名须为 2～64 位字母、数字、点、下划线或连字符");
-        if(password==null||password.length()<10||password.length()>256)throw WorldFactory.bad("密码长度须为 10～256 个字符");
-        if(invite==null||invite.length()>100)throw WorldFactory.bad("邀请码无效或已使用");
+        if(username==null||!username.matches("[A-Za-z0-9_.-]{2,64}"))throw Validation.bad("用户名须为 2～64 位字母、数字、点、下划线或连字符");
+        if(password==null||password.length()<10||password.length()>256)throw Validation.bad("密码长度须为 10～256 个字符");
+        if(invite==null||invite.length()>100)throw Validation.bad("邀请码无效或已使用");
         return tx.execute(t->{
-            byte[] digest=RunJournal.hash(invite.strip());
+            byte[] digest=Digests.hash(invite.strip());
             if(db.queryForList("SELECT issuer FROM observatory_signup_invite WHERE digest=? AND used_by IS NULL FOR UPDATE",Long.class,digest).isEmpty())
-                throw WorldFactory.bad("邀请码无效或已使用");
+                throw Validation.bad("邀请码无效或已使用");
             try{db.update("INSERT INTO observatory_account(username,password_hash) VALUES(?,?)",username,passwordHash(password));}
-            catch(DuplicateKeyException e){throw WorldFactory.bad("用户名已使用");}
+            catch(DuplicateKeyException e){throw Validation.bad("用户名已使用");}
             long uid=db.queryForObject("SELECT id FROM observatory_account WHERE username=?",Long.class,username);
             db.update("UPDATE observatory_signup_invite SET used_by=? WHERE digest=?",uid,digest);
             return new User(uid,username,false);
@@ -122,7 +109,7 @@ final class Accounts {
     }
     String issueInvite(User user){
         if(!user.admin())throw forbidden();
-        String code=token();db.update("INSERT INTO observatory_signup_invite(digest,issuer) VALUES(?,?)",RunJournal.hash(code),user.id());return code;
+        String code=token();db.update("INSERT INTO observatory_signup_invite(digest,issuer) VALUES(?,?)",Digests.hash(code),user.id());return code;
     }
     List<Map<String,Object>> users(){return db.queryForList("SELECT id,username FROM observatory_account ORDER BY username");}
     List<Key> keys(long user){
@@ -131,10 +118,10 @@ final class Accounts {
     }
     private void lock(long uid){db.queryForObject("SELECT id FROM observatory_account WHERE id=? FOR UPDATE",Long.class,uid);}
     Key createKey(long uid,String name){
-        if(name==null||name.isBlank()||name.strip().length()>80)throw WorldFactory.bad("请填写 1～80 字的密钥名称");
+        if(name==null||name.isBlank()||name.strip().length()>80)throw Validation.bad("请填写 1～80 字的密钥名称");
         String id=UUID.randomUUID().toString(),secret="astro_"+token();
         return tx.execute(t->{lock(uid);
-            db.update("INSERT INTO observatory_api_key(id,user_id,name,digest,ciphertext) VALUES(?,?,?,?,?)",id,uid,name.strip(),RunJournal.hash(secret),crypt(true,id,uid,secret.getBytes(StandardCharsets.US_ASCII)));
+            db.update("INSERT INTO observatory_api_key(id,user_id,name,digest,ciphertext) VALUES(?,?,?,?,?)",id,uid,name.strip(),Digests.hash(secret),crypt(true,id,uid,secret.getBytes(StandardCharsets.US_ASCII)));
             boolean first=db.update("UPDATE observatory_account SET default_key=? WHERE id=? AND default_key IS NULL",id,uid)>0;
             return new Key(id,name.strip(),first);
         });
@@ -151,10 +138,13 @@ final class Accounts {
         var rows=db.queryForList("SELECT ciphertext FROM observatory_api_key WHERE user_id=? AND id=?",byte[].class,uid,id);
         if(rows.isEmpty())throw missing();return new String(crypt(false,id,uid,rows.get(0)),StandardCharsets.US_ASCII);
     }
+    static String bearer(String header){
+        if(header==null||!header.startsWith("Bearer "))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"需要对应的 Agent 密钥");return header.substring(7);
+    }
     Agent agent(String header){
-        String raw=RunJournal.bearer(header);
+        String raw=bearer(header);
         if(raw.matches("astro_[A-Za-z0-9_-]{43}")){
-            var rows=db.query("SELECT user_id,id FROM observatory_api_key WHERE digest=?",(r,n)->new Agent(r.getLong(1),r.getString(2)),RunJournal.hash(raw));
+            var rows=db.query("SELECT user_id,id FROM observatory_api_key WHERE digest=?",(r,n)->new Agent(r.getLong(1),r.getString(2)),Digests.hash(raw));
             if(!rows.isEmpty())return rows.get(0);
         }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"平台 API Key 无效或已删除");

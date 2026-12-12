@@ -7,10 +7,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
-import static moe.pentyum.evernight.agent.astro.WorldFactory.bad;
+import static moe.pentyum.evernight.agent.astro.Validation.bad;
 
 /** The room row serializes admission, sealed batches, telescope reservations and transfers. */
 @Component
+@org.springframework.context.annotation.DependsOn("journalSchema")
 final class PvpStore {
     static final class Room {
         public String id,stage="lobby";
@@ -32,32 +33,20 @@ final class PvpStore {
     record Terms(Double start,BigDecimal seconds,Double az,Double alt,Double radius,CatalogDetector.Band band){}
     record Command(String type,String turn,String to,String site,String lease,String booking,String text,
                    BigDecimal price,Terms terms,Double expires,Double wakeAt,Boolean wakeMail,Boolean wakeBroadcast,Boolean wakeRent,
-                   RunJournal.Action action,Integer priority){}
+                   RunProtocol.Action action,Integer priority){}
     record Order(String id,String actor,String ip,Command command){}
-    record Booking(String id,String actor,String owner,String resource,String lease,RunJournal.Action action,
+    record Booking(String id,String actor,String owner,String resource,String lease,RunProtocol.Action action,
                    ObservatoryBusiness.Plan plan,double start,double end,BigDecimal rent,String ip){}
     record Lease(String id,String tenant,String owner,String site,Terms terms,BigDecimal bid,BigDecimal price,Double expires,String state,String telescope,BigDecimal instrumentCost,int priority){}
     record Log(double t,int phase,String type,String sender,String recipient,String orderId,Object data){}
     record Receipt(String orderId,String type,String status){}
     private final JdbcTemplate db;
     final JsonMapper json;
+    private final RoomChanges changes=new RoomChanges();
+    RoomChanges.Subscription subscribe(String room){return changes.subscribe(room);}
     PvpStore(JdbcTemplate db,JsonMapper json){
         this.db=db;this.json=json;
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_pvp (
-              game_id CHAR(36) CHARACTER SET ascii PRIMARY KEY, stage VARCHAR(12) NOT NULL,
-              state JSON NOT NULL, due_at BIGINT NOT NULL, INDEX due_rooms(stage,due_at)) ENGINE=InnoDB""");
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_pvp_log (
-              id BIGINT PRIMARY KEY AUTO_INCREMENT, game_id CHAR(36) CHARACTER SET ascii NOT NULL,
-              sender CHAR(36) CHARACTER SET ascii, recipient CHAR(36) CHARACTER SET ascii,
-              event JSON NOT NULL, INDEX by_game(game_id,id),
-              FOREIGN KEY(game_id) REFERENCES observatory_pvp(game_id) ON DELETE CASCADE) ENGINE=InnoDB""");
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS observatory_pvp_receipt (
-              run_id CHAR(36) CHARACTER SET ascii NOT NULL,retry_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-              input_hash BINARY(32) NOT NULL,receipt JSON NOT NULL,source_ip VARCHAR(64) NOT NULL,
-              PRIMARY KEY(run_id,retry_key)) ENGINE=InnoDB""");
+
     }
     void create(String id){
         Room r=new Room();r.id=id;
@@ -95,6 +84,7 @@ final class PvpStore {
     void save(Room r){
         long dueAt=r.stage.equals("running") && r.players.values().stream().anyMatch(p->p.active)?r.deadline:0;
         db.update("UPDATE observatory_pvp SET stage=?,state=?,due_at=? WHERE game_id=?",r.stage,json.writeValueAsString(r),dueAt,r.id);
+        changes.onCommit(r.id);
     }
     void checkJoin(byte[] owner,String key){
         String id=db.queryForObject("SELECT id FROM observatory_game WHERE owner_hash=? FOR UPDATE",String.class,owner);
@@ -132,26 +122,46 @@ final class PvpStore {
         db.update("INSERT INTO observatory_pvp_log(game_id,sender,recipient,event) VALUES(?,?,?,?)",r.id,from,to,
                 json.writeValueAsString(new Log(r.now,r.phase,type,from,to,id,data)));
     }
-    List<Log> accountEvents(String id,long account,int after,int limit){
-        if(after<0)throw bad("消息游标无效");
-        return db.query("""
-                SELECT event FROM observatory_pvp_log WHERE game_id=? AND ((recipient IS NULL AND (sender IS NULL OR event->>'$.type'='broadcast'))
+    record Page(List<Log> events,long nextId){
+        void appendTo(Map<String,Object> view,int after){
+            view.put("events",events);
+            view.put("cursor",after+events.size());
+            view.put("nextId",nextId);
+        }
+    }
+    private Page page(String room,int after,Long since,int limit,String visibility,Object... args){
+        if(after<0 || (since!=null && since<0))throw bad("消息游标无效");
+        var params=new ArrayList<Object>();
+        params.add(room);params.add(since==null?0L:since);
+        Collections.addAll(params,args);params.add(limit);params.add(since==null?after:0);
+        return db.query("SELECT id,event FROM observatory_pvp_log WHERE game_id=? AND id>? "+visibility+
+                " ORDER BY id LIMIT ? OFFSET ?",rs->{
+                    var result=new ArrayList<Log>();
+                    long last=since==null?0L:since;
+                    while(rs.next()){last=rs.getLong(1);result.add(json.readValue(rs.getString(2),Log.class));}
+                    return new Page(result,last);
+                },params.toArray());
+    }
+    Page accountPage(String id,long account,int after,Long since,int limit){
+        return page(id,after,since,limit,"""
+                AND ((recipient IS NULL AND (sender IS NULL OR event->>'$.type'='broadcast'))
                 OR sender IN (SELECT run_id FROM observatory_run_account WHERE user_id=?)
-                OR recipient IN (SELECT run_id FROM observatory_run_account WHERE user_id=?)) ORDER BY id LIMIT ? OFFSET ?""",
-                (rs,n)->json.readValue(rs.getString(1),Log.class),id,account,account,limit,after);
+                OR recipient IN (SELECT run_id FROM observatory_run_account WHERE user_id=?))""",account,account);
+    }
+    List<Log> accountEvents(String id,long account,int after,int limit){
+        return accountPage(id,account,after,null,limit).events();
     }
     boolean ongoingRun(String run){
         return Boolean.TRUE.equals(db.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM observatory_pvp p JOIN observatory_game g ON g.id=p.game_id
              JOIN observatory_run r USING(owner_hash) WHERE r.id=? AND p.stage<>'closed')""",Boolean.class,run));
     }
+    Page eventPage(String id,String actor,int after,Long since,int limit){
+        return actor==null?page(id,after,since,limit,""):
+                page(id,after,since,limit,"AND (recipient IS NULL OR sender=? OR recipient=?)",actor,actor);
+    }
     List<Log> events(String id,String actor,int after,int limit){
-        if(after<0)throw bad("消息游标无效");
-        String query="SELECT event FROM observatory_pvp_log WHERE game_id=?";
-        List<Object> args=new ArrayList<>();args.add(id);
-        if(actor!=null){query+=" AND (recipient IS NULL OR sender=? OR recipient=?)";args.add(actor);args.add(actor);}
-        args.add(limit);args.add(after);
-        return db.query(query+" ORDER BY id LIMIT ? OFFSET ?",(rs,n)->json.readValue(rs.getString(1),Log.class),args.toArray());
+        return eventPage(id,actor,after,null,limit).events();
     }
     Receipt previous(String run,String retry,byte[] hash){
         if(retry==null||!retry.matches("[A-Za-z0-9._-]{1,96}"))throw bad("PvP 操作需要有效的 Idempotency-Key");

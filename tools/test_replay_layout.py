@@ -1,7 +1,7 @@
 import unittest
 
 from replay_layout import paginate
-from render_replay import step_pages
+from replay_storyboard import step_pages
 
 
 class FixedFont:

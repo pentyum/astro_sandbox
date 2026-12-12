@@ -1,6 +1,7 @@
 import unittest
 from replay_style import font
-from render_replay import exposure_caption, model_icon, observation_time, schedule_time, opening_pages, rule_narration, storyboard
+from replay_overlay import exposure_caption, model_icon, observation_time, schedule_time
+from replay_storyboard import opening_pages, rule_narration, storyboard
 
 
 class ReplayTitleTest(unittest.TestCase):

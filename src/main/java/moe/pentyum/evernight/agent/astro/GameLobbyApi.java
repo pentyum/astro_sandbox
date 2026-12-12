@@ -19,7 +19,7 @@ final class GameLobbyApi {
     @GetMapping("/api/watch/rule-definitions") List<ObservationRules.Control> ruleDefinitions(){return ObservationRules.CONTROLS;}
     @GetMapping("/api/watch/management-defaults") ObservatoryBusiness.Config managementDefaults(){return ObservatoryBusiness.DEFAULT;}
     @GetMapping("/api/watch/landings")
-    Population.LandingPage landings(@RequestParam(defaultValue="any") String area,@RequestParam(defaultValue="any") String target,
+    Landings.LandingPage landings(@RequestParam(defaultValue="any") String area,@RequestParam(defaultValue="any") String target,
             @RequestParam(defaultValue="false") boolean realOnly,@RequestParam(defaultValue="") String q){
         return population.search(area,target,realOnly,q);
     }
@@ -33,16 +33,16 @@ final class GameLobbyApi {
             ORDER BY w.created_at DESC,g.id""");
     }
     @PostMapping(BASE)
-    Object open(@RequestBody(required=false) WorldFactory.Options opts,HttpServletRequest req){
+    Object open(@RequestBody(required=false) GameOptions opts,HttpServletRequest req){
         return open(opts,req,false);
     }
     @PostMapping("/api/worlds")
-    Object adminOpen(@RequestBody(required=false) WorldFactory.Options opts,@RequestParam(defaultValue="false") boolean preview,
+    Object adminOpen(@RequestBody(required=false) GameOptions opts,@RequestParam(defaultValue="false") boolean preview,
                      HttpServletRequest req){
         if(preview)return store.save(population.draw(opts),store.newRule(opts));
         return open(opts,req,true);
     }
-    private Object open(WorldFactory.Options opts,HttpServletRequest req,boolean admin){
+    private Object open(GameOptions opts,HttpServletRequest req,boolean admin){
         return opened(store.open(population.draw(opts),store.newRule(opts),Accounts.require(req).id()),admin);
     }
     @PostMapping("/api/admin/games/revise")
@@ -58,10 +58,12 @@ final class GameLobbyApi {
         if(admin)result.put("ownerKey",game.keys().ownerKey());
         return result;
     }
-    List<Map<String,Object>> active(byte[] owner){
+    List<Map<String,Object>> active(byte[] owner,Accounts.User viewer){
         var agents=db.queryForList("""
             SELECT r.id,r.agent_name AS agentName,h.harness,h.model,r.step_count AS steps,
-                   COALESCE(CAST(JSON_VALUE(s.event,'$.sourceIp') AS CHAR CHARACTER SET ascii),h.registration_ip) AS sourceIp,m.elapsedObservationSeconds,m.totalSpent,
+                   CASE WHEN ? OR a.user_id=? THEN
+                     COALESCE(CAST(JSON_VALUE(s.event,'$.sourceIp') AS CHAR CHARACTER SET ascii),h.registration_ip)
+                   END AS sourceIp,m.elapsedObservationSeconds,m.totalSpent,
                    COALESCE(m.totalExposureSeconds,0) AS totalExposureSeconds,
                    LEFT(HEX(r.owner_hash),12) AS gameTag,w.settings->>'$.title' AS systemName,
                    station.name AS stationName,station.kind AS stationKind,parent.name AS parentName,
@@ -72,6 +74,9 @@ final class GameLobbyApi {
                             JSON_VALUE(w.settings,'$.stationRule.lon' RETURNING DOUBLE),0) AS lon
             FROM observatory_run r
             JOIN observatory_world w ON w.owner_hash=r.owner_hash
+            JOIN observatory_run_account a ON a.run_id=r.id
+            LEFT JOIN observatory_game game ON game.owner_hash=r.owner_hash
+            LEFT JOIN observatory_pvp p ON p.game_id=game.id
             JOIN observatory_run_identity h ON h.run_id=r.id
             LEFT JOIN observatory_exposure_metric m ON m.run_id=r.id
             LEFT JOIN observatory_step s ON s.run_id=r.id AND s.step_no=r.step_count
@@ -82,8 +87,11 @@ final class GameLobbyApi {
             LEFT JOIN JSON_TABLE(w.settings,'$.bodies[*]' COLUMNS(
                 bodyKey VARCHAR(255) PATH '$.key',name VARCHAR(255) PATH '$.name'
             )) parent ON station.kind='moon' AND parent.bodyKey=station.parentKey
-            WHERE r.owner_hash=? AND r.finished=FALSE ORDER BY r.created_at,r.id""",owner);
+            WHERE r.owner_hash=? AND r.finished=FALSE
+            AND (p.game_id IS NULL OR p.stage='closed' OR a.user_id=?)
+            ORDER BY r.created_at,r.id""",viewer.admin(),viewer.id(),owner,viewer.id());
         for(var agent:agents){
+            if(agent.get("sourceIp")==null)agent.remove("sourceIp");
             var family=AgentModels.identify((String)agent.get("model"));
             agent.put("modelFamily",family==null?null:family.key());
         }
@@ -94,16 +102,13 @@ final class GameLobbyApi {
         var room=store.room(id.toString(),false);
         room.requireOpen(WorldStore::closed);
         var user=Accounts.require(req);
-        var agents=active(room.owner());
-        if(!agents.isEmpty() && journal.privateLiveRun((String)agents.getFirst().get("id"))){
-            agents=agents.stream().filter(a->journal.ownerOf((String)a.get("id"))==user.id()).toList();
-        }
+        var agents=active(room.owner(),user);
         return Map.of("runs",agents,"canClose",room.canManage(user));
     }
     record KeyChoice(UUID keyId){}
     @PostMapping(BASE+"/{id}/invite") Object invite(@PathVariable UUID id,@RequestBody KeyChoice choice,HttpServletRequest req){
         var user=Accounts.require(req);store.room(id.toString(),false).requireOpen(WorldStore::closed);
-        if(choice.keyId()==null)throw WorldFactory.bad("请选择平台 API Key");
+        if(choice.keyId()==null)throw Validation.bad("请选择平台 API Key");
         return Map.of("gameId",id,"apiKey",accounts.secret(user.id(),choice.keyId().toString()));
     }
 

@@ -4,7 +4,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from render_replay import Cue, Focus, MAP, Page, page_shots, read_sky, sky_image, station_sky
+from replay_storyboard import Cue, Focus, Page, read_sky, station_sky
+from replay_overlay import MAP, sky_image
+from render_replay import page_shots
 from replay_canvas import Camera, web_canvas
 
 
@@ -52,7 +54,7 @@ class ReplayMotionTest(unittest.TestCase):
             self.assertEqual(canvas.frame(sky, camera, target_name=target)[1], "Gaia DR3 1734...")
             self.assertEqual(canvas.frame(sky, camera, target_name=bright)[1], "Gaia DR3 1234...")
             self.assertEqual(canvas.frame(sky, camera, target_name="天狼星")[1], "天狼星")
-            with patch("render_replay.write") as caption:
+            with patch("replay_overlay.write") as caption:
                 sky_image(canvas, sky, camera, Focus(1, "12.1000", target, 20, 26))
             self.assertEqual(caption.call_args.args[3], "#12.1000 Gaia DR3 1734...")
 

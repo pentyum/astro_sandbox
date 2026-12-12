@@ -2,7 +2,7 @@ package moe.pentyum.evernight.agent.astro;
 
 import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
-import static moe.pentyum.evernight.agent.astro.WorldStore.Coordinates;
+import static moe.pentyum.evernight.agent.astro.ObservationWorld.Coordinates;
 
 /** A central section through the start point and requested tangent; D(u cos θ + v sin θ) traces the ellipse. */
 record SurfaceTrack(Ellipsoid shape,Vec u,Vec v) {

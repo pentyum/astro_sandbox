@@ -45,6 +45,15 @@ class WebRolesTest {
         assertEquals(204,status("/api/account/tts","GET",owner,null));
         assertEquals(403,status("/api/account/keys","GET",owner,"agent"));
     }
+    @Test void activeMatchesKeepPlayerViewsPrivateEvenForModerators()throws Exception{
+        when(journal.ownerOf(RUN)).thenReturn(2L);
+        when(journal.privateLiveRun(RUN)).thenReturn(true);
+        for(String url:new String[]{"/api/watch/runs/"+RUN,"/api/watch/runs/"+RUN+"/stream",
+                "/api/archives/"+RUN+"/frames/1","/api/archives/"+RUN+"/code-audit"}){
+            assertEquals(403,status(url,"GET",new Accounts.User(1,"admin",true),null));
+            assertEquals(204,status(url,"GET",new Accounts.User(2,"owner",false),null));
+        }
+    }
     @Test void legacySessionFlagsCannotGrantAccess()throws Exception{
         var req=new MockHttpServletRequest("GET","/api/archives");var res=new MockHttpServletResponse();
         req.getSession().setAttribute("observatory.player",true);req.getSession().setAttribute("observatory.spectator",true);

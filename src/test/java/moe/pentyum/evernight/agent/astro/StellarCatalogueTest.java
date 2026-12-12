@@ -22,6 +22,25 @@ class StellarCatalogueTest {
     Stars.Light light(String key,Stars.Eye eye,double t){
         return stars.observe(List.of(stars.keys.get(key)),eye,t,Double.POSITIVE_INFINITY,dir->true,Set.of()).getFirst();
     }
+    @Test void missingDistancesUseTheSameExtinctionBeforeAndAfterCacheWarmup() throws Exception {
+        var subset=stars.all.stream().filter(s->!Double.isFinite(s.d)&&!Double.isFinite(s.a0)&&s.g<=8).toList();
+        assertFalse(subset.isEmpty());
+        java.util.function.Function<Vec,List<Stars.Light>> read=origin->
+                stars.observe(subset,new Stars.Eye(origin,ZERO,origin),0,99,d->true,Set.of());
+        var first=read.apply(ZERO);
+        var away=read.apply(X);
+        for(int i=2;i<=10;i++)read.apply(X.mul(i));
+        assertEquals(first,read.apply(ZERO));
+        try(var executor=java.util.concurrent.Executors.newFixedThreadPool(4)){
+            var results=new ArrayList<java.util.concurrent.Future<List<Stars.Light>>>();
+            for(int i=0;i<8;i++){
+                var origin=i%2==0?X:ZERO;
+                results.add(executor.submit(()->read.apply(origin)));
+            }
+            for(int i=0;i<results.size();i++)assertEquals(i%2==0?away:first,results.get(i).get());
+        }
+    }
+
     @Test void alphaCentauriMatchesTheDirectionAndMotionOfTheObservedBinary(){
         // Akeson et al. Table 3, 2019 July 16. Relative positions remove annual parallax.
         double t=(2458680.5-2451545)*86400;
@@ -37,7 +56,7 @@ class StellarCatalogueTest {
         assertTrue(deltaFromProxima>12000&&deltaFromProxima<14000,"outer separation AU "+deltaFromProxima);
     }
     @Test void stationAndCatalogueUseTheSameLightForAllThreeAlphaCentauriComponents(){
-        var w=factory.build(stars.keys.get(PROXIMA),Population.Rules.defaults(),91);
+        var w=factory.build(stars.keys.get(PROXIMA),GenerationRules.defaults(),91);
         var seen=new HashSet<String>();
         for(int lon=0;lon<360;lon+=60){
             var c=sky.context(w,0,20,lon);
@@ -66,7 +85,7 @@ class StellarCatalogueTest {
     }
     @Test void widePairsAndCombinedSourcesHaveOneIdentityAndMatchTheirReferenceEpoch(){
         for(var e:stars.motion.companions.entrySet()){
-            var world=factory.build(stars.keys.get(e.getKey()),Population.Rules.defaults(),83);
+            var world=factory.build(stars.keys.get(e.getKey()),GenerationRules.defaults(),83);
             Set<String> ids=new HashSet<>();
             for(var body:world.bodies())if(body.star()){
                 assertTrue(ids.add(body.starKey()));assertTrue(world.backgroundExclusions().contains(body.starKey()));

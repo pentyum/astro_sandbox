@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 class PopulationTest {
     @Autowired Population pop;@Autowired JdbcTemplate db;@Autowired WorldStore store;
-    private static WorldFactory.Options options(String area,String target,boolean real,String host){return new WorldFactory.Options(area,target,real,host,null,null);}
+    private static GameOptions options(String area,String target,boolean real,String host){return new GameOptions(area,target,real,host,null,null);}
     private void assertNoGeneratedStars(long generation){
         assertEquals(0,db.queryForObject("""
                 SELECT COUNT(*) FROM observatory_system s JOIN JSON_TABLE(s.model,'$.bodies[*]'
@@ -49,7 +49,7 @@ class PopulationTest {
         assertTrue(prox.bodies().stream().filter(Body::star).count()>=3);
         assertThrows(ResponseStatusException.class,()->pop.draw(options("extra","moon",true,null)));
         var saved=store.save(a);
-        var settings=new Population.Rules("test-repeatable",2,3,1,1.8,.05,.4,.1,.5,30,.5,2);
+        var settings=new GenerationRules("test-repeatable",2,3,1,1.8,.05,.4,.1,.5,30,.5,2);
         assertNoGeneratedStars(pop.regenerate(settings).version());World changed=pop.draw(two);assertNotEquals(a.bodies(),changed.bodies());
         assertEquals(known.bodies(),pop.draw(solar).bodies());assertEquals(prox.bodies(),pop.draw(px).bodies());
         assertEquals(a.bodies(),store.owner(saved.ownerKey()).bodies());

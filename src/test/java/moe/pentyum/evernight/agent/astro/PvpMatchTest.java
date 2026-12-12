@@ -33,7 +33,7 @@ class PvpMatchTest {
         var config=json.valueToTree(ObservatoryBusiness.DEFAULT).deepCopy();
         ((tools.jackson.databind.node.ObjectNode)config).put("pvp",true).put("matchDurationSeconds",3000);
         input.set("management",config);
-        var options=json.treeToValue(input,WorldFactory.Options.class);
+        var options=json.treeToValue(input,GameOptions.class);
         var solar=population.draw(options);
         var mars=new SystemModel.World(solar.salt(),solar.hostKey(),solar.title(),"mars",true,solar.backgroundExclusions(),solar.bodies());
         double night=0;
@@ -67,7 +67,7 @@ class PvpMatchTest {
         room();String a=join("A"),b=join("B");
         var rule=journal.gameForRun(a).rule().forAgent();
         assertTrue(AgentRulebook.read(rule,"overview").topics().containsKey("pvp"));
-        var note=json.readValue("{\"type\":\"note\",\"text\":\"旁路\"}",RunJournal.Action.class);
+        var note=json.readValue("{\"type\":\"note\",\"text\":\"旁路\"}",RunProtocol.Action.class);
         assertThrows(ResponseStatusException.class,()->journal.submit(a,"192.0.2.1","bypass",note));
         assertThrows(ResponseStatusException.class,()->send(a,Map.of("type","action","action",note)));
         match.start(game,creator);
@@ -173,6 +173,24 @@ class PvpMatchTest {
         assertEquals("cancelled",videos.status(game).status());
     }
 
+    @Test void pagingByIdRespectsVisibilityAndReplayRevision(){
+        room();
+        var a=join("A");var b=join("B");var c=join("C");
+        var prior=match.read(b,0);
+        long cursor=((Number)prior.get("nextId")).longValue();
+        var revision=(String)archives.match(game,creator).get("revision");
+        assertEquals(Map.of("unchanged",true),archives.match(game,creator,revision));
+        send(a,Map.of("type","private","to",c,"text","hidden"));
+        send(a,Map.of("type","broadcast","text","visible"));
+        var next=match.read(b,0,cursor);
+        assertEquals(1,((List<?>)next.get("events")).size());
+        assertEquals("broadcast",((PvpStore.Log)((List<?>)next.get("events")).getFirst()).type());
+        long updated=((Number)next.get("nextId")).longValue();
+        assertTrue(updated>cursor);
+        assertTrue(((List<?>)match.read(b,0,updated).get("events")).isEmpty());
+        assertNotEquals(revision,archives.match(game,creator,revision).get("revision"));
+    }
+
     @Test void stationLettersAreLocalToTheOwner(){
         var first=new PvpStore.Seat("A",42,1);var second=new PvpStore.Seat("B",42,2);
         assertEquals("1:观测站a",first.siteLabel(1));assertEquals("2:观测站a",second.siteLabel(1));
@@ -183,10 +201,10 @@ class PvpMatchTest {
         room();
         var g=worlds.runWorld(worlds.room(game,false).owner());
         var host=sky.stars.keys.get(g.world().hostKey());
-        var capture=new RunJournal.Event(1,"observation","","","",3,0,0,0,45,1,8,1,List.of(),"","",true,null,
+        var capture=new RunProtocol.Event(1,"observation","","","",3,0,0,0,45,1,8,1,List.of(),"","",true,null,
                 CatalogDetector.Band.G,BigDecimal.ONE,null,null);
-        var ref=new RunJournal.Reference(1,new CatalogNumber(1,1),"star:key","目标",0,45,3,List.of("#1.1"));
-        var report=new RunJournal.Event(2,"note","","","引用 #1.1",4,0,0,0,45,1,8,0,List.of(ref),"","",true,null,null,null,null,null);
+        var ref=new RunProtocol.Reference(1,new CatalogNumber(1,1),"star:key","目标",0,45,3,List.of("#1.1"));
+        var report=new RunProtocol.Event(2,"note","","","引用 #1.1",4,0,0,0,45,1,8,0,List.of(ref),"","",true,null,null,null,null,null);
         var events=List.of(capture,report);var globe=SiteFilm.build(g,host,events);
         var a=new MatchReplay.Member(new PvpStore.Seat("A",1,1),"同名","工具","模型甲",null,events,globe);
         var b=new MatchReplay.Member(new PvpStore.Seat("B",2,2),"同名","工具","模型乙",null,events,globe);

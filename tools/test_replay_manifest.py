@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from replay_manifest import FrameRef, read_manifest
-from render_replay import read_sky, station_sky
+from replay_storyboard import read_sky, station_sky
 
 
 class ManifestTests(unittest.TestCase):

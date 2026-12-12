@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.*;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
-import static moe.pentyum.evernight.agent.astro.RunJournal.Event;
+import static moe.pentyum.evernight.agent.astro.RunProtocol.Event;
 import static moe.pentyum.evernight.agent.astro.PvpStore.Log;
 
 /** Materialize a game's public-clock sequence without loading any star catalogues. */
@@ -13,7 +13,7 @@ final class MatchReplay {
     record Source(String run,int step){}
     record Scene(Member member,Event event,Log log){}
     record Result(List<ObjectNode> steps,SiteFilm film){}
-    static Result assemble(JsonMapper json,List<Member> members,List<PvpStore.Seat> seats,List<Log> log,WorldStore.Game game,Stars.Star host){
+    static Result assemble(JsonMapper json,List<Member> members,List<PvpStore.Seat> seats,List<Log> log,ObservationWorld.Game game,Stars.Star host){
         Map<String,Member> byId=new LinkedHashMap<>();
         Map<String,Deque<Event>> pending=new HashMap<>();
         for(var m:members){byId.put(m.seat.run(),m);pending.put(m.seat.run(),new ArrayDeque<>(m.events));}

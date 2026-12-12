@@ -20,10 +20,12 @@ class AuditZipTest(unittest.TestCase):
                 z.writestr("分析/input.json", "[]")
             evidence = {"sources": [{"run": uid, "status": "available", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}]}
             marker = root / "workspace.txt"
-            check = ("from pathlib import Path; import sys; "
+            check = ("from pathlib import Path; import sys,os; "
+                     "assert 'ASTRO_DB_PASSWORD' not in os.environ; "
                      "assert (Path(sys.argv[1])/'分析/input.json').read_text() == '[]'; "
                      "Path(sys.argv[2]).write_text(str(Path.cwd())); sys.exit(3)")
-            self.assertEqual(3, audit_zip.review(evidence, [sys.executable, "-c", check, uid, str(marker)]))
+            with patch.dict("os.environ", ASTRO_DB_PASSWORD="fixture"):
+                self.assertEqual(3, audit_zip.review(evidence, [sys.executable, "-c", check, uid, str(marker)]))
             self.assertFalse(Path(marker.read_text()).exists())
             with ZipFile(archive, "w") as z:
                 z.writestr("data.json", "{}")

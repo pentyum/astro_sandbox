@@ -9,7 +9,7 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 class PhysicsTest {
     @Test void detectorDepthAndCompletenessFollowTheSameNoiseLaw(){
-        var rule=new WorldStore.StationRule(WorldStore.Movement.fixed,0,0,false,true,true,true,1);
+        var rule=new ObservationWorld.StationRule(ObservationWorld.Movement.fixed,0,0,false,true,true,true,1);
         var detector=new CatalogDetector(rule);
         assertEquals(.01,detector.sigma(1),1e-12);
         var longExposure=new CatalogDetector(rule,240);
@@ -34,7 +34,7 @@ class PhysicsTest {
             assertEquals(expected[i],detections/20000.,.015);
         }
         assertNull(detector.measure(null,6,rng));
-        var deterministic=new CatalogDetector(new WorldStore.StationRule(false,0,0,false));
+        var deterministic=new CatalogDetector(new ObservationWorld.StationRule(false,0,0,false));
         assertEquals(6,deterministic.measure(6.,6,rng));
         assertNull(deterministic.measure(6.00001,6,rng));
         for(double bad:List.of(-1d,101d,Double.NaN,Double.POSITIVE_INFINITY))

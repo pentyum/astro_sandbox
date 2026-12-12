@@ -2,7 +2,7 @@ package moe.pentyum.evernight.agent.astro;
 
 import java.util.TreeSet;
 import static java.lang.Math.*;
-import static moe.pentyum.evernight.agent.astro.WorldStore.*;
+import static moe.pentyum.evernight.agent.astro.ObservationWorld.*;
 
 // The recording and the movie follow the same central section, including multi-lap moves.
 record ReplayJourney(Coordinates start,Coordinates end,double bearing,SurfaceTrack track,double travelAngle,double finalPhase) {

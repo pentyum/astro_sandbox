@@ -1,5 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
+import static moe.pentyum.evernight.agent.astro.Validation.*;
+
 import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -10,17 +12,8 @@ import static moe.pentyum.evernight.agent.astro.Vec.*;
 final class GalaxyApi {
     private final Stars stars;private final WorldStore sessions;
     private final TargetIndex targets;
-    GalaxyApi(Stars stars,WorldStore sessions,TargetIndex targets){this.stars=stars;this.sessions=sessions;this.targets=targets;}
-    static void range(double x,double lo,double hi,String name){
-        if(!Double.isFinite(x)||x<lo||x>hi)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,name+" 超出有效范围");
-    }
-    static void finite(double x,String name){if(!Double.isFinite(x))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,name+" 需要有限数值");}
-    static void angles(double lon,double lat,double radius,double mag){
-        angles(lon,lat,radius,mag,Stars.LIMIT);
-    }
-    static void angles(double lon,double lat,double radius,double mag,double maxMag){
-        finite(lon,"经度");range(lat,-90,90,"纬度");range(radius,0.001,180,"天区半径");range(mag,-30,maxMag,"极限星等");
-    }
+    private final PreviewCapacity capacity;
+    GalaxyApi(Stars stars,WorldStore sessions,TargetIndex targets,PreviewCapacity capacity){this.capacity=capacity;this.stars=stars;this.sessions=sessions;this.targets=targets;}
     record GalacticRow(String id,String display_name,String designation,String searchTerms,Double radial_velocity_kms,double l_deg,double b_deg,double mag_g,Double mag_bp,Double mag_rp,Double mag_v,double angular_diameter_arcsec,String spectral_type,
                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String starLabel){}
     @GetMapping("/api/explorer/galactic") Object galactic(@RequestHeader(value="X-Owner-Key",required=false) String owner,@RequestParam(defaultValue="0") double x,@RequestParam(defaultValue="0") double y,
@@ -31,7 +24,7 @@ final class GalaxyApi {
     }
     @GetMapping("/api/watch/galactic")
     Object survey(@RequestParam double x,@RequestParam double y,@RequestParam double z,@RequestParam double t){
-        return catalogue(x,y,z,t,0,0,180,Stars.LIMIT);
+        return capacity.compute(()->catalogue(x,y,z,t,0,0,180,Stars.LIMIT));
     }
     @GetMapping("/api/watch/galactic/target")
     TargetAstrometry target(@RequestParam String id,@RequestParam double x,@RequestParam double y,@RequestParam double z,@RequestParam double t){
@@ -45,7 +38,7 @@ final class GalaxyApi {
         return new Stars.Eye(origin,ZERO,origin);
     }
     private Object catalogue(double x,double y,double z,double t,double l,double b,double radius,double mag){
-        var eye=eye(x,y,z,t);angles(l,b,radius,mag);
+        var eye=eye(x,y,z,t);angles(l,b,radius,mag,Stars.LIMIT);
         Vec centre=polar(l*RAD,b*RAD);double cut=Math.cos(radius*RAD);
         var rows=stars.observe(eye,t,mag,v->centre.dot(v)>=cut,Set.of()).stream()
             .map(q->{

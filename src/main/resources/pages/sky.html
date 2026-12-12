@@ -148,7 +148,7 @@
                     <span class="roster-fields">
                       <small>模型</small><span x-text="r.model||'未记录'"></span>
                       <small>Harness</small><span x-text="r.harness||'未记录'"></span>
-                      <small title="最近一次提交的来源 IP，首次提交前显示登记 IP">来源 IP</small><span class="roster-address" x-text="r.sourceIp||'未记录'"></span>
+                      <small x-show="r.sourceIp" title="最近一次提交的来源 IP，首次提交前显示登记 IP">来源 IP</small><span x-show="r.sourceIp" class="roster-address" x-text="r.sourceIp||'未记录'"></span>
                     </span>
                     <span class="roster-metrics">
                       <span><small>累计曝光</small><b x-text="formatDuration(r.totalExposureSeconds)" :title="r.totalExposureSeconds+' 秒'"></b></span>

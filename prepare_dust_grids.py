@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from zipfile import ZipFile
@@ -105,14 +106,18 @@ def build(available=False):
                 layer[radius>1250]=0
                 if not np.isfinite(layer).all() or layer.min()<0:raise ValueError("Invalid differential extinction")
                 layer.astype("<f4").tofile(f)
-    for name in ("inner","outer"):tmp(name).replace(OUT/(name+".f32"))
+    # Publish both grids together. Readers resolve the generation once before mapping either grid.
+    generation=Path(tempfile.mkdtemp(prefix="grids-",dir=OUT))
+    for name in ("inner","outer"):tmp(name).replace(generation/(name+".f32"))
     metadata=dict(published_md5_verified=not available,units="A0 mag/pc",coordinates="heliocentric Galactic XYZ; x points to the Galactic centre",
         inner=dict(source="doi:10.5281/zenodo.3993082",grid_pc=1,reference_kg=kg),
         outer=dict(source="doi:10.5281/zenodo.10658339",grid_pc=10,zgr_A550_per_E=r550),
         normalization="Inner G optical depth converted for an intrinsic BP-RP=0.82 reference. Outer ZGR E scaled to A(550nm). Differential extinction outside 1250 pc is held fixed.",
         radial_centers_pc=[float(radii[0]),float(radii[-1])])
-    tmp("metadata").write_text(json.dumps(metadata,indent=2)+"\n")
-    tmp("metadata").replace(OUT/"metadata.json")
+    (generation/"metadata.json").write_text(json.dumps(metadata,indent=2)+"\n")
+    pointer=tmp("current")
+    pointer.symlink_to(generation.name, target_is_directory=True)
+    pointer.replace(OUT/"current")
     print(metadata,flush=True)
 
 if __name__=="__main__":build("--available-means" in sys.argv)

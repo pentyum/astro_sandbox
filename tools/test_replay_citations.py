@@ -2,7 +2,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from replay_canvas import web_canvas
-from render_replay import MAP, movement_narration, page_intervals, storyboard
+from replay_overlay import MAP
+from replay_storyboard import movement_narration, storyboard
+from render_replay import page_intervals
 
 
 def observation(step, lat, lon, stars, **kw):

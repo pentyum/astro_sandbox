@@ -22,7 +22,7 @@ final class ReplayCacheApi {
     @DeleteMapping Usage clear(HttpServletRequest req)throws IOException{return run(req,"clear");}
     private Usage run(HttpServletRequest req,String operation)throws IOException{
         if(!Accounts.require(req).admin())throw Accounts.forbidden();
-        var process=new ProcessBuilder(python.toString(),"tools/replay_audio_cache.py",operation,directory.toString())
+        var process=WorkerProcess.create(python.toString(),"tools/replay_audio_cache.py",operation,directory.toString())
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try{
             byte[] reply=process.getInputStream().readAllBytes();

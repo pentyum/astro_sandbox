@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from render_replay import storyboard
+from replay_storyboard import storyboard
 from replay_speech import HZ, audio_segments
 
 

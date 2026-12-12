@@ -29,10 +29,10 @@ final class CatalogDetector {
     private final boolean scatter;
     private final double readVariance;
 
-    CatalogDetector(WorldStore.StationRule rule){
+    CatalogDetector(ObservationWorld.StationRule rule){
         this(rule,REFERENCE_SECONDS);
     }
-    CatalogDetector(WorldStore.StationRule rule,double seconds){
+    CatalogDetector(ObservationWorld.StationRule rule,double seconds){
         this(rule.photometricNoise(),rule.fluxNoisePercent(),seconds,1);
     }
     CatalogDetector(boolean enabled,double percent,double effectiveSeconds,double widthFactor){

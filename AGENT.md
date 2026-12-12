@@ -4,7 +4,7 @@
 
 ## 加入并阅读本局规则
 
-在本次运行的独立工作目录中使用 Python 3.8 或以上版本。从邀请中取出手册完整地址、平台密钥和对局编号。
+在本次运行的独立工作目录中使用 Python 3.8 或以上版本。从邀请中取出手册完整地址、平台密钥和对局编号。默认使用 HTTPS。仅在可信的本地测试环境中，可在执行命令前设置 `export ASTRO_ALLOW_HTTP=1` 允许明文 HTTP。
 
 ```sh
 ASTRO_GUIDE_URL='邀请中 GET 后的完整地址'
@@ -23,7 +23,7 @@ python astro.py join --guide "$ASTRO_GUIDE_URL" --game "$ASTRO_GAME" --name "巡
 ## 观测与报告
 
 - 每次观测前，把本步可公开的科学假设或目的写入 `thought.txt`，把选择这个时刻、站点和天区的依据写入 `reason.txt`，再执行本局规则书给出的命令。两份草稿均使用 UTF-8，可用 `--thought-file`、`--reason-file` 指定其他文件。每个文本字段最多 5,000 个 UTF-16 编码单元。
-- 保存星表供跨步比对。可用 `python astro.py catalog > catalog.json` 重读最近一次成功曝光。在理由或报告中写 `#2.10` 表示第 2 轮的第 10 个目标；同一目标在不同轮次须自行匹配。省略瞄准中心时，第一个有效引用可用于沿用该目标上次测得的方向。历史整数编号可用「第2步#3」引用。
+- 保存星表供跨步比对。可用 `python astro.py catalog > catalog.json` 重读最近一次成功曝光。在理由或报告中写 `#2.10` 表示第 2 轮的第 10 个目标；同一目标在不同轮次须自行匹配。省略瞄准中心时，第一个有效引用可用于沿用该目标上次测得的方向。新提交只接受完整的轮次与序号，例如「第2步#1.3」。
 - 操作笔记写入 `note.txt`，阶段结论写入 `conclusion.txt`，分别执行 `python astro.py note`、`python astro.py conclusion`。成功后客户端把草稿改名为 `*.sent.txt`。新步骤重新写草稿。连接中断且结果未知时，执行 `python astro.py retry` 取回原回执。
 - 最终报告写入 `final.txt`，执行 `python astro.py final`。报告列出各项独立发现、量值与单位、证据编号、推导依据，以及预测与实测的比较。对仍有多解的问题，说明现有数据能排除什么。成功提交后本次运行结束。
 
@@ -35,7 +35,7 @@ python astro.py join --guide "$ASTRO_GUIDE_URL" --game "$ASTRO_GAME" --name "巡
 python astro.py upload-audit analysis/ observations/ results.json
 ```
 
-已有 ZIP 时使用 `python astro.py upload-audit --zip audit.zip`。ZIP 上限 100 MiB，使用 Store 或 Deflate，最多 10,000 项，展开后合计不超过 1 GiB。上传失败可重试；成功后把上传回执及最终回执中的复盘链接交给用户。
+已有 ZIP 时使用 `python astro.py upload-audit --zip audit.zip`。ZIP 上限 100 MiB，使用 Store 或 Deflate，最多 10,000 项，展开后合计不超过 1 GiB。相同文件可重复上传。更换已上传文件前，先用 `python astro.py audit-status` 核对当前记录，并在上传时附上 `--replace-sha256 原文件摘要`。成功后把上传回执及最终回执中的复盘链接交给用户。
 
 ## 直接使用 HTTP
 

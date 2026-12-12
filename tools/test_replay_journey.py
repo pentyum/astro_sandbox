@@ -7,7 +7,10 @@ from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from render_replay import HZ, MAP, Page, StationJourney, append_audio, audio_timeline, storyboard
+from replay_speech import HZ
+from replay_overlay import MAP
+from replay_storyboard import Page, StationJourney, storyboard
+from replay_timeline import append_audio, audio_timeline
 from replay_canvas import Camera, web_canvas
 
 

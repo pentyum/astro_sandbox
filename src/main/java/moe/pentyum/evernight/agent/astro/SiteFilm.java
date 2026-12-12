@@ -14,7 +14,7 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
                   BigDecimal spent,BigDecimal balance,Double seeing,Double lat,Double lon,
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String pointLabel,Lighting illumination){}
     record Lighting(List<Vec> lights,Double brightnessEpoch){}
-    static Lighting illumination(WorldStore.Game game,Stars.Star host,double t){
+    static Lighting illumination(ObservationWorld.Game game,Stars.Star host,double t){
         var world=game.world();
         if(game.rule().daylightThreshold()!=null)
             return new Lighting(List.of(),t);
@@ -27,7 +27,7 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
             return new Vec(ray.dot(axes.up()),ray.dot(axes.east()),ray.dot(axes.north()));
         }).toList(),null);
     }
-    static SiteFilm build(WorldStore.Game game,Stars.Star host,List<RunJournal.Event> events){
+    static SiteFilm build(ObservationWorld.Game game,Stars.Star host,List<RunProtocol.Event> events){
         var cfg=game.rule().management();
         var lights=new HashMap<Double,Lighting>();
         java.util.function.Function<Double,Lighting> at=t->lights.computeIfAbsent(t,k->illumination(game,host,k));
@@ -36,7 +36,7 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
         var positions=new ArrayList<Position>();
         positions.add(new Position(0,game.rule().lat(),game.rule().lon()));
         var journeys=new LinkedHashMap<Integer,ReplayJourney>();
-        var lastPosition=new WorldStore.Coordinates(game.rule().lat(),game.rule().lon());
+        var lastPosition=new ObservationWorld.Coordinates(game.rule().lat(),game.rule().lon());
         BigDecimal spent=BigDecimal.ZERO;
         moments.add(new Moment(0,0,"opening",null,null,null,spent,cfg==null?null:cfg.remaining(spent),null,game.rule().lat(),game.rule().lon(),null,at.apply(0d)));
         var surveys=new HashMap<Integer,Double>();
@@ -66,7 +66,7 @@ record SiteFilm(double initialLon,List<Station> sites,List<Moment> moments,Ellip
                 }
             }
             if("observation".equals(e.type()) && (cfg==null || "survey".equals(activity))){
-                var end=new WorldStore.Coordinates(e.lat(),e.lon());
+                var end=new ObservationWorld.Coordinates(e.lat(),e.lon());
                 var journey=ReplayJourney.between(lastPosition,end,e.move(),game.world().station().surface());
                 if(journey!=null){
                     journeys.put(e.step(),journey);

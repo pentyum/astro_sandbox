@@ -88,7 +88,9 @@ def review(evidence, command):
                 dest = Path(work, uid)
                 dest.mkdir()
                 read_archive(source, dest)
-        return subprocess.run(command, cwd=work, env=dict(os.environ, ASTRO_AUDIT_DIR=work)).returncode
+        env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "TZ") if key in os.environ}
+        env.update(ASTRO_AUDIT_DIR=work, HOME=work, TMPDIR=work)
+        return subprocess.run(command, cwd=work, env=env).returncode
 
 
 def main():

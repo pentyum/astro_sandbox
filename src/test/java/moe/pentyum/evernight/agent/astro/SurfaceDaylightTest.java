@@ -85,7 +85,7 @@ class SurfaceDaylightTest {
         var current=ObservationRules.startingAt(null,0,0);
         var stored=(tools.jackson.databind.node.ObjectNode)mapper.valueToTree(current);
         stored.remove("daylightThreshold");
-        var old=mapper.treeToValue(stored,WorldStore.StationRule.class);
+        var old=mapper.treeToValue(stored,ObservationWorld.StationRule.class);
         assertNull(old.forAgent().daylightThreshold());
         assertEquals(SurfaceDaylight.THRESHOLD,old.forNewMatch().forAgent().daylightThreshold());
         assertTrue(AgentRulebook.read(old.forAgent(),"physics").lines().toString().contains("几何可见性"));

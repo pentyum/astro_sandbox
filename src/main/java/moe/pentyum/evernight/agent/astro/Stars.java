@@ -1,5 +1,6 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.astro.catalog.CatalogueRows;
 import java.sql.*;
 import java.io.IOException;
 import java.nio.file.*;
@@ -26,7 +27,8 @@ final class Stars {
         Map<String,Star> members=Map.of();
         int hip,index;boolean host,sun,properKnown,combined,optical=true;double radial=Double.NaN;
         Vec u,p,v,proper;
-        double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum,oldColumn=Double.NaN;
+        double d,epoch,g,bp,rp,colour,ag,abp,arp,a0,temp,radius,mass,lum;
+        private volatile double oldColumn=Double.NaN;
         double[] spectrum;
         double johnsonV=Double.NaN;
         Double radialVelocity(Eye observer,Vec sightline,Vec sourceVelocity){
@@ -68,11 +70,11 @@ final class Stars {
         sol.d=0;sol.epoch=2016;sol.g=4.67;sol.bp=5.03;sol.rp=4.21;sol.johnsonV=Bands.SUN_V;sol.colour=.82;sol.radius=sol.mass=sol.lum=1;
         sol.temp=5772;sol.a0=sol.ag=sol.abp=sol.arp=0;sol.properKnown=true;sol.radial=0;sol.spectrum=Bands.spectrum(5772);add(sol);
         Path dir=Path.of(env.getProperty("ASTRO_REFERENCE","/mnt/data/yaoyao/astro-catalog-import/observer-reference"));
-        for(var row:WorldFactory.tsv(Files.newBufferedReader(dir.resolve("confirmed_planets.tsv")))){
+        for(var row:CatalogueRows.tsv(Files.newBufferedReader(dir.resolve("confirmed_planets.tsv")))){
             var star=keys.get(row.get("star_key"));
             if(star!=null)star.catalogName=row.get("hostname");
         }
-        motion=new StellarMotion(this,WorldFactory.tsv(Files.newBufferedReader(dir.resolve("confirmed_companions.tsv"))));
+        motion=new StellarMotion(this,CatalogueRows.tsv(Files.newBufferedReader(dir.resolve("confirmed_companions.tsv"))));
         motion.aliases.forEach((alias,key)->{
             var source=keys.get(key);
             source.catalogueAliases+="|"+alias+"|Gaia DR3 "+alias;
@@ -92,7 +94,7 @@ final class Stars {
     }
     Star supplement(String key,Map<String,String> row,Star host){
         Star s=new Star();s.key=key;s.epoch=host.epoch;s.u=host.u;s.d=host.d;s.p=host.p;s.v=host.v;s.proper=host.proper;
-        s.optical=!row.get("g_mag").isBlank();s.g=WorldFactory.num(row,"g_mag",99);s.bp=WorldFactory.num(row,"bp_mag",Double.NaN);s.rp=WorldFactory.num(row,"rp_mag",Double.NaN);
+        s.optical=!row.get("g_mag").isBlank();s.g=CatalogueRows.num(row,"g_mag",99);s.bp=CatalogueRows.num(row,"bp_mag",Double.NaN);s.rp=CatalogueRows.num(row,"rp_mag",Double.NaN);
         s.ag=s.abp=s.arp=s.a0=Double.NaN;s.colour=or(s.bp-s.rp,.82);s.temp=Bands.estimatedT(s.colour);s.spectrum=Bands.spectrum(s.temp);
         double absolute=s.g-5*log10(s.d/10);s.radius=sqrt(Bands.flux(absolute-4.67)/s.spectrum[0]);
         s.lum=s.radius*s.radius*pow(s.temp/5772,4);s.mass=pow(s.lum,1/3.8);s.properKnown=host.properKnown;
@@ -144,16 +146,40 @@ final class Stars {
         return TargetAstrometry.project(u,dist,dist>0?s.radialVelocity(eye,u,emitted.velocity):null,
                 dist>0&&(s.properKnown||s.track!=null)?relative.mul(1/(dist*PC_KM)):null,absolute,"M").withCatalogueVelocity(s);
     }
-    final Map<Vec,double[]> caches=Collections.synchronizedMap(new LinkedHashMap<>(12,.75f,true){
+    private static final java.lang.invoke.VarHandle COLUMN =
+            java.lang.invoke.MethodHandles.arrayElementVarHandle(double[].class);
+    private final Map<Vec,double[]> caches=new LinkedHashMap<>(12,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<Vec,double[]> entry){return size()>8;}
-    });
-    private double[] cache(Vec o){synchronized(caches){return caches.computeIfAbsent(o,k->{double[] v=new double[all.size()];Arrays.fill(v,Double.NaN);return v;});}}
-    private double extinctionDelta(Star s,Vec o,double[] cached){
-        if(o.len()<1e-10)return 0;
-        double a=cached[s.index];if(Double.isFinite(a))return a;
-        Vec target=Double.isFinite(s.d)?s.p:s.u.mul(2000);
-        synchronized(s){if(!Double.isFinite(s.oldColumn))s.oldColumn=dust.column(ZERO,target);}
-        a=dust.column(o,target)-s.oldColumn;cached[s.index]=a;return a;
+    };
+    private double[] cache(Vec origin){
+        if(origin.len()<1e-10)return null;
+        synchronized(caches){
+            return caches.computeIfAbsent(origin,k->{
+                double[] values=new double[all.size()];
+                Arrays.fill(values,Double.NaN);
+                return values;
+            });
+        }
+    }
+    private static Vec dustTarget(Star s){
+        return Double.isFinite(s.d)?s.p:s.u.mul(2000);
+    }
+    private double referenceColumn(Star s){
+        double value=s.oldColumn;
+        if(Double.isFinite(value))return value;
+        synchronized(s){
+            if(!Double.isFinite(s.oldColumn))s.oldColumn=dust.column(ZERO,dustTarget(s));
+            return s.oldColumn;
+        }
+    }
+    private double extinctionDelta(Star s,Vec origin,double[] cached){
+        if(cached==null)return 0;
+        double delta=(double)COLUMN.getAcquire(cached,s.index);
+        if(Double.isFinite(delta))return delta;
+        // Concurrent misses compute the same value, without serializing whole sky scans.
+        delta=dust.column(origin,dustTarget(s))-referenceColumn(s);
+        COLUMN.setRelease(cached,s.index,delta);
+        return delta;
     }
     interface Filter {boolean accept(Vec apparent);}
     List<Light> observe(Eye eye,double t,double limit,Filter field,Set<String> exclude){
@@ -179,7 +205,10 @@ final class Stars {
             // Original measured extinction caps the possible brightening when available.
             if(Double.isFinite(s.ag)&&s.g+distMag-s.ag>limit+.05)continue;
             double diff=extinctionDelta(s,eye.dustOrigin,cached);
-            double old=Double.isFinite(s.a0)?s.a0:or(s.oldColumn,0),now=max(0,old+diff);
+            // A missing distance uses absolute extinction to estimate angular size, even at the Sun.
+            double old=Double.isFinite(s.a0)?s.a0:
+                    cached==null && Double.isFinite(s.d)?0:referenceColumn(s);
+            double now=max(0,old+diff);
             double ds=velocity.dot(ray)-s.v.dot(s.u),dv=eye.v.dot(ray);
             double g=s.g+distMag+correction(s,0,old,now,ds,dv);
             if(g>limit)continue;

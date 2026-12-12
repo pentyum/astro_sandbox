@@ -107,8 +107,7 @@
       <header class="archive-heading">
         <div class="archive-heading-info">
           <h2 x-text="data?.agentName"></h2>
-          <p class="archive-subtitle" x-show="!blind && (data?.worldTitle || data?.stationName)" x-text="[data?.worldTitle, data?.stationName].filter(Boolean).join(' · ')"></p>
-          <p class="archive-subtitle" x-show="blind" x-text="data?(data.finished?'已结束':'进行中')+' · 已提交 '+data.steps.length+' 步':''"></p>
+          <p class="archive-subtitle" x-show="(data?.worldTitle || data?.stationName)" x-text="[data?.worldTitle, data?.stationName].filter(Boolean).join(' · ')"></p>
 
           <div class="archive-meta-strip">
             <span class="meta-chip" x-show="data && !(tab==='video' && data.siteFilm && !data.siteFilm.classic)">
@@ -131,14 +130,14 @@
               <span class="meta-chip-label">模型</span>
               <span class="meta-chip-value" x-text="data?.model"></span>
             </span>
-            <span class="meta-chip" x-show="!blind && !data?.matchReplay">
+            <span class="meta-chip" x-show="!data?.matchReplay">
               <span class="meta-chip-label">登记 IP</span>
               <span class="meta-chip-value" x-text="data?.registrationIp||'未记录'"></span>
             </span>
           </div>
         </div>
 
-        <div class="archive-buttons title-actions" x-show="!blind && data" x-cloak>
+        <div class="archive-buttons title-actions" x-show="data" x-cloak>
           <template x-if="data?.hasCodeAudit"><a :href="'/api/archives/'+data.id+'/code-audit'" download>下载工作区代码</a></template>
           <template x-if="data && !data.matchReplay && !data.hasCodeAudit"><button type="button" disabled title="本次运行尚未上传工作区 ZIP">下载工作区代码</button></template>
           <button x-show="admin && !data?.matchReplay" type="button" @click="editIdentity()" :disabled="!!identityDraft">编辑巡天员信息</button>
@@ -193,7 +192,7 @@
       </template>
 
       <!-- Tabs -->
-      <div class="archive-tabs" role="tablist" aria-label="存档内容" x-cloak x-show="!blind"
+      <div class="archive-tabs" role="tablist" aria-label="存档内容" x-cloak
            @keydown.left.prevent="focusTab(tab==='replay'?'video':'replay')"
            @keydown.right.prevent="focusTab(tab==='replay'?'video':'replay')"
            @keydown.home.prevent="focusTab('replay')"
@@ -203,7 +202,7 @@
       </div>
 
       <!-- Tab Panel: Web Replay -->
-      <section id="panel-replay" :role="blind?'region':'tabpanel'" aria-label="网页回放" x-show="tab==='replay'">
+      <section id="panel-replay" role="tabpanel" aria-label="网页回放" x-show="tab==='replay'">
         <template x-if="tab==='replay' && data?.siteFilm">
           <div class="replay-globe-wrap">
             <site-film-board class="site-film-board" data-follow x-ref="replayGlobe" x-effect="$el.configure(data.siteFilm,index+1,data.id,Object.keys(data.participants||{})[0])">
@@ -237,8 +236,8 @@
 
         <div class="replay-split">
           <div class="archive-detail" x-show="current">
-            <div class="step-meta-bar" x-show="(!blind && !data?.matchReplay) || (current && current.lat!=null)">
-              <span x-show="!blind && !data?.matchReplay" x-text="'来源 IP · '+(current?.sourceIp||'未记录')"></span>
+            <div class="step-meta-bar" x-show="(!data?.matchReplay) || (current && current.lat!=null)">
+              <span x-show="!data?.matchReplay" x-text="'来源 IP · '+(current?.sourceIp||'未记录')"></span>
               <span x-show="current && current.lat!=null" x-text="current && current.lat!=null?'观测时刻 '+formatObservationTime(current.t)+' · '+(current.lat==null?'站点经纬度未公开':'站点 '+current.lat+'°, '+current.lon+'°')+' · 天区 Az '+current.az+'° / Alt '+current.alt+'° · 半径 '+current.radius+'°':''"></span>
             </div>
 
@@ -280,7 +279,6 @@
       </section>
 
       <!-- Tab Panel: Dubbed Video -->
-      <template x-if="!blind">
         <section id="panel-video" role="tabpanel" aria-labelledby="tab-video" x-cloak x-show="tab==='video'">
           <template x-if="tab==='video' && data?.siteFilm">
             <site-film-board class="site-film-board" x-effect="$el.configure(data?.siteFilm,null,data?.id,Object.keys(data?.participants||{})[0])">
@@ -334,9 +332,7 @@
                 </div>
                 <div class="archive-buttons">
                   <button type="button" @click="loadVoices()" :disabled="videoPending || voiceLoading">刷新音色</button>
-                  <template x-if="!blind">
                     <button type="button" aria-haspopup="dialog" @click="openSpeechSettings()" :disabled="serviceSaving">管理配音服务</button>
-                  </template>
                 </div>
                 <label>配音时长倍率
                   <input type="number" min="0.5" max="2" step="any" required :disabled="videoPending" x-model.number="videoDraft.durationFactor" aria-describedby="speech-duration-help">
@@ -401,7 +397,6 @@
             <video x-ref="movie" controls playsinline preload="none" aria-label="配音视频预览"></video>
           </figure>
         </section>
-      </template>
     </section>
   </div>
 

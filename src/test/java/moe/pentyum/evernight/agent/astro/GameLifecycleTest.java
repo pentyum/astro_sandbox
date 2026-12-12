@@ -27,7 +27,7 @@ class GameLifecycleTest {
             var key=accounts.createKey(1,"测试");
             testBearer="Bearer "+accounts.secret(1,key.id());
         }
-        return journal.register(store.room(RunJournal.bearer(invitation),false).owner(),accounts.agent(testBearer),ip,registration);
+        return journal.register(store.room(Accounts.bearer(invitation),false).owner(),accounts.agent(testBearer),ip,registration);
     }
     @Test void specifiedLandingUsesTheSameRangeAndGenerationAsThePicker(){
         var small=population.search("solar","planet",true,"");
@@ -37,41 +37,42 @@ class GameLifecycleTest {
         assertTrue(population.search("any","any",false,"地").items().isEmpty());
         assertTrue(population.search("any","any",false,"地球").items().stream().noneMatch(l->l.id().bodyKey().equals("earth")));
         var payload=json.createObjectNode().put("area","solar").put("target","planet").put("realOnly",true);
-        payload.set("landing",json.valueToTree(new Population.LandingId(mars.id().generation(),"SUN","earth")));
-        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        payload.set("landing",json.valueToTree(new Landings.LandingId(mars.id().generation(),"SUN","earth")));
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,GameOptions.class)));
         payload.set("landing",json.valueToTree(mars.id()));
-        var opts=json.treeToValue(payload,WorldFactory.Options.class);
+        var opts=json.treeToValue(payload,GameOptions.class);
         var result=(java.util.Map<?,?>)lobby.open(opts,signedIn(ADMIN));
         assertEquals("mars",store.runWorld(store.room((String)result.get("gameId"),false).owner()).world().stationKey());
         payload.put("target","moon");
-        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,GameOptions.class)));
         payload.put("target","planet").put("area","extra");
-        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,GameOptions.class)));
         payload.put("area","solar");
-        payload.set("landing",json.valueToTree(new Population.LandingId(-1,"SUN","mars")));
-        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,WorldFactory.Options.class)));
+        payload.set("landing",json.valueToTree(new Landings.LandingId(-1,"SUN","mars")));
+        assertThrows(ResponseStatusException.class,()->population.draw(json.treeToValue(payload,GameOptions.class)));
     }
     @Test void gameCreationInviteAndEarlyCloseRespectHiddenSurfaceStart(){
         var options=json.readValue("""
             {"area":"solar","target":"moon","movementMode":"surface","revealStartCoordinates":false,"allowWebSearch":false}
-            """,WorldFactory.Options.class);
+            """,GameOptions.class);
         var opened=(java.util.Map<?,?>)lobby.open(options,signedIn(ADMIN));
         String id=(String)opened.get("gameId");
-        var rule=(WorldStore.AgentRule)opened.get("stationRule");
-        assertEquals(WorldStore.Movement.surface,rule.movementMode());
+        var rule=(ObservationWorld.AgentRule)opened.get("stationRule");
+        assertEquals(ObservationWorld.Movement.surface,rule.movementMode());
         assertNull(rule.lat());assertNull(rule.lon());
         assertFalse(rule.allowWebSearch());
-        assertEquals(new Population.LandingScope("solar","moon",false),rule.landingScope());
+        assertEquals(new Landings.LandingScope("solar","moon",false),rule.landingScope());
         assertEquals(java.util.List.of("moon"),rule.landingScope().allowedGeneratedLandingTypes());
-        assertTrue(new Population.LandingScope("any","planet",true).allowedGeneratedLandingTypes().isEmpty());
-        assertNull(json.readValue("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false}",Population.LandingScope.class).catalogueStarsOnly());
+        assertTrue(new Landings.LandingScope("any","planet",true).allowedGeneratedLandingTypes().isEmpty());
+        assertNull(json.readValue("{\"area\":\"any\",\"target\":\"any\",\"realOnly\":false}",Landings.LandingScope.class).catalogueStarsOnly());
         assertEquals(rule,store.runWorld(store.room(id,false).owner()).rule().forAgent());
         var agent=register("Bearer "+opened.get("gameId"),"127.0.0.1",new RunJournal.Registration("测试","HTTP","test"));
         assertEquals(rule,agent.get("stationRule"));
         assertEquals(rule,journal.status((String)agent.get("runId")).get("stationRule"));
         journal.closeGame(id,ADMIN,"127.0.0.1");
-        var end=journal.agentTimeline((String)agent.get("runId"),0).steps().getFirst();
-        assertEquals("game_end",end.type());assertNull(end.lat());assertNull(end.lon());
+        var end=journal.savedReply((String)agent.get("runId"),1);
+        assertEquals("game_end",end.type());assertNull(end.observation());
+        assertFalse(json.valueToTree(end).has("lat"));assertFalse(json.valueToTree(end).has("lon"));
     }
     @Test void onlyTheConfiguredScopeSurvivesOpeningAndJoiningANamedLanding(){
         var selected=population.search("solar","moon",true,"ganymede").items().getFirst().id();
@@ -81,10 +82,10 @@ class GameLifecycleTest {
         for(boolean disclose:new boolean[]{true,false}){
             if(!disclose)input.put("revealLandingScope",false).put("revealStartCoordinates",true)
                     .put("timeForwardOnly",false).put("photometricNoise",false);
-            var opts=json.treeToValue(input,WorldFactory.Options.class);
+            var opts=json.treeToValue(input,GameOptions.class);
             var room=store.open(population.draw(opts),store.newRule(opts),Accounts.INITIAL_ADMIN);
             var registered=register("Bearer "+room.keys().gameId(),"127.0.0.1",identity);
-            var rule=(WorldStore.AgentRule)registered.get("stationRule");
+            var rule=(ObservationWorld.AgentRule)registered.get("stationRule");
             assertEquals(rule,journal.status((String)registered.get("runId")).get("stationRule"));
             assertEquals(disclose,rule.revealLandingScope());
             var fields=json.valueToTree(rule);
@@ -98,8 +99,8 @@ class GameLifecycleTest {
         }
     }
     @Test void managementEditsOpenAnIndependentGameFromTheSelectedWorld(){
-        var source=store.open(population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false)),
-                new WorldStore.StationRule(true,30,120,false),Accounts.INITIAL_ADMIN);
+        var source=store.open(population.draw(new GameOptions("solar","planet",true,null,ObservationWorld.Movement.coordinates,false)),
+                new ObservationWorld.StationRule(true,30,120,false),Accounts.INITIAL_ADMIN);
         var keys=store.manageGame(java.util.UUID.fromString(source.gameId()));
         var before=store.owner(keys.ownerKey());
         assertThrows(ResponseStatusException.class,()->WorldApi.revised(store.ownerGame(keys.ownerKey()),new WorldApi.Revision("earth",null,null)));
@@ -115,7 +116,7 @@ class GameLifecycleTest {
     }
 
     @Test void endingOneGameSealsItsInvitesAndActiveRunsOnly(){
-        var options=new WorldFactory.Options("solar","moon",true,null,WorldStore.Movement.fixed,true);
+        var options=new GameOptions("solar","moon",true,null,ObservationWorld.Movement.fixed,true);
         var rule=store.newRule(options);
         var host=accounts.signup("room_host","room-test-password",accounts.issueInvite(ADMIN));
         var first=store.open(population.draw(options),rule,host.id());var second=store.open(population.draw(options),rule,Accounts.INITIAL_ADMIN);
@@ -128,11 +129,11 @@ class GameLifecycleTest {
         var b=register(invite,"127.0.0.1",reg);
         var c=register("Bearer "+second.keys().gameId(),"127.0.0.1",reg);
         var room=store.room(first.gameId(),false);
-        assertEquals(2,lobby.active(room.owner()).size());assertTrue(room.canManage(host));
+        assertEquals(2,lobby.active(room.owner(),new Accounts.User(1,"admin",true)).size());assertTrue(room.canManage(host));
         var visitor=accounts.signup("room_visitor","visitor-test-password",accounts.issueInvite(ADMIN));
         assertFalse(room.canManage(visitor));
         assertEquals(403,assertThrows(ResponseStatusException.class,()->journal.closeGame(first.gameId(),visitor,"127.0.0.1")).getStatusCode().value());
-        var finalStep=new RunJournal.Action("final",null,null,"我的结论",null,null,null,null,null,null,null,null);
+        var finalStep=Actions.create("final",null,null,"我的结论",null,null,null,null,null,null,null,null,null,null,null);
         journal.submit((String)a.get("runId"),"127.0.0.1",null,finalStep);
         assertFalse(store.room(first.gameId(),false).closed());
         journal.closeGame(first.gameId(),host,"127.0.0.1");
@@ -148,8 +149,8 @@ class GameLifecycleTest {
         assertEquals("active",journal.status((String)c.get("runId")).get("status"));
     }
     @Test void registrationKeyReplaysTheOriginalRunEvenAfterTheGameCloses(){
-        var world=population.draw(new WorldFactory.Options("solar","planet",true,null,WorldStore.Movement.coordinates,false));
-        var room=store.open(world,new WorldStore.StationRule(true,0,0,false),Accounts.INITIAL_ADMIN);
+        var world=population.draw(new GameOptions("solar","planet",true,null,ObservationWorld.Movement.coordinates,false));
+        var room=store.open(world,new ObservationWorld.StationRule(true,0,0,false),Accounts.INITIAL_ADMIN);
         var owner=store.room(room.keys().gameId(),false).owner();
         var key=accounts.createKey(1,"登记重试");
         var principal=accounts.agent("Bearer "+accounts.secret(1,key.id()));

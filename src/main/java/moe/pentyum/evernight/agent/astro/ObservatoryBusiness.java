@@ -3,7 +3,7 @@ package moe.pentyum.evernight.agent.astro;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.*;
-import static moe.pentyum.evernight.agent.astro.WorldFactory.bad;
+import static moe.pentyum.evernight.agent.astro.Validation.bad;
 
 /** A run owns its survey instrument, clock, account and independently bookable telescopes. */
 final class ObservatoryBusiness {
@@ -13,9 +13,9 @@ final class ObservatoryBusiness {
     record Telescope(String id,String name,double apertureMm,double fieldRadiusDeg,BigDecimal price,BigDecimal perSecond){
         Telescope {
             if(id==null||!id.matches("[a-z][a-z0-9_-]{0,31}"))throw bad("设备代号须由小写字母开头，最多 32 个字符");
-            name=RunJournal.required(name,"设备名称",40);
-            GalaxyApi.range(apertureMm,20,2000,"口径（毫米）");
-            GalaxyApi.range(fieldRadiusDeg,.01,180,"视场半径");
+            name=Validation.required(name,"设备名称",40);
+            Validation.range(apertureMm,20,2000,"口径（毫米）");
+            Validation.range(fieldRadiusDeg,.01,180,"视场半径");
             money(price,"设备价格");money(perSecond,"设备每秒曝光费");
         }
         double lightFactor(){return collectingAreaRatio(apertureMm);}
@@ -30,17 +30,17 @@ final class ObservatoryBusiness {
             if(phaseTimeoutSeconds==null)phaseTimeoutSeconds=300;
             if(phaseTimeoutSeconds<10 || phaseTimeoutSeconds>86400)throw bad("阶段等待须在 10 至 86400 现实秒之间");
             if(matchDurationSeconds==null)matchDurationSeconds=365.25*86400;
-            GalaxyApi.range(matchDurationSeconds,.001,1e12,"比赛截止时刻");
+            Validation.range(matchDurationSeconds,.001,1e12,"比赛截止时刻");
             if(fundingMode==null)fundingMode=FundingMode.finite;
             if(fundingMode==FundingMode.unlimited)budget=null;
             else if(budget==null||budget.signum()<0||budget.compareTo(amount("1000000000"))>0||budget.stripTrailingZeros().scale()>2)
                 throw bad("初始经费须为 0 至十亿之间的数，最多两位小数");
             money(buildCost,"建站费");money(surveyPerSecond,"勘测每秒费用");
-            GalaxyApi.range(surveyMaxSeconds,.001,60,"勘测最长曝光");
+            Validation.range(surveyMaxSeconds,.001,60,"勘测最长曝光");
             if(BigDecimal.valueOf(surveyMaxSeconds).stripTrailingZeros().scale()>3)throw bad("曝光上限最多三位小数");
-            GalaxyApi.range(surveyNoiseFactor,1,100,"勘测误差倍率");
+            Validation.range(surveyNoiseFactor,1,100,"勘测误差倍率");
             if(surveyApertureMm==null)surveyApertureMm=DEFAULT_SURVEY_APERTURE_MM;
-            GalaxyApi.range(surveyApertureMm,20,2000,"便携望远镜口径（毫米）");
+            Validation.range(surveyApertureMm,20,2000,"便携望远镜口径（毫米）");
             if(telescopes==null||telescopes.isEmpty()||telescopes.size()>16||telescopes.stream().anyMatch(Objects::isNull))
                 throw bad("请配置 1 至 16 款望远镜");
             telescopes=List.copyOf(telescopes);
@@ -60,12 +60,12 @@ final class ObservatoryBusiness {
         if(v==null||v.signum()<=0||v.compareTo(amount("1000000000"))>0||v.stripTrailingZeros().scale()>2)
             throw bad(label+"须为正数，最多两位小数且不超过十亿");
     }
-    record Site(int id,WorldStore.Coordinates location,boolean hidden,String telescope,double availableAt){}
+    record Site(int id,ObservationWorld.Coordinates location,boolean hidden,String telescope,double availableAt){}
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties("balance")
-    record State(double clock,WorldStore.Coordinates surveyLocation,boolean surveyHidden,
+    record State(double clock,ObservationWorld.Coordinates surveyLocation,boolean surveyHidden,
                  double surveyAvailableAt,int surveyStep,List<Site> sites){
-        static State initial(WorldStore.StationRule rule){
-            return new State(0,new WorldStore.Coordinates(rule.lat(),rule.lon()),
+        static State initial(ObservationWorld.StationRule rule){
+            return new State(0,new ObservationWorld.Coordinates(rule.lat(),rule.lon()),
                     !rule.revealStartCoordinates(),0,0,List.of());
         }
         Site site(Integer id){
@@ -84,7 +84,7 @@ final class ObservatoryBusiness {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Summary(FundingMode fundingMode,BigDecimal balance,BigDecimal spent,double clock,int surveyStep,double surveyAvailableAt,
                    Double surveyLat,Double surveyLon,List<PublicSite> sites){}
-    record SurveyPoint(WorldStore.Coordinates location,boolean hidden,double availableAt){}
+    record SurveyPoint(ObservationWorld.Coordinates location,boolean hidden,double availableAt){}
     static double shutterEnd(double start,BigDecimal exposure){
         return BigDecimal.valueOf(start).add(exposure).doubleValue();
     }
@@ -92,20 +92,20 @@ final class ObservatoryBusiness {
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal balance,
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) BigDecimal spent,
                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer surveyStep){}
-    record Plan(State next,Charge charge,WorldStore.Coordinates location,boolean hidden,double time,
+    record Plan(State next,Charge charge,ObservationWorld.Coordinates location,boolean hidden,double time,
                 BigDecimal exposure,double maxRadius,double lightFactor,double noiseFactor){}
     interface Order {
-        Double t(); Double lat(); Double lon(); WorldStore.SurfaceMove move(); Integer siteId();
+        Double t(); Double lat(); Double lon(); ObservationWorld.SurfaceMove move(); Integer siteId();
         Integer surveyStep(); String telescope(); BigDecimal exposureSeconds();
     }
-    static Plan plan(WorldStore.StationRule rule,State state,BigDecimal previouslySpent,StepKind kind,Order a,int step,Ellipsoid shape,SurveyPoint selected){
+    static Plan plan(ObservationWorld.StationRule rule,State state,BigDecimal previouslySpent,StepKind kind,Order a,int step,Ellipsoid shape,SurveyPoint selected){
         Config cfg=rule.management();
         boolean build=kind==StepKind.BUILD_SITE,equip=kind==StepKind.EQUIP;
         boolean scout=!build&&!equip&&a.siteId()==null;
         if(build&&a.siteId()!=null || !build&&!equip&&a.telescope()!=null)throw bad("建站时自动分配 siteId，只有建站或换机可指定 telescope");
         if(!scout&&(a.lat()!=null||a.lon()!=null||a.move()!=null))throw bad("已设台址固定；请先移动便携仪器勘测");
         Site site=scout||build?null:state.site(a.siteId());
-        WorldStore.Coordinates loc=site==null?state.surveyLocation:site.location;
+        ObservationWorld.Coordinates loc=site==null?state.surveyLocation:site.location;
         boolean hidden=site==null?state.surveyHidden:site.hidden;
         if(scout){
             loc=rule.nextSite(loc,hidden,a.lat(),a.lon(),a.move(),shape);
@@ -118,7 +118,7 @@ final class ObservatoryBusiness {
             ready=selected.availableAt;
         }
         double t=a.t()==null?Math.max(state.clock,ready):a.t();
-        GalaxyApi.finite(t,"调度时刻");
+        Validation.finite(t,"调度时刻");
         if(t<state.clock||t<ready)throw bad("调度时刻过早，最早可用时刻为 "+Math.max(state.clock,ready)+" 秒");
         if(build){
             if(state.surveyStep==0)throw bad("请先完成一次便携勘测，再在该位置设站");

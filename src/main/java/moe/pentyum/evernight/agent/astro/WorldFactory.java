@@ -1,25 +1,17 @@
 package moe.pentyum.evernight.agent.astro;
 
 import java.io.*;
+import static moe.pentyum.evernight.agent.astro.catalog.CatalogueRows.*;
 import java.nio.file.*;
 import java.util.*;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
 
 @Service
 final class WorldFactory {
-    record Options(String area,String target,Boolean realOnly,String host,Boolean timeForwardOnly,
-                   WorldStore.Movement movementMode,Boolean revealStartCoordinates,Boolean allowDaylightObservation,
-                   Boolean photometricNoise,Double fluxNoisePercent,Population.LandingId landing,Boolean allowWebSearch,Boolean revealLandingScope, String gameMode,Boolean astrometricNoise,Double astrometrySigmaArcsec,ObservatoryBusiness.Config management,Boolean seeingEnabled,Double seeingCorrelationDeg,Double seeingMedianArcsec,Double seeingLogScatter,Double seeingTemperatureFactor,Double seeingMaxEscapeFluxPpm){
-        Options(String area,String target,Boolean realOnly,String host,WorldStore.Movement movement,Boolean forward){
-            this(area,target,realOnly,host,forward,movement,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
-        }
-    }
     private final Stars stars;
     private final TargetIndex targets;
     private final Map<String,List<Map<String,String>>> confirmed=new HashMap<>();
@@ -49,29 +41,10 @@ final class WorldFactory {
         aliases.put("1872046574983497216","1872046609345556480");
         pool=stars.all.stream().filter(s->!s.sun&&!aliases.containsKey(s.key)&&s.d<=Stars.RANGE&&(s.host||confirmed.containsKey(s.key))).toList();
     }
-    static List<Map<String,String>> tsv(Reader input)throws IOException{
-        try(var r=new BufferedReader(input)){
-            String[] header=r.readLine().strip().split("\t");List<Map<String,String>> out=new ArrayList<>();
-            for(String line;(line=r.readLine())!=null;){
-                if(line.isBlank()||line.startsWith("#"))continue;
-                String[] vals=line.split("\t",-1);Map<String,String> row=new HashMap<>();
-                for(int j=0;j<header.length;j++) row.put(header[j],j<vals.length?vals[j]:"");out.add(row);
-            }return out;
-        }
-    }
-    static double num(Map<String,String> m,String k,double fallback){
-        String v=m.get(k);if(v==null||v.isBlank())return fallback;
-        try{double d=Double.parseDouble(v);return Double.isFinite(d)?d:fallback;}catch(NumberFormatException ex){return fallback;}
-    }
-    static String valid(String v,String fallback,String... choices){
-        String value=v==null?fallback:v;if(!List.of(choices).contains(value))throw bad("无效筛选项");return value;
-    }
-    static ResponseStatusException bad(String msg){return new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,msg);}
-    static int count(Integer v,int def,int lo,int hi){int n=v==null?def:v;if(n<lo||n>hi)throw bad("天体数量超出范围");return n;}
     List<Stars.Star> catalogueHosts(){
         List<Stars.Star> all=new ArrayList<>();all.add(stars.keys.get("SUN"));all.addAll(pool);return all;
     }
-    World build(Stars.Star s,Population.Rules rules,long seed){
+    World build(Stars.Star s,GenerationRules rules,long seed){
         boolean measured=s.sun||confirmed.containsKey(s.key);
         Random r=new Random(measured?s.key.hashCode()*6364136223846793005L:seed);
         int np=rules.minPlanets()+r.nextInt(rules.maxPlanets()-rules.minPlanets()+1);
@@ -231,7 +204,7 @@ final class WorldFactory {
         out.clear();out.add(catalogueBody("primary",host));out.add(catalogueBody("secondary",other));
         excludes.add(other.key);return out.get(0);
     }
-    private void generate(List<Body> bodies,Random r,int planets,int moons,StellarMotion.Pair bin,Population.Rules cfg){
+    private void generate(List<Body> bodies,Random r,int planets,int moons,StellarMotion.Pair bin,GenerationRules cfg){
         Body primary=bodies.get(0);double mass=primary.massEarth();
         double outer=bin==null?Double.POSITIVE_INFINITY:bin.relative().aKm()*(1-bin.relative().e())*.12;
         double start=min(AU_KM*sqrt(primary.luminosity())*.42,outer/(pow(cfg.spacing(),planets-1)*1.1));

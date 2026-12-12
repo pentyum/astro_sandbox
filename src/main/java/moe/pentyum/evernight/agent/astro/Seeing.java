@@ -49,7 +49,7 @@ final class Seeing {
         return new GasResult(gas,Double.isInfinite(lambda)?null:lambda,ppm,ppm<=maxFluxPpm);
     }
 
-    static Atmosphere atmosphere(WorldStore.Game game){
+    static Atmosphere atmosphere(ObservationWorld.Game game){
         var body=game.world().station();
         var config=game.rule().seeing();
         if(config==null||game.world().isEarth(body.key())||body.star())return null;
@@ -66,7 +66,7 @@ final class Seeing {
         return new Atmosphere(gm,radius,speed,null,reference,temperature,gases,gases.stream().anyMatch(GasResult::retained));
     }
 
-    private static Field field(WorldStore.Game game){
+    private static Field field(ObservationWorld.Game game){
         Config config=game.rule().seeing();
         if(config==null)return null;
         var world=game.world();
@@ -88,14 +88,14 @@ final class Seeing {
         return new Field(config.medianArcsec,config.logScatter,frequency,modes,body.surface());
     }
 
-    static Double at(WorldStore.Game game,WorldStore.Coordinates site){
+    static Double at(ObservationWorld.Game game,ObservationWorld.Coordinates site){
         var field=field(game);
         return field==null?null:field.at(site.lat(),site.lon());
     }
 
     // Cell centres, north to south and west to east. Levels encode log(FWHM) between the sampled extrema.
     record SurfaceMap(int width,int height,double minimum,double maximum,byte[] levels,Ellipsoid shape){}
-    static SurfaceMap surfaceMap(WorldStore.Game game){
+    static SurfaceMap surfaceMap(ObservationWorld.Game game){
         var field=field(game);
         if(field==null)return null;
         if(field.modes.length==0)return new SurfaceMap(1,1,field.median,field.median,new byte[]{0},field.shape);

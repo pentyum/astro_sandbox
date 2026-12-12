@@ -131,3 +131,73 @@ test('station survey rotates the captured frame and reuses its selected source, 
   assert.equal(viewer.rows[0].l_deg,0);
   sky.pause();listReply({ok:true,json:async()=>[]});await entering;
 });
+
+test('a lost browser registration survives a reload without storing the platform credential',async()=>{
+  const values=new Map(),keys=[];
+  const context=vm.createContext({
+    crypto:require('node:crypto').webcrypto,
+    sessionStorage:{
+      getItem:key=>values.get(key)??null,
+      setItem:(key,value)=>values.set(key,value),
+      removeItem:key=>values.delete(key)
+    },
+    clearTimeout(){},clearInterval(){},setTimeout:()=>1,
+    fetch:async()=>({ok:true,json:async()=>({step:0})})
+  });
+  const scripts=path.resolve(__dirname,'../../main/resources/static');
+  for(const file of ['sky-clock.js','observer.js']){
+    vm.runInContext(fs.readFileSync(path.join(scripts,file),'utf8'),context);
+  }
+  async function submit(fail){
+    const observer=context.observerSky();
+    await observer.enter({set(){},reset(){}},{run:'test'});
+    observer.gameInput='room';
+    observer.call=async (route,body,token,key)=>{
+      assert.equal(route,'/runs');
+      assert.equal(token,'sensitive');
+      keys.push(key);
+      if(fail)throw Error('lost reply');
+      return {stationRule:{},keyId:'key-id',userId:1,runId:'run'};
+    };
+    await observer.start('sensitive');
+  }
+  await assert.rejects(submit(true),/lost reply/);
+  assert.ok(keys[0]);
+  assert.ok(!JSON.stringify([...values]).includes('sensitive'));
+  await submit(false);
+  assert.equal(keys[0],keys[1]);
+  await submit(false);
+  assert.notEqual(keys[1],keys[2]);
+  assert.ok(!JSON.stringify([...values]).includes('sensitive'));
+});
+
+test('browser retries the same step after reload with only a fingerprint in storage',async()=>{
+  const values=new Map(), keys=[];
+  const context=vm.createContext({
+    crypto:require('node:crypto').webcrypto,TextEncoder,
+    sessionStorage:{
+      getItem:key=>values.get(key)??null,
+      setItem:(key,value)=>values.set(key,value),
+      removeItem:key=>values.delete(key)
+    },skySiteControls:()=>({})
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../../main/resources/static/observer.js'),'utf8'),context);
+  async function send(fail){
+    const observer=context.observerSky();
+    observer.runId='my-run';
+    observer.call=async (route,body,token,key)=>{
+      keys.push(key);
+      if(fail)throw Error('lost');
+      return {type:'note',step:1};
+    };
+    await observer.submit({type:'note',text:'private note'});
+  }
+  await assert.rejects(send(true),/lost/);
+  assert.ok(!JSON.stringify([...values]).includes('private note'));
+  await send(false);
+  assert.ok(keys[0]);
+  assert.equal(keys[0],keys[1]);
+  assert.equal(values.size,0);
+  await send(false);
+  assert.notEqual(keys[1],keys[2]);
+});

@@ -3,7 +3,7 @@ package moe.pentyum.evernight.agent.astro;
 import static java.lang.Math.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
-import static moe.pentyum.evernight.agent.astro.WorldStore.*;
+import static moe.pentyum.evernight.agent.astro.ObservationWorld.*;
 import org.junit.jupiter.api.Test;
 
 class EllipsoidTest {

@@ -7,17 +7,17 @@ import static java.lang.Math.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SeeingTest {
-    private static WorldStore.Game game(long seed,double mass,Seeing.Config seeing){
+    private static ObservationWorld.Game game(long seed,double mass,Seeing.Config seeing){
         return game(seed,mass,288,seeing);
     }
-    private static WorldStore.Game game(long seed,double mass,double temperature,Seeing.Config seeing){
+    private static ObservationWorld.Game game(long seed,double mass,double temperature,Seeing.Config seeing){
         var body=new SystemModel.Body("p1","测试天体","planet","primary","generated","",mass,6371,temperature,0,0,0,0,0,0,0,"",null,null);
         var world=new SystemModel.World(seed,"host","",body.key(),false,List.of(),List.of(body));
-        var rule=new WorldStore.StationRule(WorldStore.Movement.coordinates,0,0,false,false,true,true,1,true,false,null,true,1,null,seeing);
-        return new WorldStore.Game(world,rule,null,java.util.Map.of(body.key(),temperature));
+        var rule=new ObservationWorld.StationRule(ObservationWorld.Movement.coordinates,0,0,false,false,true,true,1,true,false,null,true,1,null,seeing);
+        return new ObservationWorld.Game(world,rule,null,java.util.Map.of(body.key(),temperature));
     }
-    private static double sample(WorldStore.Game game,double lat,double lon){
-        return Seeing.at(game,new WorldStore.Coordinates(lat,lon));
+    private static double sample(ObservationWorld.Game game,double lat,double lon){
+        return Seeing.at(game,new ObservationWorld.Coordinates(lat,lon));
     }
     @Test void jeansFluxRespondsToSpeciesTemperatureAndSavedParameters(){
         var cfg=ObservationRules.startingAt(null,0,0).seeing();
@@ -62,14 +62,14 @@ class SeeingTest {
         assertTrue(controls.containsAll(List.of(ObservationRules.EXOBASE_FACTOR,ObservationRules.ESCAPE_PPM)));
         for(String mode:List.of("classic","management")){
             var input=json.createObjectNode().put("gameMode",mode).put("seeingTemperatureFactor",7).put("seeingMaxEscapeFluxPpm",.5);
-            var settings=ObservationRules.startingAt(json.treeToValue(input,WorldFactory.Options.class),0,0);
+            var settings=ObservationRules.startingAt(json.treeToValue(input,GameOptions.class),0,0);
             assertEquals(new Seeing.Thermal(7,.5),settings.forAgent().seeing().thermal());
             input.put("seeingMaxEscapeFluxPpm",0);
             assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                    ()->ObservationRules.startingAt(json.treeToValue(input,WorldFactory.Options.class),0,0));
+                    ()->ObservationRules.startingAt(json.treeToValue(input,GameOptions.class),0,0));
             input.put("seeingMaxEscapeFluxPpm",1).put("seeingTemperatureFactor",-1);
             assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                    ()->ObservationRules.startingAt(json.treeToValue(input,WorldFactory.Options.class),0,0));
+                    ()->ObservationRules.startingAt(json.treeToValue(input,GameOptions.class),0,0));
         }
     }
 
@@ -92,7 +92,7 @@ class SeeingTest {
         assertEquals(sample(world,89.999999,0),sample(world,89.999999,160),1e-5);
         assertEquals(0,sample(game(9731,.01,cfg),36,160));
         assertEquals(2,sample(game(9731,1,new Seeing.Config(5,2,0,null,ObservationRules.thermal(null))),36,160));
-        assertNull(Seeing.at(game(9731,1,null),new WorldStore.Coordinates(0,0)));
+        assertNull(Seeing.at(game(9731,1,null),new ObservationWorld.Coordinates(0,0)));
     }
     @Test void angularCorrelationLengthControlsTheLogField(){
         var seeds=new Random(27);

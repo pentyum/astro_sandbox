@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.*;
 import static java.lang.Math.*;
-import static moe.pentyum.evernight.agent.astro.RunJournal.*;
+import static moe.pentyum.evernight.agent.astro.Measurement.*;
 import moe.pentyum.evernight.agent.astro.CatalogDetector.Band;
 
 /** Computes an exposure from an immutable journal snapshot without accessing the database. */
@@ -18,7 +18,7 @@ final class ObservationEngine {
 
     record Result(Capture capture,List<Truth> truth){}
     record Pointing(double az,double alt,double radius,double mag){}
-    Result observe(WorldStore.Game game,WorldStore.Coordinates station,double t,Pointing pointing,
+    Result observe(ObservationWorld.Game game,ObservationWorld.Coordinates station,double t,Pointing pointing,
                    boolean hidden,Band band,BigDecimal requestedExposure,ObservatoryBusiness.Plan plan,int step,int round){
         var rule=game.rule();
         boolean portable=plan!=null && "survey".equals(plan.charge().activity());

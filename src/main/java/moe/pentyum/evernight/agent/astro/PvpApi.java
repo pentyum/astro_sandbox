@@ -15,8 +15,8 @@ final class PvpApi {
     @PostMapping("/api/watch/games/{id}/start") Object start(@PathVariable UUID id,HttpServletRequest req){
         match.start(id.toString(),Accounts.require(req));return Map.of("started",true);
     }
-    @GetMapping("/api/watch/games/{id}/pvp") Object watch(@PathVariable UUID id,@RequestParam(defaultValue="0") int after,HttpServletRequest req){
-        return match.watch(id.toString(),Accounts.require(req),after);
+    @GetMapping("/api/watch/games/{id}/pvp") Object watch(@PathVariable UUID id,@RequestParam(defaultValue="0") int after,@RequestParam(required=false) Long afterId,HttpServletRequest req){
+        return match.watch(id.toString(),Accounts.require(req),after,afterId);
     }
     @GetMapping("/api/archives/{id}/pvp") Object history(@PathVariable UUID id,@RequestParam(defaultValue="0") int after,HttpServletRequest req){
         return match.archiveHistory(id.toString(),after,Accounts.require(req));
@@ -27,15 +27,10 @@ final class PvpApi {
         return match.submit(actor,source.address(req),key,AgentRunApi.read(json,req,PvpStore.Command.class));
     }
     @GetMapping("/api/agent/pvp") Object read(@RequestHeader("Authorization") String auth,@RequestHeader("X-Astro-Run") String run,
-            @RequestParam(defaultValue="0") int after,@RequestParam(defaultValue="0") int waitSeconds,@RequestParam(required=false) String knownTurn)throws InterruptedException{
+            @RequestParam(defaultValue="0") int after,@RequestParam(defaultValue="0") int waitSeconds,@RequestParam(required=false) String knownTurn,@RequestParam(required=false) Long afterId){
         String actor=journal.agentRun(accounts.agent(auth),run);
-        if(waitSeconds<0||waitSeconds>25)throw WorldFactory.bad("长轮询等待时间为 0–25 秒");
-        long until=System.nanoTime()+waitSeconds*1000000000L;
-        while(true){
-            var view=match.read(actor,after);
-            if(!((List<?>)view.get("events")).isEmpty()||"finished".equals(view.get("stage"))
-                    ||view.get("turn")!=null&&!Objects.equals(knownTurn,view.get("turn"))||System.nanoTime()>=until)return view;
-            Thread.sleep(400);
-        }
+        if(waitSeconds<0||waitSeconds>25)throw Validation.bad("长轮询等待时间为 0–25 秒");
+        if(waitSeconds==0)return match.read(actor,after,afterId);
+        return match.waitForTurn(actor,after,afterId,waitSeconds,knownTurn);
     }
 }

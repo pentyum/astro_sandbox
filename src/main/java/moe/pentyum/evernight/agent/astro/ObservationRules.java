@@ -9,7 +9,7 @@ final class ObservationRules {
     record NumberParameter(String key,String label,double defaultValue,double min,double max) {
         double resolve(Double value){
             if(value==null)return defaultValue;
-            GalaxyApi.range(value,min,max,label);
+            Validation.range(value,min,max,label);
             return value;
         }
     }
@@ -54,12 +54,12 @@ final class ObservationRules {
         return new Control(label,Field.flag(key,value),Map.of(),hint,null);
     }
 
-    static Seeing.Thermal thermal(WorldFactory.Options opts){
+    static Seeing.Thermal thermal(GameOptions opts){
         return new Seeing.Thermal(EXOBASE_FACTOR.resolve(opts==null?null:opts.seeingTemperatureFactor()),
                 ESCAPE_PPM.resolve(opts==null?null:opts.seeingMaxEscapeFluxPpm()));
     }
 
-    static WorldStore.StationRule startingAt(WorldFactory.Options opts,double lat,double lon) {
+    static ObservationWorld.StationRule startingAt(GameOptions opts,double lat,double lon) {
         var input=new HashMap<String,Object>();
         if (opts!=null) {
             if (opts.movementMode()!=null) input.put("movementMode",opts.movementMode().name());
@@ -71,19 +71,18 @@ final class ObservationRules {
             input.put("photometricNoise",opts.photometricNoise());
             input.put("astrometricNoise",opts.astrometricNoise());
             input.put("seeingEnabled",opts.seeingEnabled());
-            input.put("gameMode",WorldFactory.valid(opts.gameMode(),"classic","classic","management"));
+            input.put("gameMode",Validation.valid(opts.gameMode(),"classic","classic","management"));
         }
         var rules=SCHEMA.snapshot(input);
         boolean operating="management".equals(rules.values().get("gameMode"));
         ObservatoryBusiness.Config config=null;
         if(operating)config=opts.management()==null?ObservatoryBusiness.DEFAULT:opts.management();
-        Seeing.Config seeing=rules.enabled("seeingEnabled")?new Seeing.Config(
-                SEEING_LENGTH.resolve(opts==null?null:opts.seeingCorrelationDeg()),SEEING_MEDIAN.resolve(opts==null?null:opts.seeingMedianArcsec()),
-                SEEING_SCATTER.resolve(opts==null?null:opts.seeingLogScatter()),null,thermal(opts)):null;
-        return new WorldStore.StationRule(WorldStore.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,
+        Seeing.Config seeing=rules.enabled("seeingEnabled")?
+                (opts==null?new GameOptions(null,null,null,null,null,null):opts).seeingConfig():null;
+        return new ObservationWorld.StationRule(ObservationWorld.Movement.valueOf((String)rules.values().get("movementMode")),lat,lon,
                 rules.enabled("timeForwardOnly"),rules.enabled("revealStartCoordinates"),rules.enabled("allowDaylightObservation"),
                 rules.enabled("photometricNoise"),FLUX_SIGMA.resolve(opts==null?null:opts.fluxNoisePercent()),rules.enabled("allowWebSearch"),
-                rules.enabled("revealLandingScope"),Population.LandingScope.from(opts),rules.enabled("astrometricNoise"),
+                rules.enabled("revealLandingScope"),Landings.LandingScope.from(opts),rules.enabled("astrometricNoise"),
                 POSITION_SIGMA.resolve(opts==null?null:opts.astrometrySigmaArcsec()),config,seeing).forNewMatch();
     }
 }

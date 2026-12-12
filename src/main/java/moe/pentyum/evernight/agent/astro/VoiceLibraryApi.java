@@ -33,7 +33,7 @@ final class VoiceLibraryApi {
             @RequestParam(defaultValue="") String referenceText, @RequestParam MultipartFile file) throws IOException {
         VoiceLibrary.checkUploadSize(file.getSize());
         String filename = Objects.toString(file.getOriginalFilename(), "");
-        if (!provider.isBlank() && !ReplaySpeech.GRADIO.contains(provider)) throw WorldFactory.bad("请选择本地配音引擎");
+        if (!provider.isBlank() && !ReplaySpeech.GRADIO.contains(provider)) throw Validation.bad("请选择本地配音引擎");
         if (TtsProvider.QWEN3_TTS.equals(provider) && !filename.toLowerCase(Locale.ROOT).endsWith(".pt")) {
             return voices.cloneVoice(gradio(), name, file.getBytes(), filename, referenceText, false);
         }
@@ -44,7 +44,7 @@ final class VoiceLibraryApi {
 
     private String gradio() throws IOException {
         String endpoint = speech.endpoint();
-        if (endpoint.isEmpty()) throw WorldFactory.bad("请先在「管理配音服务」中保存 Gradio 地址");
+        if (endpoint.isEmpty()) throw Validation.bad("请先在「管理配音服务」中保存 Gradio 地址");
         return endpoint;
     }
 
@@ -62,7 +62,7 @@ final class VoiceLibraryApi {
 
     @PostMapping(value=ROOT + "/sample", produces="audio/wav")
     byte[] sample(@RequestParam String preset) throws IOException {
-        if (!preset.startsWith(QwenVoices.PREFIX)) throw WorldFactory.bad("请选择 Qwen3 音色");
+        if (!preset.startsWith(QwenVoices.PREFIX)) throw Validation.bad("请选择 Qwen3 音色");
         try {
             return speech.backends.qwen.synthesize(new TtsProvider.Request(gradio(), preset, "这里是长夜月原星观测台。今晚的观测即将开始。", 1, ""));
         } catch (IOException e) {
@@ -86,7 +86,7 @@ final class VoiceLibraryApi {
     record Visibility(List<String> ids, Boolean hidden) {}
     @PatchMapping(ROOT + "/cloud")
     VolcengineSpeakerCatalog.View visibility(@RequestBody Visibility input) {
-        if (input.hidden() == null) throw WorldFactory.bad("请选择音色是否可见");
+        if (input.hidden() == null) throw Validation.bad("请选择音色是否可见");
         return speech.backends.catalog.setHidden(input.ids(), input.hidden());
     }
 }

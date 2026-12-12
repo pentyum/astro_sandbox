@@ -12,7 +12,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 final class ReplaySpeech {
-    static final String MELO="melo", LOCAL="melo:default";
+    static final String MELO="melo", LOCAL=TtsPresets.MELO;
     static final Set<String> GRADIO=Set.of(TtsProvider.INDEX_TTS,TtsProvider.COSYVOICE,TtsProvider.BREEZE_TTS,TtsProvider.QWEN3_TTS);
     record Options(String provider,boolean available,List<String> presets,Map<String,String> labels,String message){}
     record Configuration(String endpoint,String cloudKeySource){}
@@ -67,7 +67,7 @@ final class ReplaySpeech {
     }
 
     synchronized String setEndpoint(String value)throws IOException{
-        if(value==null)throw WorldFactory.bad("缺少 Gradio 服务地址");
+        if(value==null)throw Validation.bad("缺少 Gradio 服务地址");
         String address=value.strip();
         if(!address.isEmpty()){
             try {
@@ -75,7 +75,7 @@ final class ReplaySpeech {
                 if(!Set.of("http","https").contains(Objects.toString(url.getScheme(),""))||url.getHost()==null||
                         url.getUserInfo()!=null||url.getQuery()!=null||url.getFragment()!=null||address.length()>2048)
                     throw new IllegalArgumentException();
-            } catch(IllegalArgumentException invalid){throw WorldFactory.bad("请输入 HTTP(S) 服务地址，可包含部署路径");}
+            } catch(IllegalArgumentException invalid){throw Validation.bad("请输入 HTTP(S) 服务地址，可包含部署路径");}
         }
         address=address.replaceFirst("/+$","");
         if(!administrator)PublicGradio.check(address);
@@ -141,11 +141,11 @@ final class ReplaySpeech {
         String provider=voice.provider(),preset=voice.preset();
         String trusted=GRADIO.contains(provider)?gradio:"";
         if(MELO.equals(provider)){
-            if(!LOCAL.equals(preset))throw WorldFactory.bad("请选择 MeloTTS 默认音色");
+            if(!LOCAL.equals(preset))throw Validation.bad("请选择 MeloTTS 默认音色");
         }else{
             var available=probed.computeIfAbsent(provider,id->options(id,trusted));
-            if(!available.available())throw WorldFactory.bad(available.message());
-            if(preset==null||!available.presets().contains(preset))throw WorldFactory.bad("所选音色已不可用，请刷新音色列表");
+            if(!available.available())throw Validation.bad(available.message());
+            if(preset==null||!available.presets().contains(preset))throw Validation.bad("所选音色已不可用，请刷新音色列表");
         }
         return new ReplayVideo.Voice(provider,preset,trusted);
     }

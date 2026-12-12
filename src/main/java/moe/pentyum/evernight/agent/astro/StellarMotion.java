@@ -1,12 +1,13 @@
 package moe.pentyum.evernight.agent.astro;
 
+import moe.pentyum.evernight.agent.astro.catalog.CatalogueRows;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static java.lang.Math.*;
 import static moe.pentyum.evernight.agent.astro.SystemModel.*;
 import static moe.pentyum.evernight.agent.astro.Vec.*;
-import static moe.pentyum.evernight.agent.astro.WorldFactory.num;
+import static moe.pentyum.evernight.agent.astro.catalog.CatalogueRows.num;
 
 /** Catalogue epochs and visual orbits are tabulated at reception in the Solar System. */
 final class StellarMotion {
@@ -32,7 +33,7 @@ final class StellarMotion {
     final Map<String,String> aliases=new HashMap<>();
     final Map<String,List<Map<String,String>>> companions=new LinkedHashMap<>();
     private static List<Map<String,String>> resource(String name)throws IOException{
-        return WorldFactory.tsv(new InputStreamReader(Objects.requireNonNull(StellarMotion.class.getResourceAsStream("/"+name)),StandardCharsets.UTF_8));
+        return CatalogueRows.tsv(new InputStreamReader(Objects.requireNonNull(StellarMotion.class.getResourceAsStream("/"+name)),StandardCharsets.UTF_8));
     }
     static String key(Map<String,String> row){
         if(!row.get("companion_key").isBlank())return row.get("companion_key");

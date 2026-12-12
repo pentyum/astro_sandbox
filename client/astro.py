@@ -19,6 +19,8 @@ import uuid
 
 
 STATE = Path(".astro-run.json")
+DEFINITIVE_ERRORS = {400, 401, 403, 404, 409, 413, 422}
+MAX_JSON_BYTES = 128 * 1024
 TEXT_STEPS = ("note", "conclusion", "final")
 
 
@@ -48,7 +50,26 @@ def save(state):
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def check_transport(address):
+    url = parse.urlsplit(address)
+    if not url.hostname or url.username is not None or url.password is not None:
+        raise ValueError("请使用不含凭据的服务地址")
+    if url.scheme == "https":
+        return
+    if url.scheme == "http" and os.environ.get("ASTRO_ALLOW_HTTP") == "1":
+        return
+    raise ValueError("需要 HTTPS 地址。本地明文测试请显式设置 ASTRO_ALLOW_HTTP=1")
+
+
+def encode_request(body):
+    data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(data) > MAX_JSON_BYTES:
+        raise ValueError("请求体超过 128 KiB，请缩短内容")
+    return data
+
+
 def api_directory(guide):
+    check_transport(guide)
     url = parse.urlsplit(guide)
     if url.scheme not in ("http", "https") or not url.netloc or not url.path.endswith("/AGENT.md"):
         raise ValueError("--guide 需要邀请中的 AGENT.md 完整 HTTP 地址")
@@ -56,7 +77,8 @@ def api_directory(guide):
 
 
 def call(api, path, token, body=None, key=None, *, game=None, run=None):
-    data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8") if body is not None else None
+    check_transport(api)
+    data = encode_request(body) if body is not None else None
     req = request.Request(api + "/" + path, data=data)
     req.add_unredirected_header("Authorization", "Bearer " + token)
     req.add_unredirected_header("X-Astro-Guide-URL", api + "/AGENT.md")
@@ -114,6 +136,7 @@ def pack_audit(paths, output):
 
 
 def upload_audit(state, args):
+    check_transport(state["api"])
     if bool(args.paths) == bool(args.zip):
         raise ValueError("请指定分析文件或目录，或用 --zip 指定已打好的 ZIP")
     with tempfile.TemporaryDirectory(prefix="astro-upload-") as work:
@@ -130,6 +153,11 @@ def upload_audit(state, args):
             stream.seek(0)
             req = request.Request(state["api"] + "/code-audit", data=stream, method="PUT",
                                   headers={"Content-Type": "application/zip", "Content-Length": str(size)})
+            if args.replace_sha256:
+                import re
+                if not re.fullmatch("[0-9a-fA-F]{64}",args.replace_sha256):
+                    raise ValueError("请提供旧包完整的 SHA-256")
+                req.add_unredirected_header("If-Match", '"'+args.replace_sha256.lower()+'"')
             req.add_unredirected_header("Authorization", "Bearer " + state["apiKey"])
             req.add_unredirected_header("X-Astro-Run", state["runId"])
             with request.urlopen(req, timeout=600) as response:
@@ -154,8 +182,11 @@ def draft(filename, files):
             text = raw.decode("gbk")
     if not text.strip():
         raise ValueError(f"草稿为空：{filename}")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(text.encode("utf-16-le")) > 10000:
+        raise ValueError(f"草稿超过 5000 个 UTF-16 编码单元：{filename}")
     files[str(path)] = hashlib.sha256(raw).hexdigest()
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return text
 
 
 def action(args):
@@ -203,9 +234,14 @@ def archive(files):
 
 def pvp_read(state, wait=0, after=None):
     cursor = state.get("cursor", 0) if after is None else after
-    query = parse.urlencode({"after": cursor, "waitSeconds": wait, "knownTurn": state.get("turn") or ""})
+    params = {"after": cursor, "waitSeconds": wait, "knownTurn": state.get("turn") or ""}
+    if after is None and "nextId" in state:
+        params["afterId"] = state["nextId"]
+    query = parse.urlencode(params)
     reply = call(state["api"], "pvp?" + query, state["apiKey"], run=state["runId"])
     state["turn"] = reply.get("turn")
+    if "nextId" in reply and reply["cursor"] >= state.get("cursor", 0) and (after is None or reply.get("events")):
+        state["nextId"] = reply["nextId"]
     state["cursor"] = max(state.get("cursor", 0), reply["cursor"])
     save(state)
     return reply
@@ -248,13 +284,19 @@ def submit(state, args):
         if pending and (pending["body"] != body or pending["files"] != files):
             raise ValueError("上次提交仍待确认。先运行 python astro.py retry 取回结果。")
         if not pending:
+            encode_request(body)
             pending = {"key": uuid.uuid4().hex, "body": body, "files": files, "endpoint": endpoint}
             state["pending"] = pending
             save(state)
+    # Old clients may have saved an oversized request before receiving HTTP 413.
+    if len(json.dumps(pending["body"], ensure_ascii=False).encode("utf-8")) > MAX_JSON_BYTES:
+        state.pop("pending")
+        save(state)
+        raise ValueError("上次请求超过 128 KiB，请缩短内容再提交")
     try:
         reply = call(state["api"], pending.get("endpoint", "steps"), state["apiKey"], pending["body"], pending["key"], run=state["runId"])
     except error.HTTPError as exc:
-        if exc.code in (400, 401, 403, 404, 409, 422):
+        if exc.code in DEFINITIVE_ERRORS:
             state.pop("pending")
             save(state)
         raise
@@ -279,6 +321,7 @@ def run(args):
         if args.command == "join":
             api = api_directory(args.guide)
             registration = {"name": args.name, "harness": args.harness, "model": args.model}
+            encode_request(registration)
             joining = {"game": args.game, "body": registration}
             if state is None:
                 state = {"api": api, "apiKey": args.api_key, "joining": joining, "key": uuid.uuid4().hex}
@@ -292,7 +335,7 @@ def run(args):
             try:
                 reply = call(state["api"], "runs", state["apiKey"], joining["body"], state["key"], game=joining["game"])
             except error.HTTPError as exc:
-                if exc.code in (400, 401, 403, 404, 409, 413, 422):
+                if exc.code in DEFINITIVE_ERRORS:
                     STATE.unlink()
                 raise
             save({"api": state["api"], "apiKey": state["apiKey"], "runId": reply["runId"], "pvp": bool((reply.get("stationRule", {}).get("management") or {}).get("pvp"))})
@@ -320,6 +363,8 @@ def run(args):
         if args.command == "rules":
             path = "rules?" + parse.urlencode({"topic": args.topic})
             return call(state["api"], path, state["apiKey"], run=state["runId"])
+        if args.command == "audit-status":
+            return call(state["api"], "code-audit", state["apiKey"], run=state["runId"])
         if args.command == "upload-audit":
             return upload_audit(state, args)
         return submit(state, args)
@@ -368,6 +413,8 @@ def arguments():
         commands.add_parser(cmd, help=f"提交 {cmd}.txt").add_argument("--file", help="指定其他 .txt 草稿")
     audit = commands.add_parser("upload-audit", help="提交 final 后，打包上传本次分析使用的代码和数据")
     audit.add_argument("paths", nargs="*", help="工作区内的分析文件或目录，可指定多项")
+    commands.add_parser("audit-status", help="核对已上传文件的 SHA-256 和大小")
+    audit.add_argument("--replace-sha256", help="替换已有 ZIP 时，指定原文件的 SHA-256")
     audit.add_argument("--zip", help="上传已有 ZIP 文件")
     commands.add_parser("status", help="查看本次运行的状态和规则")
     rules = commands.add_parser("rules", help="读取本局规则总览或指定主题")
@@ -402,7 +449,8 @@ def arguments():
         if name == "yield":
             op.add_argument("--wake-at", dest="wakeAt", type=finite_number)
             for flag, dest in (("mail", "wakeMail"), ("broadcast", "wakeBroadcast"), ("rent", "wakeRent")):
-                op.add_argument("--wake-" + flag, dest=dest, action=argparse.BooleanOptionalAction)
+                op.add_argument("--wake-" + flag, dest=dest, action="store_true", default=None)
+                op.add_argument("--no-wake-" + flag, dest=dest, action="store_false", default=None)
     commands.add_parser("retry", help="用原请求和原幂等键重试待确认的提交")
     return parser.parse_args()
 

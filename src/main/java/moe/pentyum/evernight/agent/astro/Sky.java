@@ -20,7 +20,7 @@ final class Sky {
     record Direction(String id,Double az_deg,Double alt_deg,Double l_deg,Double b_deg,String visibility,
                      Double mag_g,Double mag_bp,Double mag_rp,Double mag_v,String spectral_type){}
     Observation context(World w,double t,double lat,double lon){
-        GalaxyApi.finite(t,"时刻");GalaxyApi.range(lat,-90,90,"站点纬度");GalaxyApi.finite(lon,"站点经度");
+        Validation.finite(t,"时刻");Validation.range(lat,-90,90,"站点纬度");Validation.finite(lon,"站点经度");
         Body station=w.station();Stars.Star host=stars.keys.get(w.hostKey());List<ObjectAt> now=scene(w,host,t);
         ObjectAt place=now.stream().filter(o->o.body().key().equals(station.key())).findFirst().orElseThrow();
         Site site=site(station,new State(place.p(),place.v()),t,lat,lon,host);Vec obs=site.state().p();
@@ -30,7 +30,7 @@ final class Sky {
         Stars.Eye eye=new Stars.Eye(absolute.p().add(obs.sub(primary.p())).mul(1/PC_KM),
                 bulk.add(site.state().v()),host.sun?ZERO:host.p,host);
         var lights=new HashMap<String,Stars.Light>();
-        GalaxyApi.range(eye.p().len(),0,Stars.RANGE,"该时刻地面站的日心距离 (pc)");
+        Validation.range(eye.p().len(),0,Stars.RANGE,"该时刻地面站的日心距离 (pc)");
         List<ObjectAt> foreground=new ArrayList<>();Map<String,List<ObjectAt>> scattering=new HashMap<>();
         for(int i=0;i<now.size();i++){
             ObjectAt target=now.get(i);List<ObjectAt> simultaneous=now;
@@ -57,7 +57,7 @@ final class Sky {
         return at(w,t,lat,lon,az,alt,radius,mag,null);
     }
     Snapshot at(World w,double t,double lat,double lon,double az,double alt,double radius,double mag,Map<String,String> refs){
-        GalaxyApi.angles(az,alt,radius,mag);
+        Validation.angles(az,alt,radius,mag,Stars.LIMIT);
         return catalogue(context(w,t,lat,lon),t,lat,lon,az,alt,radius,mag,refs);
     }
     Observation observingSite(World w,double t,double lat,double lon,boolean allowDaylight){
@@ -68,9 +68,9 @@ final class Sky {
         if(!allowDaylight){
             if(threshold==null){
                 if(Daylight.at(c.obs,c.site.up(),c.site.state().v(),c.station,c.foreground))
-                    throw WorldFactory.bad("本站在该时刻仍有母恒星亮面可见，本局禁止白天观测。");
+                    throw Validation.bad("本站在该时刻仍有母恒星亮面可见，本局禁止白天观测。");
             }else if(new SurfaceDaylight(w,stars.keys.get(w.hostKey()),t).isDay(Vec.polar(lon*RAD,lat*RAD),threshold))
-                throw WorldFactory.bad("本站在该时刻的总照度达到白昼阈值，本局禁止白天观测。");
+                throw Validation.bad("本站在该时刻的总照度达到白昼阈值，本局禁止白天观测。");
         }
         return c;
     }
@@ -112,7 +112,7 @@ final class Sky {
         double open=backgroundVisible(c.obs,geo,light.diameter(),light.rangeKm(),c.foreground,c.station,horizon);
         if(open<=0)return null;
         double dm=Bands.mag(open);if(light.g()+dm>mag)return null;
-        return stellarRow(WorldStore.opaque(c.world.salt(),light.source().key),light,h,dm);
+        return stellarRow(Digests.opaque(c.world.salt(),light.source().key),light,h,dm);
     }
     private static Row stellarRow(String id,Stars.Light light,Vec h,double dm){
         return new Row(id,h.lon(),h.lat(),light.g()+dm,
@@ -134,23 +134,23 @@ final class Sky {
             if(open<=0)return null;
             double dm=Bands.mag(open);
             if(light.g()+dm>mag)return null;
-            return stellarRow(WorldStore.opaque(c.world.salt(),"local/"+b.key()),light,h,dm);
+            return stellarRow(Digests.opaque(c.world.salt(),"local/"+b.key()),light,h,dm);
         }
         Result lit=reflected(target,c.obs,c.site.state().v(),c.station,incidentScene(target,c.scattering.get(b.key())),c.foreground,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
         f=lit.flux();if(diam>=PHASE_LIMIT)phase=lit.phase();
         if(f[0]<=0)return null;
         double g=Bands.mag(f[0]);if(g>mag)return null;
         double rv=target.v().sub(c.site.state().v()).dot(ray.unit());
-        return new Row(WorldStore.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,null,rv);
+        return new Row(Digests.opaque(c.world.salt(),"local/"+b.key()),h.lon(),h.lat(),g,Bands.mag(f[1]),Bands.mag(f[2]),f[3]>0?Bands.mag(f[3]):null,diam,phase,null,rv);
     }
     TargetAstrometry astrometry(Observation c,String ref){
         if(ref.startsWith("star:")){
             var s=stars.keys.get(ref.substring(5));
-            if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
+            if(s==null||c.world.backgroundExclusions().contains(s.key))throw Validation.bad("本局没有这个恒星目标");
             return stars.astrometry(s,c.eye,c.time);
         }
         var target=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst()
-                .orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
+                .orElseThrow(()->Validation.bad("本局没有这个系统天体"));
         var source=stars.keys.get(target.body().starKey());
         if(source!=null)return stars.astrometry(source,c.eye,c.time);
         return TargetAstrometry.local(target.body(),target.p().sub(c.obs),
@@ -160,15 +160,15 @@ final class Sky {
         Vec dir;Row row;String id,spectrum=null;
         if(ref.startsWith("star:")){
             Stars.Star s=stars.keys.get(ref.substring(5));
-            if(s==null||c.world.backgroundExclusions().contains(s.key))throw WorldFactory.bad("本局没有这个恒星目标");
+            if(s==null||c.world.backgroundExclusions().contains(s.key))throw Validation.bad("本局没有这个恒星目标");
             var matches=stars.observe(List.of(s),c.eye,c.time,Double.POSITIVE_INFINITY,v->true,Set.of());
             spectrum=s.spec;
             if(matches.isEmpty())return new Direction(null,null,null,null,null,"视方向未定义",null,null,null,null,spectrum);
             var light=matches.get(0);dir=light.dir();row=backgroundRow(c,light,Double.POSITIVE_INFINITY,Occultation.Horizon.at(c.site.up(),c.site.state().v()));
-            id=WorldStore.opaque(c.world.salt(),s.key);
+            id=Digests.opaque(c.world.salt(),s.key);
         }else{
-            ObjectAt b=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst().orElseThrow(()->WorldFactory.bad("本局没有这个系统天体"));
-            id=WorldStore.opaque(c.world.salt(),"local/"+b.body().key());
+            ObjectAt b=c.foreground.stream().filter(o->ref.equals("body:"+o.body().key())).findFirst().orElseThrow(()->Validation.bad("本局没有这个系统天体"));
+            id=Digests.opaque(c.world.salt(),"local/"+b.body().key());
             if(b.body()==c.station){
                 dir=c.site.up().mul(-1);
                 return new Direction(id,null,-90d,dir.lon(),dir.lat(),"当前落点 · 体心在天底",null,null,null,null,null);

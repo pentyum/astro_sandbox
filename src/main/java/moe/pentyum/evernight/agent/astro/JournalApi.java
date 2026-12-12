@@ -29,7 +29,8 @@ final class JournalApi {
     }
     @GetMapping("/api/archives/{id}") Object archive(@PathVariable UUID id,HttpServletRequest req){
         if(archives.isMatch(id.toString())){
-            var user=Accounts.require(req);var group=archives.match(id.toString(),user);
+            var user=Accounts.require(req);var group=archives.match(id.toString(),user,req.getParameter("revision"));
+            if(Boolean.TRUE.equals(group.get("unchanged")))return group;
             @SuppressWarnings("unchecked")
             var members=(Map<String,Map<String,Object>>)group.get("participants");
             for(var member:members.entrySet())if(user.admin()||journal.ownerOf(member.getKey())==user.id())

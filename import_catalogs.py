@@ -17,7 +17,7 @@ import time
 import requests
 
 
-STAGE = Path("/mnt/data/yaoyao/astro-catalog-import")
+STAGE = Path(os.environ.get("ASTRO_CATALOG_ROOT", "/mnt/data/yaoyao/astro-catalog-import"))
 GAIA_DIR = STAGE / "gaia-dr3"
 LAMOST_DIR = STAGE / "lamost-dr11-v2"
 GAIA_BASE = "https://cdn.gea.esac.esa.int/Gaia/gdr3/gaia_source/"

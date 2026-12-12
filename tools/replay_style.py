@@ -104,3 +104,6 @@ def write(draw, x, baseline, text, size, color=WHITE, weight="regular", *, width
         x -= face.getlength(text) / (2 if align == "center" else 1)
     mask, left, top = face.mask(text)
     draw.bitmap((round(x+left), baseline+top), mask, fill=color)
+
+
+SIZE = (1280, 720)

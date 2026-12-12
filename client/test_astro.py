@@ -1,6 +1,8 @@
 """Exercise the downloadable client against a local HTTP server, including lost responses."""
 import hashlib
 import io
+import os
+from unittest.mock import patch
 import json
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -19,6 +21,9 @@ class ClientTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
+        env = patch.dict(os.environ, ASTRO_ALLOW_HTTP="1")
+        env.start()
+        self.addCleanup(env.stop)
         self.pvp = False
         self.actions = []
         self.replies = {}
@@ -57,7 +62,7 @@ class ClientTest(unittest.TestCase):
                 key = self.headers["Idempotency-Key"]
                 test.actions.append((key, action))
                 if test.reject:
-                    self.answer(422, {"error": "daylight"})
+                    self.answer(413 if test.reject == "large" else 422, {"error": "rejected"})
                     return
                 if key not in test.replies:
                     if test.pvp:
@@ -136,6 +141,28 @@ class ClientTest(unittest.TestCase):
         self.assertTrue((self.work / "reason.sent.txt").exists())
         self.invoke("pvp", "request", "--site", "someone/1")
         self.assertEqual({"type": "request", "turn": "turn-7", "site": "someone/1"}, self.actions[-1][1])
+
+    def test_http_requires_explicit_opt_in_even_for_saved_runs(self):
+        with patch.dict(os.environ, ASTRO_ALLOW_HTTP="0"):
+            self.assertIn("HTTPS", self.invoke("resume", "--guide", self.guide, "--run-id", "demo-run",
+                                               "--api-key", "demo-key", ok=False))
+        self.join()
+        with patch.dict(os.environ, ASTRO_ALLOW_HTTP="0"):
+            self.assertIn("HTTPS", self.invoke("status", ok=False))
+
+    def test_oversize_rejection_allows_editing_and_resubmission(self):
+        self.join()
+        path = self.work / "note.txt"
+        path.write_text("🌙" * 2501, encoding="utf-8")
+        self.assertIn("5000", self.invoke("note", ok=False))
+        self.assertFalse(self.actions)
+        path.write_text("short", encoding="utf-8")
+        self.reject = "large"
+        self.assertIn("413", self.invoke("note", ok=False))
+        self.reject = False
+        path.write_text("fixed", encoding="utf-8")
+        self.assertEqual(1, self.invoke("note")["step"])
+        self.assertNotEqual(self.actions[0][0], self.actions[1][0])
 
     def test_registration_retry_recovers_the_original_idempotency_key(self):
         self.disconnect = True

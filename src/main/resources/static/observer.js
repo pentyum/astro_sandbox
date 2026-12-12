@@ -1,5 +1,17 @@
 function observerSky(){
  let viewer,raw=[],statusTimer,alive=false,previewRequest,previewSite,watchView,followTimer,observedStep=0,visit=0;
+ const registrationKey='astro-pending-registration';
+ const newKey=()=>crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+ async function stepKey(scope,serial){
+  const id=newKey();
+  if(!crypto.subtle)return id; // HTTP test pages may have no secure context.
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(serial));
+  const fingerprint=Array.from(new Uint8Array(digest)).join('.');
+  const prior=JSON.parse(sessionStorage.getItem(scope)||'null');
+  if(prior?.fingerprint===fingerprint)return prior.id;
+  sessionStorage.setItem(scope,JSON.stringify({fingerprint,id}));
+  return id;
+ }
  const savedRun='astro-account-agent-run-v2';
  const observationLabel=capture=>capture.round==null?'第 '+capture.step+' 步观测':'第 '+capture.round+' 轮观测（第 '+capture.step+' 步）';
  const numberedRows=sources=>sources.map(s=>({...s,id:String(s.number)}));
@@ -124,13 +136,17 @@ function observerSky(){
    const guide=observationGuideUrl();
    const headers={Authorization:'Bearer '+token,'X-Astro-Guide-URL':guide,'X-Astro-Run':this.runId,'X-Astro-Game':this.gameInput};if(body)headers['Content-Type']='application/json';if(retry)headers['Idempotency-Key']=retry;
    const res=await fetch(new URL(path.slice(1),guide),{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store'});
-   const j=await res.json();if(!res.ok){let e=Error(j.error||'请求失败');e.status=res.status;throw e;}return j;
+   if(!res.ok){
+    const detail=await res.json().catch(()=>({}));
+    throw Object.assign(Error(detail.error||'请求失败 '+res.status),{status:res.status});
+   }
+   return res.json();
   },
   pending:null,
   get matchCanAct(){return !this.management?.pvp || this.matchState?.stage==='active';},
   async refreshMatch(){
    const run=this.runId,version=visit,cursor=this.matchCursor;
-   const result=await this.call('/pvp?after='+cursor);
+   const result=await this.call('/pvp?afterId='+cursor);
    if(!alive||version!==visit||run!==this.runId||cursor!==this.matchCursor)return;
    const last=result.events.filter(e=>e.type==='catalog'&&e.sender===run).at(-1);
    if(last){
@@ -141,12 +157,12 @@ function observerSky(){
    if(this.matchState?.turn!==result.turn && result.stage==='active'){
     this.date=skyClock.calendar(Math.ceil(result.time));this.lastTime=result.time;
    }
-   this.matchState=result;this.matchCursor=result.cursor;this.matchFeed=[...this.matchFeed,...result.events].slice(-50);
+   this.matchState=result;this.matchCursor=result.nextId;this.matchFeed=[...this.matchFeed,...result.events].slice(-50);
   },
   async matchSend(command){
    const serial=JSON.stringify(command);
    if(this.matchPending && this.matchPending.serial!==serial)throw Error('上次指令仍待确认，请先重试。');
-   if(!this.matchPending)this.matchPending={serial,body:{...command,turn:this.matchState?.turn??null},id:crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)};
+   if(!this.matchPending)this.matchPending={serial,body:{...command,turn:this.matchState?.turn??null},id:newKey()};
    try{
     const receipt=await this.call('/pvp',this.matchPending.body,this.key,this.matchPending.id);
     this.matchPending=null;this.status='已提交 · '+receipt.orderId.slice(0,8);
@@ -180,9 +196,22 @@ function observerSky(){
     await this.matchSend(cmd);if(type!=='yield')this.matchText='';await this.refreshMatch();
    }catch(e){this.error=e.message;}finally{this.busy=false;}
   },
-  async submit(action){if(this.management?.pvp)return this.matchSend({type:'action',action});const serial=JSON.stringify(action);if(this.pending?.serial!==serial)this.pending={serial,id:crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2)};
-   try{const r=await this.call('/steps',action,this.key,this.pending.id);this.pending=null;this.showCost(r);return r;}
-   catch(e){if(e.status===409&&(await this.call('/run')).status==='finished'){this.finished=true;this.status='本次运行已结束，可在账号存档中复盘。';}throw e;}
+  async submit(action){
+   if(this.management?.pvp)return this.matchSend({type:'action',action});
+   const serial=JSON.stringify(action),scope='astro-step-'+this.runId;
+   if(this.pending?.serial!==serial)this.pending={serial,id:await stepKey(scope,serial)};
+   try{
+    const r=await this.call('/steps',action,this.key,this.pending.id);
+    this.pending=null;sessionStorage.removeItem(scope);this.showCost(r);return r;
+   }catch(e){
+    if([400,401,403,404,409,413,422].includes(e.status)){
+     this.pending=null;sessionStorage.removeItem(scope);
+    }
+    if(e.status===409&&(await this.call('/run')).status==='finished'){
+     this.finished=true;this.status='本次运行已结束，可在账号存档中复盘。';
+    }
+    throw e;
+   }
   },
   get activeScope(){
    const site=this.operations?.sites.find(s=>s.siteId===Number(this.operatingSite));
@@ -231,9 +260,27 @@ function observerSky(){
   },
   identityReady(){return !!(this.agentName.trim() && this.harness.trim() && this.model.trim());},
   async start(invite){
-   const j=await this.call('/runs',{name:this.agentName,harness:this.harness,model:this.model},invite);this.stopPreview();this.key=invite;this.runId=j.runId;this.replayUrl=j.replayUrl;this.applyRule(j.stationRule);this.showCost(j);this.finished=false;this.entry='';this.query='';this.t=0;this.date=skyClock.calendar(0);this.selected=null;this.rows=[];raw=[];this.pending=null;if(this.management?.pvp)await this.refreshMatch();this.scheduleStatus();
+   const body={name:this.agentName,harness:this.harness,model:this.model};
+   const identity=JSON.stringify([this.gameInput,body]);
+   const prior=JSON.parse(sessionStorage.getItem(registrationKey)||'null');
+   const key=prior?.identity===identity?prior.key:newKey();
+   // The server scopes the idempotency key to the platform key. Never store the credential.
+   sessionStorage.setItem(registrationKey,JSON.stringify({identity,key}));
+   let j;
+   try{j=await this.call('/runs',body,invite,key);}
+   catch(e){
+    if([400,401,403,404,409,413,422].includes(e.status))sessionStorage.removeItem(registrationKey);
+    throw e;
+   }
    sessionStorage.removeItem(savedRun);
-   if(j.keyId && j.userId)sessionStorage.setItem(savedRun,JSON.stringify({keyId:j.keyId,userId:j.userId,runId:j.runId}));viewer.reset();viewer.set('sky',raw,null,null,true,'bary');this.status=this.management?.pvp?'已登记，等待创建者或管理员开赛。':'已登记 '+j.name+'，填写假设与理由后开始观测。';
+   if(j.keyId && j.userId)sessionStorage.setItem(savedRun,JSON.stringify({keyId:j.keyId,userId:j.userId,runId:j.runId}));
+   sessionStorage.removeItem(registrationKey);
+   this.stopPreview();this.key=invite;this.runId=j.runId;this.replayUrl=j.replayUrl;
+   this.applyRule(j.stationRule);this.showCost(j);this.finished=false;
+   this.entry='';this.query='';this.t=0;this.date=skyClock.calendar(0);this.selected=null;this.rows=[];raw=[];this.pending=null;
+   this.scheduleStatus();viewer.reset();viewer.set('sky',raw,null,null,true,'bary');
+   this.status=this.management?.pvp?'已登记，等待创建者或管理员开赛。':'已登记 '+j.name+'，填写假设与理由后开始观测。';
+   if(this.management?.pvp)await this.refreshMatch();
   },
   async join(){this.busy=true;this.error='';this.joinError='';try{await this.start(this.entry.trim());this.joinDialog=false;}catch(e){this.joinError=e.message;}finally{this.busy=false;}},
   show(j,keepCamera=false){this.band=j.band;this.exposureSeconds=j.exposureSeconds;this.limitingMag=j.limitingMag??null;this.seeingArcsec=j.seeingArcsec??null;this.t=j.t_seconds;this.date=skyClock.calendar(this.t);this.lastTime=j.t_seconds;this.lat=j.station_lat_deg;this.lon=j.station_lon_deg;this.az=j.az;this.alt=j.alt;this.radius=j.radius;this.movementMode=j.movement_mode;this.bearing=null;this.distance=null;

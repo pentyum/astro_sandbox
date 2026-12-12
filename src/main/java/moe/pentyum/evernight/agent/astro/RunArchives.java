@@ -1,5 +1,7 @@
 package moe.pentyum.evernight.agent.astro;
 
+import static moe.pentyum.evernight.agent.astro.Measurement.*;
+
 import java.util.*;
 import java.math.BigDecimal;
 import moe.pentyum.evernight.agent.interaction.GodView;
@@ -9,7 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
-import static moe.pentyum.evernight.agent.astro.RunJournal.*;
+import static moe.pentyum.evernight.agent.astro.RunProtocol.*;
 
 /** Read models for archive search, spectator skies and replay exports. */
 @Service
@@ -33,10 +35,10 @@ final class RunArchives {
         return list(filter,q,page,userId,userId);
     }
     Map<String,Object> list(String filter,String q,int page,Long userId,Long viewerId){
-        if(page<0||page>1000000||q.length()>100)throw WorldFactory.bad("无效的存档分页或查询词");
+        if(page<0||page>1000000||q.length()>100)throw Validation.bad("无效的存档分页或查询词");
         String condition=switch(filter){
             case "active"->"NOT archived AND NOT finished";case "finished"->"NOT archived AND finished";
-            case "archived"->"archived";case "all"->"TRUE";default->throw WorldFactory.bad("无效的存档状态");
+            case "archived"->"archived";case "all"->"TRUE";default->throw Validation.bad("无效的存档状态");
         };
         var items=db.queryForList("""
             WITH members AS (
@@ -59,13 +61,15 @@ final class RunArchives {
              HAVING MAX(? IS NULL OR user_id=?)>0 AND MAX(LOCATE(?,CONCAT_WS(' ',agent_name,harness,model,id,archive_id,LEFT(HEX(owner_hash),12)))>0
                 OR (game_id IS NOT NULL AND LOCATE(?,'天文台经营 PvP')>0))>0
             )
-            SELECT s.*,COALESCE(v.bytes,0) AS movieBytes FROM summaries s LEFT JOIN observatory_video_queue v ON v.run_id=s.id
+            SELECT s.*,COALESCE(v.bytes,0) AS movieBytes,p.task_id AS movieVersion
+            FROM summaries s LEFT JOIN observatory_video_queue v ON v.run_id=s.id
+            LEFT JOIN observatory_publication p ON p.run_id=s.id
             WHERE """+" "+condition+
                 " ORDER BY updatedAt DESC,id LIMIT 31 OFFSET ?",viewerId,viewerId,userId,userId,q,q,page*30);
         var visible=items.subList(0,Math.min(30,items.size()));
         for(var item:visible){
             long bytes=((Number)item.remove("movieBytes")).longValue();
-            item.put("hasVideo",files.publishedBytes((String)item.get("id"),bytes)>0);
+            item.put("hasVideo",files.publishedBytes((String)item.get("id"),(String)item.remove("movieVersion"),bytes)>0);
         }
         return Map.of("items",visible,"more",items.size()>30,"page",page);
     }
@@ -81,13 +85,21 @@ final class RunArchives {
     boolean closed(String game){
         return Boolean.TRUE.equals(db.queryForObject("SELECT stage='closed' FROM observatory_pvp WHERE game_id=?",Boolean.class,game));
     }
-    Map<String,Object> match(String id,Accounts.User user){
+    Map<String,Object> match(String id,Accounts.User user){return match(id,user,null);}
+    Map<String,Object> match(String id,Accounts.User user,String previous){
         return tx.execute(ignored->{
             boolean finished=closed(id);
             var game=store.runWorld(store.room(id,false).owner());
             var members=pvp.seats(id);
             if(user!=null && !user.admin() && members.stream().noneMatch(m->m.userId()==user.id()))throw Accounts.forbidden();
-            if(!finished && user==null)throw WorldFactory.bad("PvP 对局结束后可生成整局视频");
+            if(!finished && user==null)throw Validation.bad("PvP 对局结束后可生成整局视频");
+            String revision=null;
+            if(!finished){
+                // The log is append-only. An unchanged room can skip film and timeline assembly.
+                var last=db.queryForObject("SELECT COALESCE(MAX(id),0) FROM observatory_pvp_log WHERE game_id=?",Long.class,id);
+                revision=HexFormat.of().formatHex(Digests.hash(id+"/"+user.id()+"/"+last));
+                if(revision.equals(previous))return Map.<String,Object>of("unchanged",true);
+            }
             Map<String,Map<String,Object>> roster=new LinkedHashMap<>();
             List<MatchReplay.Member> tracks=new ArrayList<>();
             BigDecimal exposure=BigDecimal.ZERO,spent=BigDecimal.ZERO;double elapsed=0;
@@ -111,6 +123,7 @@ final class RunArchives {
                 logs=finished?pvp.events(id,null,0,Integer.MAX_VALUE):pvp.accountEvents(id,user.id(),0,Integer.MAX_VALUE);
             }
             var result=new LinkedHashMap<String,Object>();
+            if(revision!=null)result.put("revision",revision);
             result.put("id",id);result.put("matchReplay",true);result.put("participants",roster);result.put("agentName","天文台经营 PvP");
             result.put("worldTitle",game.world().title());result.put("stationName",game.world().station().name());result.put("stationRule",game.rule());
             result.put("gameVersion",game.gameVersion());result.put("finished",finished);result.put("archived",archived&&!tracks.isEmpty());
@@ -123,7 +136,7 @@ final class RunArchives {
     }
     String frameRun(String archive,String member,Accounts.User user){
         if(member==null){
-            if(isMatch(archive))throw WorldFactory.bad("请选择参赛者的观测步骤");
+            if(isMatch(archive))throw Validation.bad("请选择参赛者的观测步骤");
             String group=matchOf(archive);
             if(group!=null && !closed(group) && journal.ownerOf(archive)!=user.id())throw Accounts.forbidden();
             return archive;
@@ -170,12 +183,12 @@ final class RunArchives {
         double middle=event.t()+(event.exposureSeconds()==null?0:event.exposureSeconds().doubleValue()/2);
         return sky.astrometry(sky.context(w,middle,event.lat(),event.lon()),ref);
     }
-    SurfaceDaylight.Grid daylightMap(WorldStore.Game game,double t){
-        GalaxyApi.finite(t,"照度图时刻");
-        if(game.rule().daylightThreshold()==null)throw WorldFactory.bad("本局使用几何晨昏线");
+    SurfaceDaylight.Grid daylightMap(ObservationWorld.Game game,double t){
+        Validation.finite(t,"照度图时刻");
+        if(game.rule().daylightThreshold()==null)throw Validation.bad("本局使用几何晨昏线");
         return new SurfaceDaylight(game.world(),sky.stars.keys.get(game.world().hostKey()),t).grid(game.rule().daylightThreshold());
     }
-    Truth[] stationSky(WorldStore.Game game,double t,double lat,double lon){
+    Truth[] stationSky(ObservationWorld.Game game,double t,double lat,double lon){
         var refs=new HashMap<String,String>();var w=game.world();
         return sky.at(w,t,lat,lon,0,0,180,Stars.LIMIT,refs).sources().stream().map(row->{
             String ref=refs.get(row.id());
